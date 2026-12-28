@@ -1,0 +1,103 @@
+namespace vault
+
+pub struct Children { pub folders: Vec<str>, pub files: Vec<str> }
+
+priv fn entry(path: str, st: std.sys.Stat) -> Entry {
+    let file = leaf(path)
+    let dot = file.rfind(".") ?? file.len()
+    let split = dot > 0 && dot < file.len()
+    let name = file[0..if split { dot } else { file.len() }]
+    let folder = parent(path)
+    let ext = std.text.lower(std.path.extension(file) ?? "")
+    Entry {
+        path: path.clone(), folder: folder.clone(), name: name.clone(), ext: move ext,
+        size: st.len, mtime_ms: st.modified.ns / 1000000, ctime_ms: st.changed.ns / 1000000,
+        tags: [], aliases: [], props: [], links: [], headings: []
+    }
+}
+
+priv fn scan(mut index: Index, start: str) needs { std.sys.Fs } fails { Error } {
+    let pending: Vec<str> = [start.clone()]
+    while !pending.is_empty() {
+        let folder = pending.pop() ?? ""
+        let full = if folder == "" { index.root.clone() } else { checked(index.root, folder)? }
+        let stat = std.sys.Fs.lstat(full) catch { e => fail .Io(e) }
+        if !(stat.kind is .Dir) { fail .InvalidPath }
+        let items = std.sys.Fs.list(full) catch { e => fail .Io(e) }
+        for item in items {
+            if item.name.starts_with(".") || !valid(item.name) { continue }
+            let path = child(folder, item.name)
+            let st = std.sys.Fs.lstat(child(full, item.name)) catch {
+                e => {
+                    if e.kind is .NotFound { continue }
+                    fail .Io(e)
+                }
+            }
+            if st.kind is .Dir {
+                index.folders.push(path.clone())
+                pending.push(move path)
+            } else if st.kind is .File {
+                index.entries.push(entry(path, st))
+            }
+        }
+    }
+}
+
+priv fn sort_index(mut index: Index) {
+    index.entries.sort_by { a, b => std.text.cmp(a.path, b.path) }
+    index.folders.sort()
+}
+
+/// First paint needs only this pass. It never opens a note or an attachment.
+pub fn list(root: str) -> Index needs { std.sys.Fs } fails { Error } {
+    let index = Index { root: root.clone(), entries: [], folders: [] }
+    scan(mut index, "")?
+    sort_index(mut index)
+    index
+}
+
+priv fn fill(root: str, mut item: Entry) needs { std.sys.Fs } fails { Error } {
+    if item.ext != "md" { return }
+    let text = load(checked(root, item.path)?) catch {
+        Error.InvalidUtf8 => return,
+        Error.Io(e) => {
+            if e.kind is .NotFound { return }
+            fail .Io(e.clone())
+        },
+        _ => ?
+    }
+    parse(mut item, text)
+}
+
+pub fn parse_all(mut index: Index) needs { std.sys.Fs } fails { Error } {
+    for item in mut index.entries { fill(index.root, mut item)? }
+}
+
+pub fn open(root: str) -> Index needs { std.sys.Fs } fails { Error } {
+    let index = list(root)?
+    parse_all(mut index)?
+    index
+}
+
+pub fn lookup(index: Index, path: str) -> Option<view Entry> from { index } {
+    let lo: u64 = 0
+    let hi = index.entries.len()
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        let key = std.text.cmp(index.entries[mid].path, path)
+        if key is .Equal { return index.entries.get_view(mid) }
+        if key is .Less { lo = mid + 1 } else { hi = mid }
+    }
+    .None
+}
+
+pub fn children(index: Index, folder: str) -> Children {
+    let result = Children { files: [], folders: [] }
+    for path in index.folders {
+        if parent(path) == folder { result.folders.push(path.clone()) }
+    }
+    for file in index.entries {
+        if file.folder == folder { result.files.push(file.path.clone()) }
+    }
+    result
+}

@@ -1,0 +1,83 @@
+namespace vault
+
+@derive(Eq, Show)
+pub enum Error {
+    InvalidPath
+    InvalidUtf8
+    Changed
+    Io(std.sys.IoError)
+}
+
+/// Content identity, independent of timestamp granularity and editor save strategy.
+@derive(Copy, Eq)
+pub struct Version { priv digest: [u8; 32] }
+pub struct Document { pub text: str, pub version: Version }
+
+priv fn valid(path: str) -> bool {
+    if path.is_empty() || path.contains("\\") || path.contains("\x00") { return false }
+    if path.len() > 1 && path.byte(1) == ':' { return false }
+    for part in path.split("/") {
+        if part == "" || part == "." || part == ".." { return false }
+    }
+    true
+}
+
+priv fn parent(path: str) -> str {
+    let slash = path.rfind("/") ?? path.len()
+    if slash == path.len() { "" } else { path[..slash].clone() }
+}
+
+priv fn leaf(path: str) -> str { std.path.file_name(path) ?? "" }
+
+priv fn child(folder: str, name: str) -> str {
+    if folder == "" { name.clone() } else { "$folder/$name" }
+}
+
+// Reject symlinks at every component. Re-check ancestors before publication and
+// also use O_NOFOLLOW when opening the leaf (never wait for a pipe or device).
+priv fn checked(root: str, path: str) -> str needs { std.sys.Fs } fails { Error } {
+    if !valid(path) { fail .InvalidPath }
+    let dir = root.clone()
+    let parts = path.split("/")
+    for i in 0..parts.len() {
+        let st = std.sys.Fs.lstat(dir) catch { e => fail .Io(e) }
+        if !(st.kind is .Dir) { fail .InvalidPath }
+        dir = child(dir, parts[i])
+    }
+    dir
+}
+
+priv fn load(full: str) -> str needs { std.sys.Fs } fails { Error } {
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(full, std.u64.MAX) catch { e => fail .Io(e) }
+    bytes.to_str() catch { std.Malformed {} => fail .InvalidUtf8 }
+}
+
+pub fn read(root: str, path: str) -> Document needs { std.sys.Fs } fails { Error } {
+    let text = load(checked(root, path)?)?
+    let version = Version { digest: std.hash.blake3(text) }
+    Document { text: move text, version }
+}
+
+/// Supply the version from the last successful read or write. A missing or
+/// modified destination fails with Changed, leaving that destination alone.
+pub fn write(root: str, path: str, text: str, expected: Version) -> Version
+    needs { std.sys.Fs } fails { Error } {
+    let file = checked(root, path)?
+    let input = std.sys.Fs.open(file, .ReadNonBlockNoFollow) catch {
+        e => {
+            if e.kind is .NotFound { fail .Changed }
+            fail .Io(e)
+        }
+    }
+    defer std.sys.Fs.close_quiet(move input)
+    std.sys.Fs.lock(input, .Exclusive) catch { e => fail .Io(e) }
+    let st = std.sys.Fs.stat_fd(input) catch { e => fail .Io(e) }
+    let bytes = std.sys.Fs.read_regular_bounded_fd(input, std.u64.MAX) catch { e => fail .Io(e) }
+    if std.hash.blake3(bytes.view_of()) != expected.digest { fail .Changed }
+    let current = std.sys.Fs.lstat(checked(root, path)?) ?? fail .Changed
+    if current != st { fail .Changed }
+    // SystemFs.write calls save_atomic: sibling temporary, original 0777 mode
+    // bits, file fsync, rename, then parent fsync.
+    std.sys.write_text(file, text) catch { e => fail .Io(e) }
+    Version { digest: std.hash.blake3(text) }
+}

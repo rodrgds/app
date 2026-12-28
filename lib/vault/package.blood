@@ -1,5 +1,6 @@
 Package {
     name: "vault"
     deps: [
+        Dep { name: "yaml", source: .Blood }
     ]
 }

@@ -1,0 +1,91 @@
+namespace vault
+
+@derive(Copy)
+priv struct Header {
+    start: u64
+    end: u64
+    body: u64
+    lines: u64
+}
+
+priv fn end_of_line(s: str, pos: u64) -> u64 { std.text.find_byte_in(s, pos, s.len(), '\n') }
+
+priv fn after_line(s: str, end: u64) -> u64 {
+    if end == s.len() { end } else { end + 1 }
+}
+
+priv fn bom(s: str) -> u64 { if s.starts_with("\u{feff}") { 3 } else { 0 } }
+
+priv fn header(s: str) -> Option<Header> {
+    let first = bom(s)
+    let eol = end_of_line(s, first)
+    if s[first..eol].trim_end_view() != "---" { return .None }
+    let start = after_line(s, eol)
+    let pos = start
+    let lines: u64 = 1
+    while pos < s.len() {
+        let end = end_of_line(s, pos)
+        lines += 1
+        let line: view str = s[pos..end].trim_end_view()
+        if line == "---" || line == "..." {
+            return .Some(Header { start, end: pos, body: after_line(s, end), lines })
+        }
+        pos = after_line(s, end)
+    }
+    .None
+}
+
+priv fn property(doc: yaml.Doc, id: yaml.NodeId) -> Value {
+    if doc.kind(id) is .Seq {
+        let list: Vec<Value> = []
+        let next = doc.first_child(id)
+        while next is .Some(n) {
+            list.push(property(doc, n))
+            next = doc.next_child(id, n)
+        }
+        return .List(move list)
+    }
+    if doc.is_null(id) { return .Null }
+    if doc.as_bool(id) is .Some(b) { return .Bool(b) }
+    if doc.as_i64(id) is .Some(i) { return .Num(i.to_f64()) }
+    if doc.as_f64(id) is .Some(f) { return .Num(f) }
+    if doc.as_str(id) is .Some(s) { return .Text(s.clone()) }
+    .Null
+}
+
+priv fn add_unique(mut items: Vec<str>, value: str) {
+    if !value.is_empty() && !items.contains(value) { items.push(value.clone()) }
+}
+
+priv fn names(mut items: Vec<str>, value: Value, tags: bool) {
+    if value is .List(vs) {
+        for v in vs { names(mut items, v, tags) }
+    } else if value is .Text(s) {
+        for part in s.split(",") {
+            let item = part.trim()
+            if tags {
+                for word in item.split(" ") {
+                    if word.starts_with("#") { add_unique(mut items, word[1..].trim()) }
+                    else { add_unique(mut items, word) }
+                }
+            } else { add_unique(mut items, item) }
+        }
+    }
+}
+
+priv fn properties(mut item: Entry, raw: str) {
+    let doc = yaml.parse(raw) ?? return
+    let .Some(root) = doc.root_id() else { return }
+    if !(doc.kind(root) is .Map) { return }
+    let next = doc.first_child(root)
+    while next is .Some(key) {
+        let .Some(id) = doc.next_child(root, key) else { break }
+        next = doc.next_child(root, id)
+        let .Some(name) = doc.as_str(key) else { continue }
+        let value = property(doc, id)
+        let lname = std.text.lower(name)
+        if lname == "tags" || lname == "tag" { names(mut item.tags, value, true) }
+        if lname == "aliases" || lname == "alias" { names(mut item.aliases, value, false) }
+        item.props.push(Prop { name: name.clone(), value: move value })
+    }
+}

@@ -1,0 +1,53 @@
+namespace vault
+
+test "two-pass listing, mixed links and metadata preserve source line numbers and ignore code" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("tinta")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let root = t.path()
+        std.sys.Fs.create_dir("$root/a")?
+        std.sys.Fs.create_dir("$root/.obsidian")?
+        std.sys.write_text("$root/.obsidian/x.md", "nothing")?
+        std.sys.write_text("$root/i.png", "")?
+        std.sys.Fs.write("$root/bad.md", [255])?
+        let source = "---\r\ntags: [work, 'a/b']\r\naliases:\r\n  - hello there\r\nactive: true\r\ncount: 2\r\n---\r\n# Título\r\n[[São#Here|text]] ![[i.png|200]] [ok](Hi%20there.md) #xyz #work\r\n`[[no]] #no` [ext](https://x)\r\n~~~md\r\n# Bad [[no]]\r\n~~~"
+        std.sys.write_text("$root/a/n.MD", source)?
+        let index = list(root)?
+        assert index.entries.len() == 3 && index.folders.len() == 1
+        assert index.entries[0].name == "n" && index.entries[0].ext == "md"
+        assert index.entries[0].props.is_empty()
+        assert children(index, "a").files[0] == "a/n.MD"
+        parse_all(mut index)?
+        let .Some(n) = lookup(index, "a/n.MD") else { assert false; return }
+        assert n.tags.len() == 3 && n.tags.contains("xyz")
+        assert n.props.len() == 4 && n.props[2].value is .Bool(true) && n.props[3].value == Value.Num(2.0)
+        assert n.aliases[0] == "hello there"
+        assert n.headings.len() == 1 && n.headings[0].line == 7 && n.headings[0].text == "Título"
+        assert n.links.len() == 3
+        assert n.links[0].target == "São" && n.links[0].heading == "Here" && n.links[0].line == 8
+        assert n.links[1].embed && n.links[1].target == "i.png"
+        assert n.links[2].target == "Hi there.md"
+        assert (try read(root, "bad.md")) is .Err(.InvalidUtf8)
+    }
+}
+
+test "reject absolute paths, traversal, symlink files and symlink ancestors" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("tinta")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let tmp = t.path()
+        let root = "$tmp/notes"
+        std.sys.Fs.create_dir(root)?
+        std.sys.write_text("$tmp/a.md", "outside")?
+        std.sys.Fs.symlink(tmp, "$root/dir")?
+        std.sys.Fs.symlink("$tmp/a.md", "$root/a.md")?
+        assert open(root)?.entries.is_empty()
+        let v = read(tmp, "a.md")?.version
+        let paths = ["../a.md", "$tmp/a.md", "dir/a.md", "a.md", "dir/../a.md"]
+        for path in paths {
+            assert (try read(root, path)).is_err()
+            assert (try write(root, path, "edit", v)).is_err()
+        }
+        assert std.sys.Fs.read_text("$tmp/a.md")? == "outside"
+    }
+}

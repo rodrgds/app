@@ -1,0 +1,24 @@
+namespace vault
+
+test "write refuses a same-sized edit and deletion, keeps the file mode and exact text" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("tinta")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let root = t.path()
+        let path = "$root/n.md"
+        std.sys.write_text(path, "old")?
+        let before = read(root, "n.md")?
+        let mode = std.sys.Fs.stat(path)?.mode
+        std.sys.write_text(path, "new")?
+        assert (try write(root, "n.md", "bad", before.version)) is .Err(.Changed)
+        assert std.sys.Fs.read_text(path)? == "new"
+        let now = read(root, "n.md")?
+        let version = write(root, "n.md", "x\r\ny", now.version)?
+        assert read(root, "n.md")?.version == version
+        assert std.sys.Fs.read_text(path)? == "x\r\ny"
+        assert std.sys.Fs.stat(path)?.mode == mode
+        std.sys.Fs.remove(path)?
+        assert (try write(root, "n.md", "", version)) is .Err(.Changed)
+        assert std.sys.Fs.list(root)?.is_empty()
+    }
+}

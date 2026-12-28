@@ -1,0 +1,161 @@
+namespace vault
+
+// Keep the exact destination bytes separate from decoded Link values. Renaming
+// can then splice just the path, leaving delimiters, labels and fragments alone.
+@derive(Copy)
+priv struct Destination { start: u64, end: u64, markdown: bool }
+
+priv fn decoded(s: str) -> str {
+    let out = ""
+    std.enc.push_percent_decode(mut out, s) catch { std.Malformed {} => return s.clone() }
+    out
+}
+
+priv fn run_end(s: str, at: u64, marker: u8) -> u64 {
+    let i = at
+    while i < s.len() && s.byte(i) == marker { i += 1 }
+    i
+}
+
+priv fn tag_end(s: str, start: u64) -> u64 {
+    let i = start
+    let numeric = true
+    while i < s.len() {
+        let b = s.byte(i)
+        if !std.text.is_ascii_alnum(b) && b != '_' && b != '-' && b != '/' && b < 128 { break }
+        if !std.text.is_ascii_digit(b) { numeric = false }
+        i += 1
+    }
+    if numeric { start } else { i }
+}
+
+priv fn add_link(mut item: Entry, mut spans: Vec<Destination>, s: str, from: u64, to: u64,
+    offset: u64, line: u64, embed: bool, markdown: bool) {
+    let hash = std.text.find_byte_in(s, from, to, '#')
+    let raw = s[from..hash].trim()
+    if raw.is_empty() && hash == to { return }
+    if raw.contains(":") || raw.starts_with("//") { return }
+    let start = offset + hash - s[from..hash].trim_start_view().len()
+    let size = raw.len()
+    let target: str = if markdown { decoded(raw) } else { move raw }
+    let heading = if hash < to { s[hash + 1..to].trim() } else { "" }
+    item.links.push(Link { target: move target, heading: move heading, embed, line })
+    spans.push(Destination { start, end: start + size, markdown })
+}
+
+priv fn markdown_link(mut item: Entry, mut spans: Vec<Destination>, s: str, at: u64,
+    offset: u64, line: u64, embed: bool) -> u64 {
+    let label = s.find_from("]", at + 1) ?? return at + 1
+    if label + 1 >= s.len() || s.byte(label + 1) != '(' { return at + 1 }
+    let i = label + 2
+    while i < s.len() && std.text.is_ascii_space(s.byte(i)) { i += 1 }
+    let angle = i < s.len() && s.byte(i) == '<'
+    if angle { i += 1 }
+    let from = i
+    let depth: u64 = 0
+    while i < s.len() {
+        let b = s.byte(i)
+        if b == '\\' && i + 1 < s.len() { i += 2; continue }
+        if angle {
+            if b == '>' { break }
+        } else if b == '(' { depth += 1 }
+        else if b == ')' {
+            if depth == 0 { break }
+            depth -= 1
+        } else if std.text.is_ascii_space(b) && depth == 0 { break }
+        i += 1
+    }
+    if i == s.len() { return at + 1 }
+    let end = std.text.find_byte_in(s, i, s.len(), ')')
+    if end == s.len() { return at + 1 }
+    add_link(mut item, mut spans, s, from, i, offset, line, embed, true)
+    end + 1
+}
+
+priv fn inline_links(mut item: Entry, mut spans: Vec<Destination>, s: str, offset: u64, line: u64, in_yaml: bool) {
+    let i: u64 = 0
+    while i < s.len() {
+        let b = s.byte(i)
+        if b == '\\' && i + 1 < s.len() { i += 2; continue }
+        if b == 96 {
+            let next = run_end(s, i, b)
+            let n = next - i
+            i = next
+            let j = next
+            while j < s.len() {
+                let found = std.text.find_byte_in(s, j, s.len(), b)
+                if found == s.len() { break }
+                j = run_end(s, found, b)
+                if j - found == n { i = j; break }
+            }
+            continue
+        }
+        if b == '[' {
+            let embed = i > 0 && s.byte(i - 1) == '!'
+            if i + 1 < s.len() && s.byte(i + 1) == '[' {
+                let end = s.find_from("]]", i + 2) ?? break
+                let to = std.text.find_byte_in(s, i + 2, end, '|')
+                add_link(mut item, mut spans, s, i + 2, to, offset, line, embed, false)
+                i = end + 2
+            } else if !in_yaml { i = markdown_link(mut item, mut spans, s, i, offset, line, embed) }
+            else { i += 1 }
+            continue
+        }
+        if !in_yaml && b == '#' && (i == 0 || std.text.is_ascii_space(s.byte(i - 1)) || s.byte(i - 1) == '(') {
+            let end = tag_end(s, i + 1)
+            add_unique(mut item.tags, s[i + 1..end].trim())
+            i = end
+            continue
+        }
+        i += 1
+    }
+}
+
+priv fn scan_text(mut item: Entry, text: str) -> Vec<Destination> {
+    let spans: Vec<Destination> = []
+    let pos = bom(text)
+    let line: u64 = 0
+    let body: u64 = 0
+    if header(text) is .Some(h) {
+        properties(mut item, text[h.start..h.end])
+        body = h.body
+    }
+    let fence: u8 = 0
+    let width: u64 = 0
+    while pos < text.len() {
+        let end = end_of_line(text, pos)
+        let raw: view str = text[pos..end]
+        let s: view str = raw.trim_view()
+        if pos < body {
+            if raw.contains("[[") { inline_links(mut item, mut spans, raw, pos, line, true) }
+        } else if !s.is_empty() && !raw.starts_with("    ") && !raw.starts_with("\t") {
+            let first = s.byte(0)
+            let count = run_end(s, 0, first)
+            if fence != 0 {
+                if first == fence && count >= width && count == s.len() { fence = 0 }
+            } else if count >= 3 && (first == 96 || first == '~') {
+                fence = first
+                width = count
+            } else {
+                if first == '#' && count <= 6 && (count == s.len() || std.text.is_ascii_space(s.byte(count))) {
+                    let title = s[count..].trim()
+                    item.headings.push(Heading { level: count.to_u8(), text: move title, line })
+                }
+                inline_links(mut item, mut spans, raw, pos, line, false)
+            }
+        }
+        pos = after_line(text, end)
+        line += 1
+    }
+    spans
+}
+
+/// Update the derived fields for a note, with zero-based source lines.
+pub fn parse(mut item: Entry, text: str) {
+    item.tags.clear()
+    item.aliases.clear()
+    item.props.clear()
+    item.links.clear()
+    item.headings.clear()
+    let _ = scan_text(mut item, text)
+}
