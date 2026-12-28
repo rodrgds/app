@@ -17,7 +17,9 @@ priv fn menu(s: State, ctx: Context, offset: f32, p: look.Palette, mut v: ui.Vie
     let pin = !s.config.sections[0].items.contains(row.path)
     let unpin = row.depth == 0
     let h = 12.0 + (if file { 174.0 } else { 0.0 }) + (if pin { 29.0 } else { 0.0 }) + (if unpin { 29.0 } else { 0.0 })
-    let y = std.num.max(4.0, std.num.min(TOP + row.top - offset + 18.0, v.height() - h - 6.0))
+    let top = TOP + row.top - offset
+    let below = top + ROW + 2.0
+    let y = if below + h <= v.height() - 6.0 { below } else { std.num.max(4.0, top - h - 2.0) }
     let overlay = v.style(ui.Style { overlay: true })
     let panel = v.style(ui.Style {
         bg: .Some(p.raised), border: .Some(p.line), border_w: 1.0, radius: 9.0

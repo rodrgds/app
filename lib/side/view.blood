@@ -53,7 +53,7 @@ priv fn tree_row(s: State, i: u64, room: f32, p: look.Palette, mut v: ui.View<Ms
     let ctx = Context { index: i, tree: v.scope_id() }
     let heading = row.target is .Section
     let folder = row.target is .Folder
-    let active = !heading && s.active == row.path
+    let active = !heading && (s.active == row.path || (row.target is .View(name) && s.active == name))
     let editing = s.editing == .Some(ctx)
     let selected = active || s.context == .Some(ctx)
     let hovered = v.is_hovered(ctx.tree.index(i))
@@ -85,8 +85,10 @@ priv fn tree_row(s: State, i: u64, room: f32, p: look.Palette, mut v: ui.View<Ms
     if editing { return }
     v.on_click(.Activate(i))
     v.describe_click_label(row.label)
+    if heading { v.describe_heading() } else { v.describe(if active { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "") }
     if !heading {
         v.on_right_click(.Menu(ctx))
+        if !(row.target is .View) { v.on_key(.F { n: 2 }, ui.Mods {}, .RenameRow(ctx)) }
         v.on_key(.F { n: 10 }, ui.Mods { shift: true }, .Menu(ctx))
     }
     v.on_input_masked(ui.InputMask.of(.Key)) { move ev =>
@@ -100,7 +102,7 @@ priv fn tree_row(s: State, i: u64, room: f32, p: look.Palette, mut v: ui.View<Ms
 
 priv fn tree(s: State, room: f32, offset: f32, p: look.Palette, mut v: ui.View<Msg>) {
     let at = window(s, room, offset)
-    let pad = ui.Insets { left: 6.0, right: 1.0 }
+    let pad = ui.Insets { left: 6.0, right: 7.0 }
     v.list("tree", ui.Box { h: .Fill, pad }, at) { mut v =>
         for i in at.first..at.end { tree_row(s, i, room, p, mut v) }
     }
@@ -118,9 +120,7 @@ priv fn handle(p: look.Palette, mut v: ui.View<Msg>) {
     v.row("resize", ui.Box { w: .Fixed(6.0), h: .Fill, justify: .End, style: st }) { mut v =>
         v.rect("line", ui.Box { w: .Fixed(1.0), h: .Fill, style: line })
     }
-    v.on_drag { ev =>
-        if ev.kind is .Move | .End { .Some(.Resize(ev.rect.x + ev.rect.w + ev.dx)) } else { .None }
-    }
+    v.on_drag { ev => .Some(.Drag(ev)) }
 }
 
 pub fn draw<M: std.Clone + std.Storable>(s: State, p: look.Palette, mut v: ui.View<M>, wrap: |move Msg| -> M) {
@@ -130,16 +130,15 @@ pub fn draw<M: std.Clone + std.Storable>(s: State, p: look.Palette, mut v: ui.Vi
         let offset = std.num.min(s.offset, max_scroll(s, room))
         let base = v.style(ui.Style { bg: .Some(p.bg) })
         v.stack("panel", ui.Box { w: .Fixed(s.width), h: .Fill, style: base }) { mut v =>
-            v.row("body", ui.Box.fill()) { mut v =>
-                v.col("content", ui.Box.fill()) { mut v =>
-                    v.row("top", ui.Box { h: .Fixed(TOP), align: .Center, justify: .End }) { mut v =>
-                        look.icon_button(mut v, "toggle", p, "panel-left", "Hide sidebar", .Toggle)
-                    }
-                    tree(s, room, offset, p, mut v)
-                    draw_calendar(s.calendar, s.width, p, mut v)
+            v.col("content", ui.Box.fill()) { mut v =>
+                let pad = ui.Insets { right: 6.0 }
+                v.row("top", ui.Box { h: .Fixed(TOP), align: .Center, justify: .End, pad }) { mut v =>
+                    look.icon_button(mut v, "toggle", p, "panel-left", "Hide sidebar", .Toggle)
                 }
-                handle(p, mut v)
+                tree(s, room, offset, p, mut v)
+                draw_calendar(s.calendar, s.width, p, mut v)
             }
+            v.row("edge", ui.Box { h: .Fill, justify: .End }) { mut v => handle(p, mut v) }
             if s.context is .Some(ctx) { menu(s, ctx, offset, p, mut v) }
         }
     }

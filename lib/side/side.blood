@@ -8,6 +8,7 @@ pub struct State {
     pub active: str = ""
     pub calendar: Calendar
     pub rows: Vec<Row> = []
+    priv drag_width: f32 = 0.0
     priv offset: f32 = 0.0
     priv context: Option<Context> = .None
     priv editing: Option<Context> = .None
@@ -41,11 +42,13 @@ pub enum Command { NewNote, NewFolder, Rename, Trash, Reveal, CopyLink, Pin, Unp
 pub enum Msg {
     Toggle
     Resize(f32)
+    Drag(ui.DragEvent)
     Scroll(f32)
     Activate(u64)
     Navigate(Context, ui.KeyIn, f32)
     Menu(Context)
     Choose(Command)
+    RenameRow(Context)
     Change(ui.FieldChange)
     Commit
     Dismiss
@@ -55,6 +58,7 @@ pub enum Msg {
     Next
     Daily(std.time.Date)
     Quarter
+    FocusDay(ui.Id, std.time.Date)
 }
 
 /// File operations are requests. The app supplies fresh data after a successful operation.
@@ -175,6 +179,11 @@ pub fn on(mut s: State, move msg: Msg, mut out: Vec<Action>) {
             s.editing = .None
         }
         .Resize(width) => s.width = std.num.clamp(width, 230.0, 520.0)
+        .Drag(ev) => match ev.kind {
+            .Start => s.drag_width = s.width
+            .Move | .End => s.width = std.num.clamp(s.drag_width + ev.dx, 230.0, 520.0)
+            .Cancel => s.width = s.drag_width
+        }
         .Scroll(offset) => s.offset = offset
         .Activate(i) => activate(mut s, i, mut out)
         .Navigate(ctx, key, room) => navigate(mut s, ctx, key, room, mut out)
@@ -185,6 +194,12 @@ pub fn on(mut s: State, move msg: Msg, mut out: Vec<Action>) {
             }
         }
         .Choose(cmd) => choose(mut s, cmd, mut out)
+        .RenameRow(ctx) => {
+            if ctx.index < s.rows.len() {
+                s.context = .Some(ctx)
+                choose(mut s, .Rename, mut out)
+            }
+        }
         .Change(change) => { if s.editing.is_some() { let _ = s.field.apply_change(change) } }
         .Commit => commit_name(mut s, mut out)
         .Dismiss => {
@@ -200,5 +215,13 @@ pub fn on(mut s: State, move msg: Msg, mut out: Vec<Action>) {
             out.push(.OpenDaily(date))
         }
         .Quarter => out.push(.OpenQuarter(s.calendar.anchor))
+        .FocusDay(grid, date) => {
+            let at = std.time.days_from_civil(date) - std.time.days_from_civil(start(s.calendar))
+            if at < 0 || at >= 7 * weeks(s.calendar).to_i64() {
+                s.calendar.anchor = date
+            }
+            let cell = (std.time.days_from_civil(date) - std.time.days_from_civil(start(s.calendar))).to_u64()
+            out.push(.Focus(grid.index(cell / 7).index(cell % 7)))
+        }
     }
 }
