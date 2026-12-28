@@ -180,14 +180,11 @@ fn sidebar(mut s: State, a: side.Action, mut cmds: ui.Cmds<Msg>)
     match a {
         .OpenNote(path) => s.show(page_for(path), false)
         .OpenBase(path) => s.show(.View(path.clone()), false)
-        .OpenView(path) => s.show(.View(path.clone()), false)
+        .OpenView(name) => s.show(.View(if name == "Tasks" { TASKS } else { name.clone() }), false)
         .OpenDaily(d) => s.open_or_create("daily/$d.md")
         .OpenQuarter(d) => s.open_or_create("quarters/${d.year}-Q${(d.month - 1) / 3 + 1}.md")
         .NewNote(folder) => new_note(mut s, folder)
-        .NewFolder(path) => {
-            vault.make_folder(s.root, path) catch { e => { s.notice = why(e); return } }
-            s.reindex()
-        }
+        .NewFolder(folder) => new_folder(mut s, folder)
         .Rename { path, name } => rename(mut s, path, name)
         .Trash(path) => trash(mut s, path)
         .RevealInFinder(path) => launch(mut s, ["/usr/bin/open", "-R", "${s.root}/$path"])
@@ -195,6 +192,15 @@ fn sidebar(mut s: State, a: side.Action, mut cmds: ui.Cmds<Msg>)
         .Pin { .. } | .Unpin { .. } => s.notice = "Pinning isn't built yet"
         .Focus(id) => cmds.focus(id)
     }
+}
+
+fn new_folder(mut s: State, parent: str) needs { std.sys.Fs } {
+    let at = if parent.is_empty() { "" } else { "$parent/" }
+    let path = "${at}Untitled folder"
+    let n: u64 = 1
+    while s.index.folders.contains(path) { n += 1; path = "${at}Untitled folder $n" }
+    vault.make_folder(s.root, path) catch { e => { s.notice = why(e); return } }
+    s.reindex()
 }
 
 fn rename(mut s: State, path: str, name: str) needs { std.sys.Fs, ui.WindowHost } {

@@ -2,6 +2,9 @@
 /// To add a command, add a variant, a row in `commands` and an arm in `run`.
 namespace app
 
+/// The file the Tasks page opens as.
+pub const TASKS: str = "Planner.planner"
+
 @derive(Copy, Eq)
 pub enum Command {
     Tasks
@@ -37,7 +40,7 @@ pub fn commands() -> Vec<Entry> {
 
 pub fn run(mut s: State, cmd: Command) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
     match cmd {
-        .Tasks => s.show(.View("Planner.planner"), false)
+        .Tasks => s.show(.View(TASKS), false)
         .Today => s.open_or_create("daily/${s.side.calendar.today}.md")
         .NewNote => new_note(mut s, "inbox")
         .NewTab => s.new_tab()
@@ -59,7 +62,7 @@ pub fn title(page: Page) -> str {
     match page {
         .Empty => "New tab"
         .Note(path) => name_of(path)
-        .View(path) => if path == "Planner.planner" { "Tasks" } else { name_of(path) }
+        .View(path) => if path == TASKS { "Tasks" } else { name_of(path) }
     }
 }
 

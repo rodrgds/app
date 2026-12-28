@@ -1,0 +1,83 @@
+namespace app
+
+fn fixture(root: str) -> State needs { std.sys.Fs, std.sys.Clock } fails { vault.Error, std.sys.IoError } {
+    let _ = vault.create(root, "notes/A.md", "See [[B]] and [[Missing]]\n")?
+    let _ = vault.create(root, "notes/B.md", "old\n")?
+    let s = open(root)?
+    vault.parse_all(mut s.index)?
+    s
+}
+
+test "edits reach the disk, outside edits reach the editor" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let t = std.r#test.TempDir.with_prefix("rgo-app")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let s = fixture(t.path())?
+        s.show(.Note("notes/B.md"), false)
+        s.notes[0].e.insert("new ")
+        assert s.save_all()
+        assert vault.read(s.root, "notes/B.md")?.text == "new old\n"
+        std.sys.write_text("${s.root}/notes/B.md", "from elsewhere\n")?
+        s.refresh()
+        assert s.notes[0].e.doc.text() == "from elsewhere\n"
+        assert !s.notes[0].conflict
+    }
+}
+
+test "a note changed on both sides is never overwritten until one side is chosen" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let t = std.r#test.TempDir.with_prefix("rgo-app")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let s = fixture(t.path())?
+        s.show(.Note("notes/B.md"), false)
+        s.notes[0].e.insert("mine ")
+        std.sys.write_text("${s.root}/notes/B.md", "theirs\n")?
+        assert !s.save_all()
+        assert s.notes[0].conflict
+        assert vault.read(s.root, "notes/B.md")?.text == "theirs\n"
+        assert s.notes[0].e.doc.text() == "mine old\n"
+        // Closing the tab must not drop the unsaved copy.
+        s.close_tab(0)
+        assert s.notes.len() == 1
+        s.settle_conflict(true)
+        assert vault.read(s.root, "notes/B.md")?.text == "mine old\n"
+    }
+}
+
+test "links open their note, missing ones are created, and history returns" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let t = std.r#test.TempDir.with_prefix("rgo-app")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let s = fixture(t.path())?
+        s.show(.Note("notes/A.md"), false)
+        s.follow("B", false)
+        assert s.tabs[s.at].page == Page.Note("notes/B.md")
+        s.travel(false)
+        assert s.tabs[s.at].page == Page.Note("notes/A.md")
+        s.follow("Missing", true)
+        assert s.tabs.len() == 2
+        assert vault.read(s.root, "notes/Missing.md")?.text == ""
+        s.follow("../../escape", false)
+        assert !std.sys.Fs.exists("${std.path.parent(s.root) ?? ""}/escape.md")?
+    }
+}
+
+test "renaming and trashing a folder carries its open notes along" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let t = std.r#test.TempDir.with_prefix("rgo-app")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let s = fixture(t.path())?
+        s.show(.Note("notes/B.md"), false)
+        s.notes[0].e.insert("x")
+        rename(mut s, "notes", "texts")
+        assert s.tabs[0].page == Page.Note("texts/B.md")
+        assert vault.read(s.root, "texts/B.md")?.text == "xold\n"
+        s.notes[0].e.insert("y")
+        assert s.save_all()
+        assert vault.read(s.root, "texts/B.md")?.text == "xyold\n"
+        trash(mut s, "texts")
+        assert s.tabs[0].page == Page.Empty
+        assert s.notes.is_empty()
+        assert vault.read(s.root, ".trash/texts/B.md")?.text == "xyold\n"
+    }
+}

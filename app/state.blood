@@ -168,6 +168,10 @@ pub fn State.show(mut s: State, move page: Page, new_tab: bool) needs { std.sys.
 /// The current tab changed.
 fn State.arrive(mut s: State) needs { std.sys.Fs, ui.WindowHost } {
     s.side.active = match s.tabs[s.at].page { .Note(p) => p.clone(), .View(p) => p.clone(), .Empty => "" }
+    if s.side.active.starts_with("daily/") && (try std.time.parse_date(name_of(s.side.active))) is .Ok(d) {
+        s.side.calendar.selected = .Some(d)
+        s.side.calendar.anchor = d
+    } else { s.side.calendar.selected = .None }
     for i in 0..s.notes.len() { s.notes[i].e.focused = false }
     if s.current() is .Some(i) { s.notes[i].e.focused = true; s.notes[i].e.blink = true }
     s.prune()
@@ -227,12 +231,12 @@ pub fn daily_days(index: vault.Index) -> Set<std.time.Date> {
 }
 
 /// Open a note, creating it first when it isn't there yet.
-pub fn State.open_or_create(mut s: State, path: str) needs { std.sys.Fs, ui.WindowHost } {
+pub fn State.open_or_create(mut s: State, path: str, new_tab: bool = false) needs { std.sys.Fs, ui.WindowHost } {
     if vault.lookup(s.index, path) is .None {
         let _ = vault.create(s.root, path, "") catch { e => { s.notice = why(e); return } }
         s.reindex()
     }
-    s.show(.Note(path.clone()), false)
+    s.show(.Note(path.clone()), new_tab)
 }
 
 /// Follow a `[[link]]` from the current note. A link to nothing creates the note beside it.
@@ -241,6 +245,6 @@ pub fn State.follow(mut s: State, target: str, new_tab: bool) needs { std.sys.Fs
     let from = s.notes[i].path.clone()
     match vault.resolve(s.index, from, target) {
         .Some(path) => s.show(page_for(path), new_tab)
-        .None => s.open_or_create("notes/$target.md")
+        .None => s.open_or_create("notes/$target.md", new_tab)
     }
 }
