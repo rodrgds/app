@@ -1,0 +1,97 @@
+namespace base
+
+pub struct Row {
+    pub path: str
+    pub name: str
+    pub cells: Vec<Value>
+    pub group: Value = .Null
+    pub image: str = ""
+}
+
+pub struct Rows {
+    pub items: Vec<Row> = []
+    /// A failed query never exposes a partially matched table.
+    pub error: str = ""
+}
+
+@derive(Copy)
+priv struct Key { index: u64, desc: bool }
+
+priv fn column(mut columns: Vec<str>, key: str) -> u64 {
+    for i in 0..columns.len() { if columns[i] == key { return i } }
+    columns.push(key.clone())
+    columns.len() - 1
+}
+
+priv fn ordered(a: Value, b: Value, desc: bool) -> Ordering {
+    let order = compare(a, b)
+    if desc && !(a is .Null) && !(b is .Null) { order.reverse() } else { order }
+}
+
+priv fn row_order(a: Row, b: Row, group_desc: bool, keys: Vec<Key>) -> Ordering {
+    let group = ordered(a.group, b.group, group_desc)
+    if !(group is .Equal) { return group }
+    for k in keys {
+        let c = ordered(a.cells[k.index], b.cells[k.index], k.desc)
+        if !(c is .Equal) { return c }
+    }
+    std.text.cmp(a.path, b.path)
+}
+
+priv fn includes(row: Row, query: str, count: u64) -> bool {
+    if query.is_empty() || std.text.lower(row.path).contains(query) { return true }
+    for i in 0..count {
+        if std.text.lower(show(row.cells[i])).contains(query) { return true }
+    }
+    false
+}
+
+priv fn predicate(mut code: Program, text: str) -> Option<u64> fails { Error } {
+    if text.is_empty() { .None } else { .Some(compile(mut code, text)?) }
+}
+
+priv fn query(b: Base, v: View, index: vault.Index, now: i64, search: str) -> Rows fails { Error } {
+    let code = program(b)?
+    let global = predicate(mut code, b.filters)?
+    let local = predicate(mut code, v.filters)?
+    let columns = v.order.clone()
+    let keys: Vec<Key> = []
+    for sort in v.sort { keys.push(Key { index: column(mut columns, sort.property), desc: sort.desc }) }
+    let group: Option<u64> = .None
+    let desc = false
+    if v.group is .Some(g) { group = .Some(column(mut columns, g.property)); desc = g.desc }
+    let image: Option<u64> = .None
+    if v.layout is .Cards && !v.image.is_empty() { image = .Some(column(mut columns, v.image)) }
+    for key in columns {
+        validate_field(key)?
+        if key.starts_with("formula.") && !code.formulas.contains(key[8..]) {
+            fail Error { message: "Unknown formula '$key'" }
+        }
+    }
+
+    let needle = std.text.lower(search.trim())
+    let rows = Rows {}
+    for entry in index.entries {
+        if global is .Some(id) && !truth(evaluate(code, id, entry, now)?) { continue }
+        if local is .Some(id) && !truth(evaluate(code, id, entry, now)?) { continue }
+        let row = Row { path: entry.path.clone(), name: entry.name.clone(), cells: Vec.with_capacity(columns.len()) }
+        for key in columns { row.cells.push(resolve_field(code, key, entry, now, 0)?) }
+        if !includes(row, needle, v.order.len()) { continue }
+        if group is .Some(i) { row.group = row.cells[i].clone() }
+        if image is .Some(i) { row.image = show(row.cells[i]) }
+        rows.items.push(move row)
+    }
+    if !keys.is_empty() || group.is_some() {
+        rows.items.sort_by { a, b => row_order(a, b, desc, keys) }
+    }
+    if v.limit is .Some(n) && n < rows.items.len() { rows.items.truncate(n) }
+    if columns.len() > v.order.len() {
+        for row in mut rows.items { row.cells.truncate(v.order.len()) }
+    }
+    rows
+}
+
+/// Recompute against the current index. The caller supplies one clock value for the entire query.
+pub fn run(b: Base, v: View, index: vault.Index, now: i64) -> Rows {
+    query(b, v, index, now, "") catch { e => Rows { error: e.message.clone() } }
+}
