@@ -1,0 +1,84 @@
+namespace find
+
+priv const LINE: f32 = 26.0
+
+priv fn hit_target(mut v: ui.View<Msg>, i: u64, pick: u64, label: str, selected: bool) {
+    v.on_click(.Click(i, pick))
+    v.describe_click_label(label)
+    v.describe(if selected { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+    v.on_input_masked(ui.InputMask.of(.Move)) { move _ev => .Send(.Hover(i, pick)) }
+}
+
+priv fn match_style(mut v: ui.View<Msg>, p: look.Palette, selected: bool) -> ui.StyleId {
+    v.style(ui.Style { bg: .Some(if selected { p.active } else { ui.Color.clear() }), radius: look.RADIUS })
+}
+
+priv fn group_view(s: State, i: u64, p: look.Palette, mut v: ui.View<Msg>) {
+    let row = s.rows[i]
+    let active = s.selected == i
+    let selected = active && row.excerpts.is_empty()
+    v.col_ix(i, ui.Box {}) { mut v =>
+        let st = match_style(mut v, p, selected)
+        v.row("note", ui.Box { h: .Fixed(LINE), gap: 7.0, pad: ui.Insets.xy(9.0, 0.0), align: .Center, style: st }) { mut v =>
+            look.icon(mut v, "icon", "file-text", look.UI_PT, if active { p.accent } else { p.muted })
+            marked(mut v, "title", row.title, row.marks, p.text, look.UI_PT, p)
+            if row.count > 0 { look.shortcut(mut v, "count", p, "${row.count}") }
+        }
+        hit_target(mut v, i, 0, row.title, selected)
+        for j in 0..row.excerpts.len() {
+            let item = row.excerpts[j]
+            let chosen = active && s.pick == j
+            let style = match_style(mut v, p, chosen)
+            v.row_ix(j, ui.Box { h: .Fixed(LINE), gap: 8.0, pad: ui.Insets.xy(9.0, 0.0), align: .Center, style }) { mut v =>
+                let number = v.style(ink(p.muted, 11.0))
+                v.text_box("line", "${item.line + 1}", .Fixed(24.0), .Hug, number)
+                marked(mut v, "snippet", item.text, item.marks, if chosen { p.text } else { p.side_muted }, 13.0, p)
+            }
+            hit_target(mut v, i, j, item.text, chosen)
+        }
+    }
+}
+
+priv fn preview_view(s: State, p: look.Palette, mut v: ui.View<Msg>) {
+    let row = s.rows[s.selected]
+    let current = if row.excerpts.get_view(s.pick) is .Some(item) { item.line } else { std.u64.MAX }
+    let bg = v.style(ui.Style { bg: .Some(p.bg), clip_children: true })
+    v.col("preview", ui.Box { h: .Fill, style: bg, pad: ui.Insets.xy(15.0, 12.0) }) { mut v =>
+        let title = v.style(ink(p.text, look.TEXT_PT, ui.FACE_SEMIBOLD))
+        v.text_box("title", row.title, .Fill, .Fixed(27.0), title)
+        if !row.detail.is_empty() { look.shortcut(mut v, "path", p, row.detail) }
+        v.spacer("gap", .Fill, .Fixed(10.0))
+        for i in 0..s.preview.len() {
+            let item = s.preview[i]
+            let active = current == item.line
+            let style = match_style(mut v, p, active)
+            v.row_ix(i, ui.Box { h: .Fixed(24.0), align: .Center, gap: 7.0, pad: ui.Insets.xy(6.0, 0.0), style }) { mut v =>
+                let number = v.style(ink(p.muted, 11.0))
+                v.text_box("line", "${item.line + 1}", .Fixed(24.0), .Hug, number)
+                marked(mut v, "text", item.text, item.marks, if active { p.text } else { p.side_muted }, look.UI_PT, p)
+            }
+        }
+    }
+}
+
+priv fn search_view(s: State, page: u64, width: f32, p: look.Palette, mut v: ui.View<Msg>) {
+    if s.rows.is_empty() {
+        let prompt = if s.pending { "Searching…" } else if s.terms.is_empty() {
+            if width < 440.0 { "Try path: or tag:" } else { "Use \"exact phrases\", path:, tag: or -exclude" }
+        } else { "No matching notes" }
+        v.col("empty", ui.Box { pad: ui.Insets.all(8.0) }) { mut v => look.section_label(mut v, "prompt", p, prompt) }
+        return
+    }
+    let wide = width >= 820.0
+    let h = LINE * page.to_f32() + 14.0
+    let start = std.num.min(s.top, first_page_row(s, s.rows.len() - 1, page))
+    let end = page_end(s, start, page)
+    v.row("body", ui.Box { h: .Fixed(h) }) { mut v =>
+        let col = if wide { ui.Sizing.Fixed(width * 0.48) } else { ui.Sizing.Fill }
+        v.col("matches", ui.Box { w: col, h: .Fill, pad: ui.Insets.all(7.0) }) { mut v =>
+            for i in start..end { group_view(s, i, p, mut v) }
+        }
+        wheel(mut v, page)
+        if wide { preview_view(s, p, mut v) }
+    }
+}

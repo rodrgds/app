@@ -1,0 +1,84 @@
+namespace find
+
+priv fn library() -> Model {
+    let m = Model { s: new(), index: sample() }
+    m.index.entries[1].tags.push("Projeto/Água")
+    put(mut m.s, "Alpha.md", "João João João\nAzul e verde\n")
+    put(mut m.s, "Notes/João.md", "ÁGUA azul\r\n\r\nFesta do São João!\r\nnoite azul\r\n")
+    put(mut m.s, "João/Beta.md", "Azul\nJoão\nverde")
+    search(mut m.s, m.index)
+    m
+}
+
+test "case and accent folded phrases, note-wide AND, exclusions and scoped filters" {
+    let m = library()
+    query(mut m.s, m.index, "aZul \"SÃO JOAO\" -verde path:notes tag:#projeto")
+    assert m.s.rows.len() == 1
+    let row = m.s.rows[0]
+    assert row.count == 3 && row.excerpts.len() == 3
+    assert row.excerpts[0].line == 0 && row.excerpts[1].line == 2 && row.excerpts[2].line == 3
+    let span = row.excerpts[1].marks[0]
+    assert row.excerpts[1].text[span.start..span.end] == "São João"
+    query(mut m.s, m.index, "tag:projeto/agua -path:\"NOTES/\"")
+    assert m.s.rows.is_empty()
+    query(mut m.s, m.index, "joao -tag:projeto -\"azul e verde\"")
+    assert m.s.rows.len() == 1 && m.s.rows[0].title == "Beta"
+    query(mut m.s, m.index, "path:joao")
+    assert m.s.rows.len() == 2
+    query(mut m.s, m.index, "\"azul verde\"")
+    assert m.s.rows.is_empty()
+    query(mut m.s, m.index, "azul verde")
+    assert m.s.rows.len() == 2 && m.s.rows[0].title == "Beta"
+}
+
+test "title matches win before frequency, edits replace the cached document" {
+    let m = library()
+    query(mut m.s, m.index, "joao")
+    assert m.s.rows[0].title == "João"
+    assert m.s.rows[1].title == "Alpha" && m.s.rows[1].count == 3
+    put(mut m.s, "Alpha.md", "Only one João")
+    query(mut m.s, m.index, "joao")
+    assert m.s.rows[1].title == "Beta"
+    forget(mut m.s, "João/Beta.md")
+    query(mut m.s, m.index, "joao")
+    assert m.s.rows.len() == 2
+}
+
+test "Scene selects a particular excerpt, opens its zero-based line and replaces the last query" {
+    let h = harness(library())
+    defer h.w.close()
+    event(mut h, .Commit { text: "azul" })
+    assert h.m.s.rows[0].title == "João"
+    event(mut h, .Key { key: .Down })
+    assert h.m.s.pick == 1
+    event(mut h, .Key { key: .Enter })
+    assert h.m.out.contains(.OpenNote { path: "Notes/João.md", line: 3, new_tab: false })
+    search(mut h.m.s, h.m.index)
+    assert h.m.s.field.selected() == "azul"
+    h.w.invalidate()
+    let _ = h.w.step_with(h.m, mut h.sh, ui.OutlineText {}, paint)
+    event(mut h, .Focus { id: field_id() })
+    event(mut h, .Commit { text: "noite" })
+    assert h.m.s.field.value == "noite"
+    event(mut h, .Key { key: .Escape })
+    assert h.m.s.mode == .Closed && h.m.out.contains(.Close)
+}
+
+test "a new keystroke invalidates unfinished batches, navigation stays on the same note" {
+    let m = library()
+    for i in 0..130 {
+        let e = entry("File $i", "Set", i.to_i64())
+        put(mut m.s, e.path, "new")
+        m.index.entries.push(move e)
+    }
+    query(mut m.s, m.index, "azul")
+    assert m.s.pending
+    query(mut m.s, m.index, "new")
+    assert m.s.pending && m.s.rows.len() > 0 && m.s.rows.len() < 130
+    navigate(mut m.s, .Down, 12)
+    let selected = m.s.rows[m.s.selected].path.clone()
+    while more(mut m.s, m.index) {}
+    assert m.s.rows.len() == 130
+    assert m.s.rows[m.s.selected].path == selected
+    assert m.s.rows[0].title == "File 129"
+}

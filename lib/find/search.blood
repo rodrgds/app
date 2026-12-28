@@ -1,0 +1,216 @@
+namespace find
+
+@derive(Copy, Eq)
+priv enum Kind { Word, Path, Tag }
+priv struct Term { kind: Kind, exclude: bool, value: str }
+
+/// Quotes may enclose a phrase or just the value of a path filter. Accept
+/// unfinished quotes while typing. A bare minus or empty filter has no effect.
+priv fn parse_query(query: str) -> Vec<Term> {
+    let terms: Vec<Term> = []
+    let i: u64 = 0
+    while i < query.len() {
+        if std.text.is_ascii_space(query.byte(i)) { i += 1; continue }
+        let exclude = query.byte(i) == '-'
+        if exclude { i += 1 }
+        let kind = Kind.Word
+        if query[i..].starts_with("path:") { kind = .Path; i += 5 }
+        else if query[i..].starts_with("tag:") {
+            kind = .Tag
+            i += 4
+            if i < query.len() && query.byte(i) == '#' { i += 1 }
+        }
+        let quoted = i < query.len() && query.byte(i) == '"'
+        if quoted { i += 1 }
+        let start = i
+        while i < query.len() {
+            if quoted {
+                if query.byte(i) == '"' { break }
+            } else if std.text.is_ascii_space(query.byte(i)) { break }
+            i += 1
+        }
+        if i > start {
+            let term = Term { kind, exclude, value: query[start..i].clone() }
+            terms.push(move term)
+        }
+        if quoted && i < query.len() { i += 1 }
+    }
+    terms
+}
+
+priv struct Document { text: str, folded: Fold }
+
+/// Supply an initial snapshot outside draw and update it on edits. Keep one
+/// original plus a search copy per note, never one offset per character.
+pub fn put(mut s: State, path: str, text: str) {
+    s.docs.insert(path.clone(), Document { text: text.clone(), folded: fold(text) })
+}
+
+pub fn forget(mut s: State, path: str) { let _ = s.docs.remove(path) }
+
+pub fn search(mut s: State, index: vault.Index) {
+    s.mode = .Search
+    s.field = ui.TextField {}
+    s.field.set(s.last)
+    s.field.select_all()
+    refresh(mut s, index)
+}
+
+pub fn query(mut s: State, index: vault.Index, text: str) {
+    s.field.set(text)
+    refresh(mut s, index)
+}
+
+priv fn tagged(tags: [str], value: str) -> bool {
+    for tag in tags {
+        let f = fold(tag)
+        if f.text == value || (f.text.starts_with(value) && f.text.byte(value.len()) == '/') { return true }
+    }
+    false
+}
+
+priv fn next_match(text: str, terms: [Term], start: u64, end: u64) -> Option<Span> {
+    let first = Span { start: end, end }
+    for term in terms {
+        if term.exclude || term.kind != .Word { continue }
+        if text.find_sub_in(start, end, term.value) is .Some(i) {
+            let finish = i + term.value.len()
+            if i < first.start || (i == first.start && finish > first.end) {
+                first = Span { start: i, end: finish }
+            }
+        }
+    }
+    if first.start == end { .None } else { .Some(first) }
+}
+
+priv fn highlights(f: Fold, terms: [Term], from: u64, to: u64) -> Vec<Span> {
+    let spans: Vec<Span> = []
+    let base = original(f, from)
+    let i = from
+    while next_match(f.text, terms, i, to) is .Some(hit) {
+        spans.push(Span { start: original(f, hit.start) - base, end: original(f, hit.end) - base })
+        i = hit.end
+    }
+    spans
+}
+
+priv struct Excerpt {
+    line: u64
+    start: u64
+    text: str
+    marks: Vec<Span>
+}
+
+priv fn line_start(text: str, pos: u64) -> u64 {
+    let i = pos
+    while i > 0 && text.byte(i - 1) != '\n' { i -= 1 }
+    i
+}
+
+priv fn excerpt(doc: Document, terms: [Term], line: u64, start: u64, end: u64, hit: u64) -> Excerpt {
+    let f = doc.folded
+    let a = std.num.max(start, f.text.floor_char_boundary(hit.saturating_sub(22)))
+    while a < end && std.text.is_ascii_space(f.text.byte(a)) { a += 1 }
+    let b = f.text.floor_char_boundary(std.num.min(end, std.num.max(a + 112, hit + 80)))
+    if b > a && f.text.byte(b - 1) == '\r' { b -= 1 }
+    Excerpt {
+        line, start, text: doc.text[original(f, a)..original(f, b)].clone()
+        marks: highlights(f, terms, a, b)
+    }
+}
+
+/// Search at note scope. Terms may be on different lines or in the title.
+/// Only materialize the first three matching lines, even for common letters.
+priv fn result(e: vault.Entry, doc: Document, terms: [Term]) -> Option<Row> {
+    let title = fold(e.name)
+    let body: view str = doc.folded.text
+    let count: u64 = 0
+    let title_hits: i64 = 0
+    for term in terms {
+        let found = match term.kind {
+            .Path => fold(e.path).text.contains(term.value)
+            .Tag => tagged(e.tags, term.value)
+            .Word => {
+                let name = title.text.contains(term.value)
+                let n = body.count(term.value)
+                if !term.exclude {
+                    count += n
+                    if name { title_hits += 1 }
+                }
+                name || n != 0
+            }
+        }
+        if found == term.exclude { return .None }
+    }
+    let row = Row {
+        path: e.path.clone(), title: e.name.clone(), detail: e.folder.clone(), modified: e.mtime_ms
+        score: title_hits, count, marks: highlights(title, terms, 0, title.text.len())
+    }
+    let i: u64 = 0
+    let line: u64 = 0
+    while row.excerpts.len() < 3 && next_match(body, terms, i, body.len()) is .Some(hit) {
+        let start = line_start(body, hit.start)
+        let end = body.find_byte_in(hit.start, body.len(), '\n')
+        line += body[i..start].count("\n")
+        row.excerpts.push(excerpt(doc, terms, line, start, end, hit.start))
+        if end == body.len() { break }
+        i = end + 1
+        line += 1
+    }
+    .Some(move row)
+}
+
+priv fn preview(mut s: State) {
+    s.preview.clear()
+    if s.mode != .Search || s.selected >= s.rows.len() { return }
+    let row = s.rows[s.selected]
+    let .Some(doc) = s.docs.get_view(row.path) else { return }
+    let body: view str = doc.folded.text
+    let start: u64 = 0
+    let line: u64 = 0
+    if row.excerpts.get_view(s.pick) is .Some(item) {
+        start = item.start
+        line = item.line
+    }
+    for _i in 0..5 {
+        if start == 0 { break }
+        start = line_start(body, start - 1)
+        line -= 1
+    }
+    while start < body.len() && s.preview.len() < 14 {
+        let end = body.find_byte_in(start, body.len(), '\n')
+        let hit = next_match(body, s.terms, start, end)
+        let at = if hit is .Some(span) { span.start } else { start }
+        s.preview.push(excerpt(doc, s.terms, line, start, end, at))
+        line += 1
+        start = end + 1
+    }
+}
+
+/// Run one bounded batch per update while pending. A new query replaces the
+/// cursor and results, so an already scheduled update always sees fresh data.
+pub fn more(mut s: State, index: vault.Index) -> bool {
+    if !s.pending || s.mode != .Search { return false }
+    let end = std.num.min(index.entries.len(), s.cursor + 64)
+    let keep = if s.pinned && s.selected < s.rows.len() { s.rows[s.selected].path.clone() } else { "" }
+    for i in s.cursor..end {
+        let e = index.entries[i]
+        if e.ext != "md" { continue }
+        let .Some(doc) = s.docs.get_view(e.path) else { continue }
+        if move result(e, doc, s.terms) is .Some(row) { s.rows.push(move row) }
+    }
+    s.cursor = end
+    s.pending = end < index.entries.len()
+    s.rows.sort_by(order)
+    if !keep.is_empty() {
+        for i in 0..s.rows.len() {
+            if s.rows[i].path == keep {
+                s.top += i.saturating_sub(s.selected)
+                s.selected = i
+                break
+            }
+        }
+    }
+    preview(mut s)
+    s.pending
+}

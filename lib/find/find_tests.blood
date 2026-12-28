@@ -112,3 +112,20 @@ test "Scene runs the caller's command index and remembers it across opens" {
     palette(mut h.m.s, h.m.index, cmds)
     assert h.m.s.rows[0].command == 4
 }
+
+test "pointer motion selects once, then the stationary pointer yields to keys" {
+    let m = Model { s: new(), index: sample() }
+    quick(mut m.s, m.index)
+    let h = harness(move m)
+    defer h.w.close()
+    let id = ui.key("find").child("modal").child("frame").child("card").child("results").index(2)
+    let .Some(box) = h.w.rect_of(id) else { assert false; return }
+    event(mut h, .Move { x: box.x + 14.0, y: box.y + 12.0 })
+    assert h.m.s.selected == 2
+    event(mut h, .Key { key: .Up })
+    assert h.m.s.selected == 1
+    event(mut h, .Key { key: .PageUp })
+    assert h.m.s.selected == 0
+    event(mut h, .Key { key: .PageDown })
+    assert h.m.s.selected == 2
+}
