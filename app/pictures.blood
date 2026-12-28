@@ -12,11 +12,12 @@ pub fn State.next_picture(mut s: State) -> bool needs { std.sys.Fs, ui.WindowHos
     let ext = std.text.lower(std.path.extension(path) ?? "")
     if !(ext == "png" || ext == "jpg" || ext == "jpeg" || ext == "webp") { return true }
     let bytes = std.sys.Fs.read("${s.root}/$path") catch { _ => return true }
-    let picture = image.decode(bytes.view_of(), image.Caps.default()) catch { _ => return true }
-    let limit = look.LINE_WIDTH * 2.0
+    // Two pixels per point is all the screen can show.
+    let need = s.notes[i].e.picture_room(target) * 2.0
+    let picture = decode(bytes.view_of(), need) catch { _ => return true }
     let w = picture.w.to_f32()
     let h = picture.h.to_f32()
-    let k = std.num.min(1.0, limit / w)
+    let k = std.num.min(1.0, need / w)
     if k < 1.0 {
         picture = image.resize(picture, (w * k).to_u32(), std.num.max(1, (h * k).to_u32())) catch { _ => return true }
     }
@@ -24,10 +25,20 @@ pub fn State.next_picture(mut s: State) -> bool needs { std.sys.Fs, ui.WindowHos
     let id = s.last_image
     if ui.WindowHost.image(s.host, id.to_u64(), picture.pixels.view_of(), picture.w.to_u64(), picture.h.to_u64()) == 0 { return true }
     // Screenshots are saved at twice their size on this display.
-    s.notes[i].e.images.push(edit.Image { target: move target, id: ui.ImageId { raw: id }, w: w / 2.0, h: h / 2.0 })
+    s.notes[i].e.images.push(edit.Image { target: move target, id: ui.ImageId { raw: id }, w: w * k / 2.0, h: h * k / 2.0 })
     s.notes[i].e.relayout()
     s.fit()
     true
+}
+
+/// Phone photos are many times larger than they are shown, and JPEG can skip that detail up front.
+fn decode(bytes: [u8], need: f32) -> image.Image fails { image.Error } {
+    let caps = image.Caps.default()
+    let .Some(head) = image.probe(bytes, caps) else { fail image.Error.Unsupported }
+    if !(head.format is .Jpeg) { return image.decode(bytes, caps)? }
+    let scale: u32 = 1
+    while scale < 8 && head.w.to_f32() * scale.to_f32() / 8.0 < need { scale *= 2 }
+    image.jpeg_decode_with(bytes, caps, image.JpegOptions { scale })?
 }
 
 pub fn forget_pictures(host: u64, note: Note) needs { ui.WindowHost } {
