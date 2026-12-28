@@ -12,6 +12,7 @@ priv fn entry(path: str, st: std.sys.Stat) -> Entry {
     Entry {
         path: path.clone(), folder: folder.clone(), name: name.clone(), ext: move ext,
         size: st.len, mtime_ms: st.modified.ns / 1000000, ctime_ms: st.changed.ns / 1000000,
+        modified_ns: st.modified.ns, changed_ns: st.changed.ns, inode: st.inode,
         tags: [], aliases: [], props: [], links: [], headings: []
     }
 }

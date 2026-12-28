@@ -1,0 +1,87 @@
+namespace vault
+
+/// A focus-time fallback for a missed watcher batch. Stats files but reads no contents.
+pub fn changes(old: Index, root: str) -> Vec<str> needs { std.sys.Fs } fails { Error } {
+    let now = list(root)?
+    let result: Vec<str> = []
+    for path in old.folders { if !now.folders.contains(path) { result.push(path.clone()) } }
+    for path in now.folders { if !old.folders.contains(path) { result.push(path.clone()) } }
+    for file in old.entries {
+        if lookup(now, file.path).is_none() { result.push(file.path.clone()) }
+    }
+    for file in now.entries {
+        if lookup(old, file.path) is .Some(prev) {
+            if file.inode == prev.inode && file.size == prev.size &&
+                file.modified_ns == prev.modified_ns && file.changed_ns == prev.changed_ns { continue }
+        }
+        result.push(file.path.clone())
+    }
+    result.sort()
+    result
+}
+
+priv fn hidden(path: str) -> bool { path.starts_with(".") || path.contains("/.") }
+
+priv fn affected(paths: Vec<str>, path: str) -> bool {
+    for prefix in paths { if under(path, prefix) { return true } }
+    false
+}
+
+// A newly introduced or removed directory may be reported only as a child
+// event. Locate its first unknown or missing ancestor before touching the leaf.
+priv fn branch(index: Index, path: str) -> str needs { std.sys.Fs } fails { Error } {
+    let prefix = ""
+    for part in path.split("/") {
+        prefix = child(prefix, part)
+        if prefix == path || !index.folders.contains(prefix) { break }
+        let st = std.sys.Fs.lstat(child(index.root, prefix)) catch {
+            e => {
+                if e.kind is .NotFound { break }
+                fail .Io(e)
+            }
+        }
+        if !(st.kind is .Dir) { break }
+    }
+    prefix
+}
+
+/// Re-read only affected files and subtrees. An empty path denotes a dropped
+/// event batch and requests a complete rescan. Empty vectors are a no-op.
+pub fn refresh(mut index: Index, paths: Vec<str>) needs { std.sys.Fs } fails { Error } {
+    if paths.is_empty() { return }
+    require_dir(index.root)?
+    let branches: Vec<str> = []
+    for path in paths {
+        if path == "" { index = open(index.root)?; return }
+        if !valid(path) { fail .InvalidPath }
+        if hidden(path) { continue }
+        let key = branch(index, path)?
+        if affected(branches, key) { continue }
+        branches.retain { p => !under(p, key) }
+        branches.push(move key)
+    }
+    if branches.is_empty() { return }
+
+    // Assemble the replacements first. An I/O error leaves the previous index usable.
+    let updates = Index { root: index.root.clone(), entries: [], folders: [] }
+    for path in branches {
+        let full = checked(index.root, path)?
+        let st = std.sys.Fs.lstat(full) catch {
+            e => {
+                if e.kind is .NotFound { continue }
+                fail .Io(e)
+            }
+        }
+        if st.kind is .Dir {
+            updates.folders.push(path.clone())
+            scan(mut updates, path)?
+        } else if st.kind is .File { updates.entries.push(entry(path, st)) }
+    }
+    for item in mut updates.entries { fill(index.root, mut item)? }
+    index.entries.retain { file => !affected(branches, file.path) }
+    index.folders.retain { folder => !affected(branches, folder) }
+    index.entries.append_move(move updates.entries)
+    index.folders.append_move(move updates.folders)
+    sort_index(mut index)
+    link_index(mut index)
+}

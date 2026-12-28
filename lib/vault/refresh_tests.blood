@@ -1,0 +1,27 @@
+namespace vault
+
+test "refresh handles nested creation, repeated paths, same-size edits and folder removal" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("tinta")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let root = t.path()
+        let v = create(root, "A.md", "#old")?
+        let index = open(root)?
+        let _ = write(root, "A.md", "#new", v)?
+        let _ = create(root, "a/b/C.md", "---\naliases: [Hi]\n---\n[[A]]")?
+        let delta = changes(index, root)?
+        assert delta.contains("A.md") && delta.contains("a/b/C.md")
+        refresh(mut index, ["a/b/C.md", "a", "a/b/C.md"])?
+        assert index.entries.len() == 2 && index.folders.len() == 2
+        assert index.entries[0].tags[0] == "old"
+        assert resolve(index, "", "Hi") == Option.Some("a/b/C.md")
+        refresh(mut index, delta)?
+        assert index.entries[0].tags[0] == "new"
+        assert changes(index, root)?.is_empty()
+        trash(root, "a")?
+        refresh(mut index, ["a/b/C.md"])?
+        assert index.entries.len() == 1 && index.folders.is_empty()
+        assert resolve(index, "", "Hi") is .None
+        assert (try refresh(mut index, ["../bad"])) is .Err(.InvalidPath)
+    }
+}

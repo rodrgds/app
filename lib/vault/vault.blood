@@ -34,6 +34,10 @@ pub struct Entry {
     pub size: u64
     pub mtime_ms: i64
     pub ctime_ms: i64
+    /// Native precision for detecting same-millisecond saves during a focus refresh.
+    pub modified_ns: i64 = 0
+    pub changed_ns: i64 = 0
+    pub inode: u64 = 0
     /// The fields below are filled for `.md` files only.
     pub props: Vec<vault.Prop>
     /// Tags without `#`, from frontmatter and body.
