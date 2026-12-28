@@ -315,7 +315,8 @@ fn list_marker(t: str, at: u64, n: u64) -> u64 {
     if (p == '.' || p == ')') && is_space(t.byte(at + d + 1)) { d + 2 } else { 0 }
 }
 
-fn lower(s: str) -> str {
+/// ASCII lowercase, dropping everything else.
+pub fn lower(s: str) -> str {
     let o = ""
     for i in 0..s.len() {
         let c = s.byte(i)
