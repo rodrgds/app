@@ -65,7 +65,15 @@ pub enum Action {
 pub struct Query { pub kind: u8, pub text: str, pub from: edit.Pos }
 
 pub fn State.open(text: str, title: str) -> edit.State {
-    edit.State { doc: edit.Doc.new(text), title: title.clone() }
+    let s = edit.State { doc: edit.Doc.new(text), title: title.clone() }
+    // Start below the properties.
+    if s.doc.lines[0].text == "---" {
+        for i in 1..s.doc.lines.len() - 1 {
+            if s.doc.lines[i].text == "---" { s.caret.line = i + 1; break }
+        }
+        s.anchor = s.caret
+    }
+    s
 }
 
 fn State.image(s: edit.State, target: str) -> Option<edit.Image> {

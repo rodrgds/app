@@ -53,9 +53,17 @@ fn State.paint_line<M>(s: edit.State, i: u64, x0: f32, y0: f32, p: look.Palette,
                 write(mut v, o.kind, x0 + s.width - 16.0 - o.kind.len().to_f32() * 7.0, y0, 200.0, o.h, p.faint, 12.0, look.MONO)
             }
         }
-        .Quote => for d in 0..o.depth.to_u64() { fill(mut v, x0 + 20.0 * d.to_f32(), y0, 2.0, o.h, p.active, 0.0) }
+        .Quote => {
+            if s.callout_of(i) is .Some(kind) {
+                let tint = callout_color(kind, p)
+                fill(mut v, x0, y0, s.width, o.h, ui.Color.over_srgb(p.bg, tint, 0.06), 0.0)
+                fill(mut v, x0, y0, 2.0, o.h, tint, 0.0)
+            } else {
+                for d in 0..o.depth.to_u64() { fill(mut v, x0 + 20.0 * d.to_f32(), y0, 2.0, o.h, p.active, 0.0) }
+            }
+        }
         .Callout => {
-            fill(mut v, x0, y0, s.width, o.h, ui.Color.over_srgb(p.bg, callout_color(o.kind, p), 0.12), 6.0)
+            fill(mut v, x0, y0, s.width, o.h, ui.Color.over_srgb(p.bg, callout_color(o.kind, p), 0.12), 0.0)
             fill(mut v, x0, y0, 2.0, o.h, callout_color(o.kind, p), 0.0)
         }
         .Rule => if o.cells.len() == 1 { fill(mut v, x0, y0 + std.f32.round(o.h / 2.0), s.width, 1.0, p.active, 0.0) }
@@ -97,6 +105,10 @@ fn State.paint_line<M>(s: edit.State, i: u64, x0: f32, y0: f32, p: look.Palette,
         }
         _ => {}
     }
+    if o.block is .Callout && o.segs.is_empty() && !o.kind.is_empty() {
+        let name = "${std.text.upper(o.kind[..1])}${o.kind[1..]}"
+        write(mut v, name, x, y, s.width - 40.0, o.row_h, callout_color(o.kind, p), o.size, look.SERIF)
+    }
     // Text, one run per style and row.
     let k: u64 = 0
     for g in o.segs {
@@ -120,6 +132,18 @@ fn State.paint_line<M>(s: edit.State, i: u64, x0: f32, y0: f32, p: look.Palette,
             k = j + 1
         }
     }
+}
+
+/// The kind of the callout a quoted line belongs to.
+fn State.callout_of(s: edit.State, i: u64) -> Option<str> {
+    let k = i
+    while k > 0 && s.doc.lines[k - 1].text.trim().starts_with(">") { k -= 1 }
+    let head = s.doc.lines[k].text.trim()
+    let from = head.find("[!") ?? return .None
+    if !head[1..from].trim().is_empty() { return .None }
+    let to = head.find("]") ?? return .None
+    if to < from + 2 { return .None }
+    .Some(mark.lower(head[from + 2..to]))
 }
 
 /// Right edge of the last character on a row.

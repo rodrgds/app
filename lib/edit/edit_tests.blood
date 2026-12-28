@@ -161,3 +161,15 @@ test "random edits undo back to the start" (seed: u64, mut tape: std.Tape) {
         assert s.doc.text() == kept
     }
 }
+
+test "a note opens with the caret below its properties" {
+    assert edit.State.open("---\ntags: [a]\n---\nBody", "").caret == edit.Pos { line: 3 }
+    assert edit.State.open("---\nnever closed", "").caret == edit.Pos {}
+    assert edit.State.open("Body\n---\n---\n", "").caret == edit.Pos {}
+}
+
+test "quoted lines know their callout" {
+    let s = edit.State.open("> [!Tip]\n> body\n\n> just [!a] quote\n> more", "")
+    assert s.callout_of(1) == Option<str>.Some("tip")
+    assert s.callout_of(4) is .None
+}
