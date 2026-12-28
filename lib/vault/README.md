@@ -54,3 +54,39 @@ Run `tools/pkg app build app.vault_demo.main` and then
 The default is the read-only fixture. Run the native integration test with
 `blood test vault.native`.
 
+## API
+
+File operations take the trusted root separately from vault-relative paths,
+need `std.sys.Fs` and fail with `vault.Error`. The two frontmatter operations
+are pure and fail with `InvalidFrontmatter` if a safe edit cannot be identified.
+They support top-level keys in block mappings and leave the body untouched.
+Read the note, edit its text in memory, then save with its original version.
+
+```blood
+list(root: str) -> Index
+parse_all(mut index: Index)
+open(root: str) -> Index
+parse(mut item: Entry, text: str)
+lookup(index: Index, path: str) -> Option<view Entry>
+children(index: Index, folder: str) -> Children
+read(root: str, path: str) -> Document
+write(root: str, path: str, text: str, expected: Version) -> Version
+resolve(index: Index, source: str, target: str) -> Option<str>
+resolve_link(index: Index, source: str, link: Link) -> Option<str>
+backlinks(index: Index, path: str) -> Vec<str>
+create(root: str, path: str, text: str) -> Version
+create_note(root: str, desired: str, text: str = "") -> str
+make_folder(root: str, path: str)
+rename(root: str, from: str, to: str)
+trash(root: str, path: str)
+changes(old: Index, root: str) -> Vec<str>
+refresh(mut index: Index, paths: Vec<str>)
+set_property(text: str, key: str, value: Value) -> str
+remove_property(text: str, key: str) -> str
+edit_property(text: str, key: str, value: Option<Value>) -> str
+```
+
+`create` refuses an occupied path. `create_note` returns the actual path after
+adding a number if needed. `trash` moves the item to the vault's `.trash/` and
+numbers collisions. Call `refresh` after mutations. Pass a parsed `Link` to
+`resolve_link` so relative Markdown destinations keep their source directory.
