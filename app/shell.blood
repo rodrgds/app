@@ -1,0 +1,239 @@
+/// Drawing the window, and turning what happens in it into work.
+namespace app
+
+pub enum Msg {
+    Side(side.Msg)
+    Edit(edit.Msg)
+    Run(Command)
+    PickTab(u64)
+    CloseTab(u64)
+    Autosave(u64)
+    Blink
+    Look
+    Keep(bool)
+    Dismiss
+    Quit
+}
+
+pub fn shell(s: State, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
+    let size = ui.Size { w: 1280.0, h: 820.0 }
+    sh.window_with(ui.app.MAIN, "rgo-app", ui.app.WindowSpec {
+        kind: .Standard { initial_size: size, min: .Some(ui.Size { w: 560.0, h: 400.0 }), toolbar: .Unified {} }
+        theme: if s.dark { .Dark } else { .Light }
+    })
+    sh.on_quit(.Quit)
+    if s.focused {
+        sh.every("blink", std.time.millis(530), .Blink)
+        sh.every("look", std.time.millis(2000), .Look)
+    }
+}
+
+pub fn draw(s: State, mut v: ui.View<Msg>) {
+    let p = s.palette()
+    let root = v.style(ui.Style { bg: .Some(p.bg) })
+    v.row("root", ui.Box { h: .Fill, style: root }) { mut v =>
+        side.draw(s.side, p, mut v) { move m => Msg.Side(move m) }
+        v.col("main", ui.Box.fill()) { mut v =>
+            tabs(s, p, mut v)
+            if !s.notice.is_empty() { notice(s.notice, p, mut v) }
+            match s.tabs[s.at].page {
+                .Note(path) => {
+                    let .Some(i) = s.find_note(path) else { return }
+                    if s.notes[i].conflict { conflict(p, mut v) }
+                    edit.draw(s.notes[i].e, p, mut v) { move m => Msg.Edit(move m) }
+                }
+                .View(path) => blank(name_of(path), "This page isn't built yet", p, mut v)
+                .Empty => blank("", "", p, mut v)
+            }
+        }
+    }
+    for c in commands() { v.key(c.key, c.mods, .Run(c.cmd)) }
+    for i in 0..9 { v.key(.Char { ch: '1' + i.to_u32() }, ui.Mods { cmd: true }, .PickTab(i)) }
+}
+
+fn tabs(s: State, p: look.Palette, mut v: ui.View<Msg>) {
+    // Room for the window buttons when the sidebar isn't under them.
+    let left: f32 = if s.side.collapsed { 84.0 } else { 8.0 }
+    let line = v.style(ui.Style { bg: .Some(p.bg) })
+    v.row("tabs", ui.Box { h: .Fixed(BAR), gap: 4.0, align: .Center, pad: ui.Insets { left, right: 8.0 }, style: line }) { mut v =>
+        if s.side.collapsed { look.icon_button(mut v, "open", p, "panel-left", "Show sidebar", .Run(.ToggleSidebar)) }
+        let n = s.tabs.len().to_f32()
+        let w = std.num.clamp((s.page_width() - left - 80.0) / n - 4.0, 60.0, 200.0)
+        for i in 0..s.tabs.len() {
+            let on = i == s.at
+            let st = v.style(ui.Style {
+                radius: look.RADIUS
+                bg: .Some(if on { p.active } else { ui.Color.clear() })
+                hover_bg: .Some(if on { p.active } else { p.hover })
+                clip_children: true
+            })
+            v.row_ix(i, ui.Box { w: .Fixed(w), h: .Fixed(28.0), gap: 4.0, pad: ui.Insets { left: 10.0, right: 4.0 }, align: .Center, style: st }) { mut v =>
+                v.on_click(.PickTab(i))
+                let ink = v.style(ui.Style { color: .Some(if on { p.text } else { p.muted }), font: ui.Font.sized(13.0, ui.FACE_REGULAR), text_trim: .Cap })
+                v.text_box("label", title(s.tabs[i].page), .Fill, .Fixed(28.0), ink)
+                let x = v.style(ui.Style { radius: 4.0, hover_bg: .Some(p.line), opacity: if on { 1.0 } else { 0.0 }, hover_opacity: .Some(1.0), inherit_hover: true })
+                v.row("close", ui.Box { w: .Fixed(20.0), h: .Fixed(20.0), align: .Center, justify: .Center, style: x }) { mut v =>
+                    look.icon(mut v, "x", "x", 12.0, p.muted)
+                }
+                v.on_click(.CloseTab(i))
+                v.describe_label("Close tab")
+            }
+        }
+        look.icon_button(mut v, "new", p, "plus", "New tab", .Run(.NewTab))
+    }
+}
+
+fn strip(key: str, text: str, p: look.Palette, mut v: ui.View<Msg>, actions: |mut ui.View<Msg>| -> ()) {
+    let st = v.style(ui.Style { bg: .Some(p.raised) })
+    v.row(key, ui.Box { h: .Fixed(40.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(16.0, 0.0), style: st }) { mut v =>
+        let ink = v.style(ui.Style { color: .Some(p.text), font: ui.Font.sized(13.0, ui.FACE_REGULAR), text_trim: .Cap })
+        v.text_box("text", text, .Fill, .Fixed(40.0), ink)
+        actions(mut v)
+    }
+}
+
+fn notice(text: str, p: look.Palette, mut v: ui.View<Msg>) {
+    strip("notice", text, p, mut v) { mut v => look.icon_button(mut v, "hide", p, "x", "Dismiss", .Dismiss) }
+}
+
+fn conflict(p: look.Palette, mut v: ui.View<Msg>) {
+    strip("conflict", "This note also changed on disk.", p, mut v) { mut v =>
+        look.text_button(mut v, "theirs", p, "Use the disk version", .Plain, .Keep(false))
+        look.text_button(mut v, "mine", p, "Keep mine", .Primary, .Keep(true))
+    }
+}
+
+fn blank(heading: str, hint: str, p: look.Palette, mut v: ui.View<Msg>) {
+    v.col("blank", ui.Box { w: .Fill, h: .Fill, gap: 10.0, align: .Center, justify: .Center }) { mut v =>
+        if !heading.is_empty() {
+            let h = v.style(ui.Style { color: .Some(p.text), font: ui.Font.sized(28.0, look.SERIF) })
+            v.text("heading", heading, h)
+        }
+        if !hint.is_empty() {
+            let t = v.style(ui.Style { color: .Some(p.muted), font: ui.Font.sized(14.0, ui.FACE_REGULAR) })
+            v.text("hint", hint, t)
+        }
+    }
+}
+
+pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, ui.WindowHost } {
+    match move msg {
+        .Side(m) => {
+            let width = s.page_width()
+            let out: Vec<side.Action> = []
+            side.on(mut s.side, move m, mut out)
+            for a in out { sidebar(mut s, a, mut cmds) }
+            if s.page_width() != width { s.fit() }
+        }
+        .Edit(m) => {
+            let .Some(i) = s.current() else { return }
+            let out: Vec<edit.Action> = []
+            provide { edit.Metrics.Host(s.host) } { edit.on(mut s.notes[i].e, move m, mut out) }
+            for a in out { editor(mut s, i, a, mut cmds) }
+        }
+        .Run(cmd) => run(mut s, cmd)
+        .PickTab(i) => s.pick_tab(i)
+        .CloseTab(i) => s.close_tab(i)
+        .Autosave(n) => if n == s.edits { let _ = s.save_all() }
+        .Blink => if s.current() is .Some(i) { s.notes[i].e.blink = !s.notes[i].e.blink }
+        .Look => s.refresh()
+        .Keep(mine) => s.settle_conflict(mine)
+        .Dismiss => s.notice = ""
+        .Quit => {
+            // A second quit leaves even if something could not be saved.
+            if s.save_all() || s.quitting { cmds.quit() } else { s.quitting = true; s.notice = "Some edits aren't saved. Quit again to discard them." }
+        }
+    }
+}
+
+fn editor(mut s: State, i: u64, a: edit.Action, mut cmds: ui.Cmds<Msg>)
+    needs { std.sys.Fs, std.sys.Process, ui.WindowHost } {
+    match a {
+        .Copy(text) => { let _ = ui.engine.host_clipboard_write(s.host, text) }
+        .Paste => {
+            let .Some(text) = ui.engine.host_clipboard_read(s.host) else { return }
+            s.notes[i].e.insert(text)
+            provide { edit.Metrics.Host(s.host) } { s.notes[i].e.reveal() }
+            changed(mut s, mut cmds)
+        }
+        .Changed => changed(mut s, mut cmds)
+        .OpenLink { target, new_tab } => s.follow(target, new_tab)
+        .OpenUrl(url) => launch(mut s, ["/usr/bin/open", url.clone()])
+        .OpenTag(_) => {}
+        .Suggest(_) => {}
+    }
+}
+
+fn changed(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    s.edits += 1
+    s.quitting = false
+    cmds.after(std.time.millis(SAVE_MS), .Autosave(s.edits))
+}
+
+fn launch(mut s: State, argv: Vec<str>) needs { std.sys.Process } {
+    let _ = std.sys.Process.run(std.sys.argv_command(argv)) catch { _ => { s.notice = "Couldn't open that"; return } }
+}
+
+fn sidebar(mut s: State, a: side.Action, mut cmds: ui.Cmds<Msg>)
+    needs { std.sys.Fs, std.sys.Process, ui.WindowHost } {
+    match a {
+        .OpenNote(path) => s.show(page_for(path), false)
+        .OpenBase(path) => s.show(.View(path.clone()), false)
+        .OpenView(path) => s.show(.View(path.clone()), false)
+        .OpenDaily(d) => s.open_or_create("daily/$d.md")
+        .OpenQuarter(d) => s.open_or_create("quarters/${d.year}-Q${(d.month - 1) / 3 + 1}.md")
+        .NewNote(folder) => new_note(mut s, folder)
+        .NewFolder(path) => {
+            vault.make_folder(s.root, path) catch { e => { s.notice = why(e); return } }
+            s.reindex()
+        }
+        .Rename { path, name } => rename(mut s, path, name)
+        .Trash(path) => trash(mut s, path)
+        .RevealInFinder(path) => launch(mut s, ["/usr/bin/open", "-R", "${s.root}/$path"])
+        .CopyLink(path) => { let _ = ui.engine.host_clipboard_write(s.host, "[[${name_of(path)}]]") }
+        .Pin { .. } | .Unpin { .. } => s.notice = "Pinning isn't built yet"
+        .Focus(id) => cmds.focus(id)
+    }
+}
+
+fn rename(mut s: State, path: str, name: str) needs { std.sys.Fs, ui.WindowHost } {
+    if !s.save_all() { s.notice = "Save this note before renaming it"; return }
+    let parent = std.path.parent(path) ?? ""
+    let folder = if parent.is_empty() { "" } else { "$parent/" }
+    let ext = std.path.extension(path) ?? ""
+    let to = if ext.is_empty() || name.ends_with(".$ext") { "$folder$name" } else { "$folder$name.$ext" }
+    vault.rename(s.root, path, to) catch { e => { s.notice = why(e); return } }
+    // Everything open under the old path follows it, folders included.
+    for t in 0..s.tabs.len() {
+        if s.tabs[t].page is .Note(p) && moved(p, path, to) is .Some(q) { s.tabs[t].page = .Note(move q) }
+    }
+    for i in 0..s.notes.len() {
+        if moved(s.notes[i].path, path, to) is .Some(q) { s.notes[i].e.title = name_of(q); s.notes[i].path = move q }
+    }
+    s.reindex()
+    s.arrive()
+}
+
+fn moved(path: str, from: str, to: str) -> Option<str> {
+    if path == from { return .Some(to.clone()) }
+    if path.starts_with("$from/") { return .Some("$to${path[from.len()..]}") }
+    .None
+}
+
+fn trash(mut s: State, path: str) needs { std.sys.Fs, ui.WindowHost } {
+    if !s.save_all() { s.notice = "Some edits aren't saved yet"; return }
+    vault.trash(s.root, path) catch { e => { s.notice = why(e); return } }
+    let i = s.tabs.len()
+    while i > 0 {
+        i -= 1
+        if s.tabs[i].page is .Note(p) && moved(p, path, "") is .Some { s.tabs[i].page = .Empty }
+    }
+    let n = s.notes.len()
+    while n > 0 {
+        n -= 1
+        if moved(s.notes[n].path, path, "") is .Some { let _ = s.notes.remove(n) ?? return }
+    }
+    s.reindex()
+    s.arrive()
+}

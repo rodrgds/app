@@ -1,0 +1,72 @@
+/// Where features plug in: which page a file opens as, the commands, and their shortcuts.
+/// To add a command, add a variant, a row in `commands` and an arm in `run`.
+namespace app
+
+@derive(Copy, Eq)
+pub enum Command {
+    Tasks
+    Today
+    NewNote
+    NewTab
+    CloseTab
+    Back
+    Forward
+    ToggleSidebar
+    ToggleTheme
+    Save
+}
+
+pub struct Entry { pub cmd: Command, pub name: str, pub key: ui.KeyIn, pub mods: ui.Mods }
+
+pub fn commands() -> Vec<Entry> {
+    let cmd = ui.Mods { cmd: true }
+    let shift = ui.Mods { cmd: true, shift: true }
+    [
+        Entry { cmd: .Tasks, name: "Open tasks", key: .Char { ch: 't' }, mods: shift }
+        Entry { cmd: .Today, name: "Open today's note", key: .Char { ch: 'd' }, mods: cmd }
+        Entry { cmd: .NewNote, name: "New note", key: .Char { ch: 'n' }, mods: cmd }
+        Entry { cmd: .NewTab, name: "New tab", key: .Char { ch: 't' }, mods: cmd }
+        Entry { cmd: .CloseTab, name: "Close tab", key: .Char { ch: 'w' }, mods: cmd }
+        Entry { cmd: .Back, name: "Go back", key: .Char { ch: '[' }, mods: cmd }
+        Entry { cmd: .Forward, name: "Go forward", key: .Char { ch: ']' }, mods: cmd }
+        Entry { cmd: .ToggleSidebar, name: "Toggle sidebar", key: .Char { ch: 'e' }, mods: shift }
+        Entry { cmd: .ToggleTheme, name: "Toggle light and dark", key: .Char { ch: 'l' }, mods: shift }
+        Entry { cmd: .Save, name: "Save", key: .Char { ch: 's' }, mods: cmd }
+    ]
+}
+
+pub fn run(mut s: State, cmd: Command) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
+    match cmd {
+        .Tasks => s.show(.View("Planner.planner"), false)
+        .Today => s.open_or_create("daily/${s.side.calendar.today}.md")
+        .NewNote => new_note(mut s, "inbox")
+        .NewTab => s.new_tab()
+        .CloseTab => s.close_tab(s.at)
+        .Back => s.travel(false)
+        .Forward => s.travel(true)
+        .ToggleSidebar => { s.side.collapsed = !s.side.collapsed; s.fit() }
+        .ToggleTheme => s.dark = !s.dark
+        .Save => { let _ = s.save_all() }
+    }
+}
+
+/// Which page shows a file.
+pub fn page_for(path: str) -> Page {
+    if (std.path.extension(path) ?? "") == "md" { .Note(path.clone()) } else { .View(path.clone()) }
+}
+
+pub fn title(page: Page) -> str {
+    match page {
+        .Empty => "New tab"
+        .Note(path) => name_of(path)
+        .View(path) => if path == "Planner.planner" { "Tasks" } else { name_of(path) }
+    }
+}
+
+pub fn new_note(mut s: State, folder: str) needs { std.sys.Fs, ui.WindowHost } {
+    let at = if folder.is_empty() { "" } else { "$folder/" }
+    let path = "${at}Untitled.md"
+    let n: u64 = 1
+    while vault.lookup(s.index, path) is .Some { n += 1; path = "${at}Untitled $n.md" }
+    s.open_or_create(path)
+}

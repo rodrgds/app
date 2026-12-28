@@ -1,0 +1,246 @@
+/// The window's state, and everything that touches files. Open notes are keyed by path, so two tabs
+/// on one note share its text and can never overwrite each other.
+namespace app
+
+/// What a tab shows. A new kind of page is a new variant here plus its lines in `features.blood`.
+@derive(Eq)
+pub enum Page {
+    Empty
+    Note(str)
+    View(str)
+}
+
+pub struct Tab { pub page: Page, pub back: Vec<Page> = [], pub forward: Vec<Page> = [] }
+
+pub struct Note {
+    pub path: str
+    pub e: edit.State
+    pub version: vault.Version
+    /// `e.doc.rev` at the last save.
+    pub saved: u64
+    /// The file changed on disk while this copy had unsaved edits.
+    pub conflict: bool = false
+}
+
+pub struct State {
+    pub root: str
+    pub index: vault.Index
+    pub side: side.State
+    pub tabs: Vec<Tab>
+    pub at: u64 = 0
+    pub notes: Vec<Note> = []
+    pub dark: bool = true
+    pub w: f32 = 1280.0
+    pub h: f32 = 820.0
+    pub host: u64 = 0
+    pub focused: bool = false
+    pub notice: str = ""
+    /// Counts edits, so only the last pending autosave runs.
+    pub edits: u64 = 0
+    pub quitting: bool = false
+}
+
+pub const BAR: f32 = 38.0
+const SAVE_MS: i64 = 500
+
+pub fn State.palette(s: State) -> look.Palette { if s.dark { look.dark() } else { look.light() } }
+
+pub fn State.page_width(s: State) -> f32 { if s.side.collapsed { s.w } else { s.w - s.side.width } }
+
+pub fn State.find_note(s: State, path: str) -> Option<u64> {
+    for i in 0..s.notes.len() { if s.notes[i].path == path { return .Some(i) } }
+    .None
+}
+
+/// The note in the current tab.
+pub fn State.current(s: State) -> Option<u64> {
+    match s.tabs[s.at].page { .Note(path) => s.find_note(path), _ => .None }
+}
+
+pub fn why(e: vault.Error) -> str {
+    match e {
+        .InvalidPath => "That name can't be used"
+        .InvalidUtf8 => "This file isn't text"
+        .Changed => "The file changed on disk"
+        .Io(io) => if io.kind is .NotFound { "The file no longer exists" } else { "Couldn't read or write the file" }
+    }
+}
+
+/// A file's name without folder or extension.
+fn name_of(path: str) -> str {
+    let name = std.path.file_name(path) ?? path.clone()
+    let dot = name.rfind(".") ?? 0
+    if dot > 0 { name[..dot].clone() } else { move name }
+}
+
+/// Lay the current note out for the window's size.
+pub fn State.fit(mut s: State) needs { ui.WindowHost } {
+    let .Some(i) = s.current() else { return }
+    if s.host == 0 { return }
+    let room = s.page_width()
+    let col = std.num.min(room - 96.0, look.LINE_WIDTH)
+    s.notes[i].e.left = std.f32.floor((room - col) / 2.0)
+    provide { edit.Metrics.Host(s.host) } { s.notes[i].e.settle(col, s.h - BAR) }
+}
+
+/// Write a note if it has edits. False when it could not be saved.
+pub fn State.save(mut s: State, i: u64) -> bool needs { std.sys.Fs } {
+    let rev = s.notes[i].e.doc.rev
+    if rev == s.notes[i].saved { return true }
+    if s.notes[i].conflict { return false }
+    let text = s.notes[i].e.doc.text()
+    let path = s.notes[i].path.clone()
+    let v = vault.write(s.root, path, text, s.notes[i].version) catch {
+        vault.Error.Changed => { s.notes[i].conflict = true; return false }
+        e => { s.notice = "${why(e)}: $path"; return false }
+    }
+    s.notes[i].version = v
+    s.notes[i].saved = rev
+    for k in 0..s.index.entries.len() {
+        if s.index.entries[k].path == path { vault.parse(mut s.index.entries[k], text); break }
+    }
+    true
+}
+
+pub fn State.save_all(mut s: State) -> bool needs { std.sys.Fs } {
+    let ok = true
+    for i in 0..s.notes.len() { if !s.save(i) { ok = false } }
+    ok
+}
+
+/// Forget notes no tab shows any more, once they are saved.
+fn State.prune(mut s: State) needs { std.sys.Fs } {
+    let i = 0
+    while i < s.notes.len() {
+        let path = s.notes[i].path.clone()
+        let shown = false
+        for t in s.tabs { if t.page is .Note(p) && p == path { shown = true } }
+        if shown || !s.save(i) { i += 1 } else { let _ = s.notes.remove(i) ?? return }
+    }
+}
+
+/// Bring in changes made by another program. Unsaved edits are never replaced.
+pub fn State.refresh(mut s: State) needs { std.sys.Fs, ui.WindowHost } {
+    for i in 0..s.notes.len() {
+        let doc = vault.read(s.root, s.notes[i].path) catch { _ => continue }
+        if doc.version == s.notes[i].version { continue }
+        if s.notes[i].e.doc.rev != s.notes[i].saved {
+            s.notes[i].conflict = true
+        } else {
+            s.notes[i].e.reload(doc.text)
+            s.notes[i].saved = s.notes[i].e.doc.rev
+            s.notes[i].version = doc.version
+        }
+    }
+    s.fit()
+}
+
+/// Settle a conflict: keep this copy, or take the one on disk. Undo still reaches the other text.
+pub fn State.settle_conflict(mut s: State, mine: bool) needs { std.sys.Fs, ui.WindowHost } {
+    let .Some(i) = s.current() else { return }
+    let doc = vault.read(s.root, s.notes[i].path) catch { e => { s.notice = why(e); return } }
+    s.notes[i].version = doc.version
+    s.notes[i].conflict = false
+    if mine {
+        let _ = s.save(i)
+    } else {
+        s.notes[i].e.reload(doc.text)
+        s.notes[i].saved = s.notes[i].e.doc.rev
+        s.fit()
+    }
+}
+
+/// Show a page in the current tab, or in a new one.
+pub fn State.show(mut s: State, move page: Page, new_tab: bool) needs { std.sys.Fs, ui.WindowHost } {
+    if page is .Note(path) && !s.load(path) { return }
+    if s.tabs[s.at].page == page { return }
+    if new_tab {
+        s.at += 1
+        s.tabs.insert(s.at, Tab { page: move page }) ?? return
+    } else {
+        let old = std.mem.replace(mut s.tabs[s.at].page, move page)
+        if !(old is .Empty) { s.tabs[s.at].back.push(move old) }
+        s.tabs[s.at].forward.clear()
+    }
+    s.arrive()
+}
+
+/// The current tab changed.
+fn State.arrive(mut s: State) needs { std.sys.Fs, ui.WindowHost } {
+    s.side.active = match s.tabs[s.at].page { .Note(p) => p.clone(), .View(p) => p.clone(), .Empty => "" }
+    for i in 0..s.notes.len() { s.notes[i].e.focused = false }
+    if s.current() is .Some(i) { s.notes[i].e.focused = true; s.notes[i].e.blink = true }
+    s.prune()
+    s.fit()
+}
+
+fn State.load(mut s: State, path: str) -> bool needs { std.sys.Fs } {
+    if s.find_note(path) is .Some { return true }
+    let doc = vault.read(s.root, path) catch { e => { s.notice = why(e); return false } }
+    let e = edit.State.open(doc.text, name_of(path))
+    e.rewind()
+    let saved = e.doc.rev
+    s.notes.push(Note { path: path.clone(), e: move e, version: doc.version, saved })
+    true
+}
+
+pub fn State.travel(mut s: State, forward: bool) needs { std.sys.Fs, ui.WindowHost } {
+    let to = if forward { s.tabs[s.at].forward.pop() ?? return } else { s.tabs[s.at].back.pop() ?? return }
+    if to is .Note(path) && !s.load(path) { return }
+    let old = std.mem.replace(mut s.tabs[s.at].page, move to)
+    if forward { s.tabs[s.at].back.push(move old) } else { s.tabs[s.at].forward.push(move old) }
+    s.arrive()
+}
+
+pub fn State.pick_tab(mut s: State, i: u64) needs { std.sys.Fs, ui.WindowHost } {
+    if i < s.tabs.len() { s.at = i; s.arrive() }
+}
+
+pub fn State.new_tab(mut s: State) needs { std.sys.Fs, ui.WindowHost } {
+    s.tabs.push(Tab { page: .Empty })
+    s.at = s.tabs.len() - 1
+    s.arrive()
+}
+
+pub fn State.close_tab(mut s: State, i: u64) needs { std.sys.Fs, ui.WindowHost } {
+    if i >= s.tabs.len() { return }
+    if s.tabs[i].page is .Note(path) && s.find_note(path) is .Some(n) && !s.save(n) { return }
+    let _ = s.tabs.remove(i) ?? return
+    if s.tabs.is_empty() { s.tabs.push(Tab { page: .Empty }) }
+    if s.at > i || s.at >= s.tabs.len() { s.at = s.at.saturating_sub(1) }
+    s.arrive()
+}
+
+/// Read the vault again after files were added, moved or removed.
+pub fn State.reindex(mut s: State) needs { std.sys.Fs } {
+    s.index = vault.open(s.root) catch { e => { s.notice = why(e); return } }
+    side.set_index(mut s.side, s.index)
+    s.side.calendar.days = daily_days(s.index)
+}
+
+pub fn daily_days(index: vault.Index) -> Set<std.time.Date> {
+    let days: Set<std.time.Date> = Set.new()
+    for e in index.entries {
+        if e.folder == "daily" && (try std.time.parse_date(e.name)) is .Ok(d) { let _ = days.insert(d) }
+    }
+    days
+}
+
+/// Open a note, creating it first when it isn't there yet.
+pub fn State.open_or_create(mut s: State, path: str) needs { std.sys.Fs, ui.WindowHost } {
+    if vault.lookup(s.index, path) is .None {
+        let _ = vault.create(s.root, path, "") catch { e => { s.notice = why(e); return } }
+        s.reindex()
+    }
+    s.show(.Note(path.clone()), false)
+}
+
+/// Follow a `[[link]]` from the current note. A link to nothing creates the note beside it.
+pub fn State.follow(mut s: State, target: str, new_tab: bool) needs { std.sys.Fs, ui.WindowHost } {
+    let .Some(i) = s.current() else { return }
+    let from = s.notes[i].path.clone()
+    match vault.resolve(s.index, from, target) {
+        .Some(path) => s.show(page_for(path), new_tab)
+        .None => s.open_or_create("notes/$target.md")
+    }
+}

@@ -1,56 +1,60 @@
+/// `rgo-app VAULT [NOTE] [--shot FILE.png]`
 namespace app
 
-const SERIF: u8 = look.SERIF
-
-pub enum Msg { Insert(str), Backspace, Newline, Nothing }
-
-pub struct State { text: str }
-
-fn draw(s: State, mut v: ui.View<Msg>) {
-    let bg = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x100F0F, 1.0)), pad: ui.Insets.all(40.0) })
-    v.col("root", ui.Box { h: .Fill, gap: 12.0, style: bg }) { mut v =>
-        let title = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xCECDC3, 1.0)), font: ui.Font.sized(34.0, SERIF) })
-        v.text("title", "2026-12-28", title)
-        v.stack("editor", ui.Box { h: .Fixed(200.0) }) { mut v =>
-            v.on_input { move ev =>
-                match ev.kind {
-                    .Text { text } => .Send(.Insert(text.clone()))
-                    .Key { key: .Space, .. } => .Send(.Insert(" "))
-                    .Key { key: .Backspace, .. } => .Send(.Backspace)
-                    .Key { key: .Enter, .. } => .Send(.Newline)
-                    .Down { .. } => .Take
-                    _ => .Pass
-                }
-            }
-            let ink = ui.Color.from_rgb(0xCECDC3, 1.0)
-            let link = ui.Color.from_rgb(0xDA702C, 1.0)
-            let _ = v.paint_text("Mixed ", ui.PaintText { at: ui.Rect { x: 0.0, y: 0.0, w: 200.0, h: 28.0 }, color: ink, font: ui.Font.sized(18.0, SERIF) })
-            let _ = v.paint_text("styles", ui.PaintText { at: ui.Rect { x: 60.0, y: 0.0, w: 200.0, h: 28.0 }, color: link, font: ui.Font.sized(18.0, ui.FACE_BOLD) })
-            let _ = v.paint_text(s.text, ui.PaintText { at: ui.Rect { x: 0.0, y: 40.0, w: 700.0, h: 28.0 }, color: ink, font: ui.Font.sized(18.0, SERIF) })
-        }
-    }
+fn open(root: str) -> State needs { std.sys.Fs, std.sys.Clock } fails { vault.Error, std.sys.IoError } {
+    let index = vault.list(root)?
+    let config = side_config(root) catch { _ => side.Config {} }
+    let today = std.time.local(std.sys.Clock.wall())?.date
+    let bar = side.new(index, move config, today)
+    bar.calendar.days = daily_days(index)
+    State { root: root.clone(), index: move index, side: move bar, tabs: [Tab { page: .Empty }] }
 }
 
-fn on(mut s: State, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
-    match move msg {
-        .Insert(t) => s.text.push(t)
-        .Backspace => { if s.text.len() > 0 { s.text = s.text[0..s.text.floor_char_boundary(s.text.len() - 1)].clone() } }
-        .Newline => s.text.push("\n")
-        .Nothing => {}
-    }
-}
-
-fn shell(_s: State, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
-    sh.window(ui.app.MAIN, "tinta", 900.0, 600.0)
+/// The sidebar's sections and icons stay in the file the Obsidian plugin already uses.
+fn side_config(root: str) -> side.Config needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    side.parse(std.sys.Fs.read_text("$root/.obsidian/plugins/belki-today/data.json")?)?
 }
 
 pub fn main() -> u8 {
-    provide { ui.WindowHost } {
+    provide { ui.WindowHost, std.sys.Host } {
+        let args = std.os.args()
+        if args.is_empty() { std.sys.Stdio.eprintln("usage: rgo-app VAULT [NOTE] [--shot FILE.png]"); return 2 }
+        let s = open(args[0]) catch { _ => { std.sys.Stdio.eprintln("Can't open the vault at ${args[0]}"); return 1 } }
+        let shot = if args.len() > 2 && args[args.len() - 2] == "--shot" { args[args.len() - 1].clone() } else { "" }
+        if args.len() > 1 && args[1] != "--shot" { s.show(page_for(args[1]), false) }
+
         let r = ui.app.Runner.open<ui.app.Main, Msg>()
         defer r.close()
-        r.font(SERIF, "/Users/rgo/dev/tinta/assets/fonts/GeistSerif-Regular.ttf")
-        let s = State { text: "" }
-        while r.next(mut s, shell, { _id, s, mut v => draw(s, mut v) }, on) {}
+        r.set_fonts(look.faces())
+        let frames: u64 = 0
+        while r.next(mut s, shell, { _id, s, mut v => draw(s, mut v) }, { mut s, move m, mut cmds => on(mut s, move m, mut cmds) }) {
+            if r.window(ui.app.MAIN) is .Some(info) {
+                let host = r.window_handle(ui.app.MAIN)
+                if host != s.host || info.w != s.w || info.h != s.h {
+                    s.host = host
+                    s.w = info.w
+                    s.h = info.h
+                    s.fit()
+                    r.invalidate_all()
+                }
+                if info.focused != s.focused {
+                    s.focused = info.focused
+                    if s.focused { s.refresh() } else { let _ = s.save_all() }
+                    r.invalidate_all()
+                }
+            }
+            frames += 1
+            // Links, tags and properties are read once the window is already up.
+            if frames == 2 {
+                vault.parse_all(mut s.index) catch { e => s.notice = why(e) }
+                r.wake_now()
+            }
+            if !shot.is_empty() {
+                if frames < 20 { r.wake_now() }
+                if frames == 20 { r.with_window(ui.app.MAIN) { mut w => let _ = w.screenshot(shot) } }
+            }
+        }
+        let _ = s.save_all()
         0
     }
 }
