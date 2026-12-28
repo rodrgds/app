@@ -52,6 +52,7 @@ pub fn main() -> u8 {
                 }
             }
             frames += 1
+            if frames == 1 && !shot.is_empty() { std.sys.Stdio.eprintln("first frame ${std.time.wall_ns() / 1000000}") }
             // Links, tags and properties are read once the window is already up.
             if frames == 2 {
                 vault.parse_all(mut s.index) catch { e => s.notice = why(e) }

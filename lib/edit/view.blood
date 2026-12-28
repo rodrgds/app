@@ -106,7 +106,9 @@ fn State.paint_line<M>(s: edit.State, i: u64, x0: f32, y0: f32, p: look.Palette,
         _ => {}
     }
     if o.block is .Callout && o.segs.is_empty() && !o.kind.is_empty() {
-        let name = "${std.text.upper(o.kind[..1])}${o.kind[1..]}"
+        // Obsidian allows options after a bar, like [!gallery|row].
+        let kind = o.kind[..o.kind.find("|") ?? o.kind.len()]
+        let name = "${std.text.upper(kind[..kind.floor_char_boundary(1)])}${kind[kind.floor_char_boundary(1)..]}"
         write(mut v, name, x, y, s.width - 40.0, o.row_h, callout_color(o.kind, p), o.size, look.SERIF)
     }
     // Text, one run per style and row.

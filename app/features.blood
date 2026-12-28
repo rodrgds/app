@@ -47,7 +47,12 @@ pub fn run(mut s: State, cmd: Command) needs { std.sys.Fs, std.sys.Clock, ui.Win
         .Switch => find.quick(mut s.find, s.index, s.recent.view_of())
         .Palette => {
             let list: Vec<find.Command> = []
-            for e in commands() { list.push(find.Command { index: list.len(), title: e.name.clone(), shortcut: keys(e) }) }
+            let all = commands()
+            for i in 0..all.len() {
+                let e = all[i]
+                if e.cmd is .Palette { continue }
+                list.push(find.Command { index: i, title: e.name.clone(), shortcut: keys(e) })
+            }
             find.palette(mut s.find, s.index, list.view_of())
         }
         .Tasks => s.show(.View(TASKS), false)
