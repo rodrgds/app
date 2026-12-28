@@ -173,3 +173,18 @@ test "quoted lines know their callout" {
     assert s.callout_of(1) == Option<str>.Some("tip")
     assert s.callout_of(4) is .None
 }
+
+test "table cells line up under each other and keep their bytes" {
+    provide { edit.Metrics.Fixed } {
+        let s = edit.State.open("| Place | Days |\n| --- | --- |\n| A much longer place | 3 |\n\nend", "")
+        s.caret.line = 4
+        s.anchor = s.caret
+        s.settle(700.0, 600.0)
+        let head = s.doc.lines[0].laid.cell(10)
+        let body = s.doc.lines[2].laid.cell(24)
+        assert head.x == body.x
+        assert head.x > 100.0
+        // A click on the second column lands in the second cell.
+        assert s.doc.lines[2].laid.byte_at(0, body.x + 1.0) == 24
+    }
+}

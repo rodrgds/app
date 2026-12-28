@@ -31,7 +31,7 @@ fn color_of(g: edit.Seg, o: edit.Laid, p: look.Palette) -> ui.Color {
         .Frontmatter => p.muted
         .Task { done } => if done { p.muted } else { p.text }
         .Callout => callout_color(o.kind, p)
-        .TableRow { header } => if header { p.text } else { p.muted }
+        .TableRow { header } => if header { p.muted } else { p.text }
         _ => p.text
     }
 }
@@ -206,6 +206,13 @@ pub fn draw<M: std.Clone + std.Storable>(s: edit.State, p: look.Palette, mut v: 
                     v.col_ix(i, ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: s.left, top: y + 8.0, right: 0.0, bottom: 0.0 } }) { mut v =>
                         v.image("image", ui.Size { w, h: im.h * (w / im.w) }, im.id)
                     }
+                }
+            }
+            if o.thumb && s.image(o.targets[0]) is .Some(im) {
+                let k = std.num.min(THUMB_W / im.w, THUMB_H / im.h)
+                let at = s.left + o.left - 16.0 - THUMB_W
+                v.col_ix(i, ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: at, top: y + (o.h - im.h * k) / 2.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                    v.image("image", ui.Size { w: im.w * k, h: im.h * k }, im.id)
                 }
             }
             y += o.h
