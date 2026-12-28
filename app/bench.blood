@@ -1,0 +1,25 @@
+/// Editor timings on a long note: `tools/pkg app run app.bench.main --release`.
+namespace app.bench
+
+pub fn main() {
+    provide { std.sys.Host, edit.Metrics.Fixed } {
+        let text = ""
+        for i in 0..2000 { text.push("## Part $i\n\nSome **bold** words with a [[link]] and `code`, long enough to wrap onto a second row of text in the pane.\n\n- [ ] a task #tag\n") }
+        let t0 = std.sys.Clock.now()
+        let s = edit.State.open(text, "Long")
+        s.rewind()
+        s.settle(748.0, 800.0)
+        let t1 = std.sys.Clock.now()
+        s.scroll_to_line(9000)
+        let out: Vec<edit.Action> = []
+        edit.on(mut s, .Focus, mut out)
+        let t2 = std.sys.Clock.now()
+        for i in 0..200 { edit.on(mut s, .Text("a"), mut out) }
+        let t3 = std.sys.Clock.now()
+        for i in 0..200 { edit.on(mut s, .Wheel { dy: -40.0 }, mut out) }
+        let t4 = std.sys.Clock.now()
+        let bytes = s.doc.text().len()
+        let t5 = std.sys.Clock.now()
+        std.sys.Stdio.eprintln("${s.doc.lines.len()} lines, $bytes bytes: open ${(t1 - t0) / 1000} us, key ${(t3 - t2) / 200000} us, wheel ${(t4 - t3) / 200000} us, text ${(t5 - t4) / 1000} us")
+    }
+}

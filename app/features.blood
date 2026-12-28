@@ -38,7 +38,7 @@ pub fn commands() -> Vec<Entry> {
     ]
 }
 
-pub fn run(mut s: State, cmd: Command) needs { std.sys.Fs, ui.WindowHost } {
+pub fn run(mut s: State, cmd: Command) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
     match cmd {
         .Tasks => s.show(.View(TASKS), false)
         .Today => s.open_or_create("daily/${s.side.calendar.today}.md")
@@ -66,7 +66,7 @@ pub fn title(page: Page) -> str {
     }
 }
 
-pub fn new_note(mut s: State, folder: str) needs { std.sys.Fs, ui.WindowHost } {
+pub fn new_note(mut s: State, folder: str) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
     let at = if folder.is_empty() { "" } else { "$folder/" }
     let path = "${at}Untitled.md"
     let n: u64 = 1

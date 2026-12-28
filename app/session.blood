@@ -1,0 +1,53 @@
+/// What the app remembers between runs, in `~/Library/Application Support/rgo-app`. Losing these
+/// files loses nothing but the open tabs. `config.json` says where the vault is: {"vault": "/path"}.
+namespace app
+
+@derive(std.Json)
+struct Setup { vault: str }
+
+@derive(std.Json)
+struct Session { tabs: Vec<str> = [], at: u64 = 0, dark: bool = true, collapsed: bool = false, side: f64 = 278.0, w: f64 = 1280.0, h: f64 = 820.0 }
+
+fn home() -> str needs { std.sys.Env } { "${std.sys.Env.var("HOME") ?? "."}/Library/Application Support/rgo-app" }
+
+/// The configured vault, or "" when there is none yet.
+pub fn vault_path(dir: str) -> str needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text("$dir/config.json") catch { _ => return "" }
+    let c: Setup = std.json.decode<Setup>(text) catch { _ => return "" }
+    c.vault.clone()
+}
+
+pub fn State.restore(mut s: State, dir: str) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
+    let text = std.sys.Fs.read_text("$dir/session.json") catch { _ => return }
+    let old: Session = std.json.decode<Session>(text) catch { _ => return }
+    s.dark = old.dark
+    s.side.collapsed = old.collapsed
+    s.side.width = std.num.clamp(old.side, 200.0, 480.0).to_f32()
+    s.w = std.num.max(old.w, 560.0).to_f32()
+    s.h = std.num.max(old.h, 400.0).to_f32()
+    let tabs: Vec<Tab> = []
+    for path in old.tabs {
+        if vault.lookup(s.index, path) is .Some { tabs.push(Tab { page: page_for(path) }) }
+    }
+    if tabs.is_empty() { return }
+    s.tabs = move tabs
+    s.at = std.num.min(old.at, s.tabs.len() - 1)
+    let i = s.tabs.len()
+    while i > 0 {
+        i -= 1
+        if s.tabs[i].page is .Note(path) && !s.load(path) { s.tabs[i].page = .Empty }
+    }
+    s.arrive()
+}
+
+pub fn State.remember(s: State, dir: str) needs { std.sys.Fs } {
+    let paths: Vec<str> = []
+    let at: u64 = 0
+    for i in 0..s.tabs.len() {
+        if i == s.at { at = paths.len() }
+        match s.tabs[i].page { .Note(p) => paths.push(p.clone()), .View(p) => paths.push(p.clone()), .Empty => {} }
+    }
+    let now = Session { tabs: move paths, at, dark: s.dark, collapsed: s.side.collapsed, side: s.side.width.to_f64(), w: s.w.to_f64(), h: s.h.to_f64() }
+    std.sys.Fs.make_dir_all(dir) catch { _ => return }
+    std.sys.Fs.write_atomic("$dir/session.json", std.bytes.of_str(std.json.encode(now)).view_of()) catch { _ => return }
+}

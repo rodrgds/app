@@ -81,3 +81,23 @@ test "renaming and trashing a folder carries its open notes along" {
         assert vault.read(s.root, ".trash/texts/B.md")?.text == "xyold\n"
     }
 }
+
+test "a session comes back with its tabs, without notes that are gone" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let t = std.r#test.TempDir.with_prefix("rgo-app")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let s = fixture("${t.path()}")?
+        s.show(.Note("notes/A.md"), false)
+        s.show(.Note("notes/B.md"), true)
+        s.dark = false
+        let dir = "${s.root}/.state dir"
+        s.remember(dir)
+        let _ = std.sys.Fs.remove("${s.root}/notes/A.md")?
+        let back = open(s.root)?
+        back.restore(dir)
+        assert back.tabs.len() == 1
+        assert back.tabs[back.at].page == Page.Note("notes/B.md")
+        assert back.current() is .Some
+        assert !back.dark
+    }
+}

@@ -4,6 +4,7 @@ namespace app
 pub enum Msg {
     Side(side.Msg)
     Edit(edit.Msg)
+    Board(board.Msg)
     Run(Command)
     PickTab(u64)
     CloseTab(u64)
@@ -16,7 +17,7 @@ pub enum Msg {
 }
 
 pub fn shell(s: State, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
-    let size = ui.Size { w: 1280.0, h: 820.0 }
+    let size = ui.Size { w: s.w, h: s.h }
     sh.window_with(ui.app.MAIN, "rgo-app", ui.app.WindowSpec {
         kind: .Standard { initial_size: size, min: .Some(ui.Size { w: 560.0, h: 400.0 }), toolbar: .Unified {} }
         theme: if s.dark { .Dark } else { .Light }
@@ -41,6 +42,10 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                     let .Some(i) = s.find_note(path) else { return }
                     if s.notes[i].conflict { conflict(p, mut v) }
                     edit.draw(s.notes[i].e, p, mut v) { move m => Msg.Edit(move m) }
+                }
+                .View(path) if path == TASKS => {
+                    let .Some(pl) = s.planner else { return }
+                    board.draw(pl.board, pl.store, s.today(), p, mut v) { move m => Msg.Board(move m) }
                 }
                 .View(path) => blank(name_of(path), "This page isn't built yet", p, mut v)
                 .Empty => blank("", "", p, mut v)
@@ -117,7 +122,7 @@ fn blank(heading: str, hint: str, p: look.Palette, mut v: ui.View<Msg>) {
 }
 
 pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
-    needs { std.sys.Fs, std.sys.Process, ui.WindowHost } {
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, ui.WindowHost } {
     match move msg {
         .Side(m) => {
             let width = s.page_width()
@@ -132,12 +137,37 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
             provide { edit.Metrics.Host(s.host) } { edit.on(mut s.notes[i].e, move m, mut out) }
             for a in out { editor(mut s, i, a, mut cmds) }
         }
+        .Board(m) => {
+            let out: Vec<board.Action> = []
+            let today = s.today()
+            let left = s.w - s.page_width()
+            let .Some(pl) = std.mem.replace(mut s.planner, .None) else { return }
+            pl.board.inset_x = left
+            pl.board.inset_y = BAR
+            board.on(mut pl.board, pl.store, today, move m, mut out)
+            s.planner = .Some(move pl)
+            for a in out {
+                match a {
+                    .OpenNote(target) => s.follow_from("", target, false)
+                    .Change(change) => s.change_task(change)
+                    .Focus(id) => cmds.focus(id)
+                    .After(ms, m) => cmds.after(std.time.millis(ms), .Board(m.clone()))
+                }
+            }
+        }
         .Run(cmd) => run(mut s, cmd)
         .PickTab(i) => s.pick_tab(i)
         .CloseTab(i) => s.close_tab(i)
         .Autosave(n) => if n == s.edits { let _ = s.save_all() }
         .Blink => if s.current() is .Some(i) { s.notes[i].e.blink = !s.notes[i].e.blink }
-        .Look => s.refresh()
+        .Look => {
+            let now = std.time.local(std.sys.Clock.wall()) catch { _ => return }
+            if now.date != s.side.calendar.today {
+                s.side.calendar.today = now.date
+                if s.planner is .Some { s.load_tasks() }
+            }
+            s.refresh()
+        }
         .Keep(mine) => s.settle_conflict(mine)
         .Dismiss => s.notice = ""
         .Quit => {
@@ -148,7 +178,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
 }
 
 fn editor(mut s: State, i: u64, a: edit.Action, mut cmds: ui.Cmds<Msg>)
-    needs { std.sys.Fs, std.sys.Process, ui.WindowHost } {
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, ui.WindowHost } {
     match a {
         .Copy(text) => { let _ = ui.engine.host_clipboard_write(s.host, text) }
         .Paste => {
@@ -176,7 +206,7 @@ fn launch(mut s: State, argv: Vec<str>) needs { std.sys.Process } {
 }
 
 fn sidebar(mut s: State, a: side.Action, mut cmds: ui.Cmds<Msg>)
-    needs { std.sys.Fs, std.sys.Process, ui.WindowHost } {
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, ui.WindowHost } {
     match a {
         .OpenNote(path) => s.show(page_for(path), false)
         .OpenBase(path) => s.show(.View(path.clone()), false)
@@ -203,7 +233,7 @@ fn new_folder(mut s: State, parent: str) needs { std.sys.Fs } {
     s.reindex()
 }
 
-fn rename(mut s: State, path: str, name: str) needs { std.sys.Fs, ui.WindowHost } {
+fn rename(mut s: State, path: str, name: str) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
     if !s.save_all() { s.notice = "Save this note before renaming it"; return }
     let parent = std.path.parent(path) ?? ""
     let folder = if parent.is_empty() { "" } else { "$parent/" }
@@ -227,7 +257,7 @@ fn moved(path: str, from: str, to: str) -> Option<str> {
     .None
 }
 
-fn trash(mut s: State, path: str) needs { std.sys.Fs, ui.WindowHost } {
+fn trash(mut s: State, path: str) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
     if !s.save_all() { s.notice = "Some edits aren't saved yet"; return }
     vault.trash(s.root, path) catch { e => { s.notice = why(e); return } }
     let i = s.tabs.len()

@@ -22,6 +22,8 @@ pub struct Note {
     pub conflict: bool = false
 }
 
+pub struct Planner { pub store: tasks.Store, pub board: board.State }
+
 pub struct State {
     pub root: str
     pub index: vault.Index
@@ -39,6 +41,8 @@ pub struct State {
     pub edits: u64 = 0
     pub quitting: bool = false
     pub last_image: u32 = 0
+    /// Read when the Tasks page first opens, then kept in step with the files.
+    pub planner: Option<Planner> = .None
 }
 
 pub const BAR: f32 = 38.0
@@ -110,7 +114,7 @@ pub fn State.save_all(mut s: State) -> bool needs { std.sys.Fs } {
 }
 
 /// Forget notes no tab shows any more, once they are saved.
-fn State.prune(mut s: State) needs { std.sys.Fs, ui.WindowHost } {
+fn State.prune(mut s: State) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
     let i = 0
     while i < s.notes.len() {
         let path = s.notes[i].path.clone()
@@ -123,12 +127,13 @@ fn State.prune(mut s: State) needs { std.sys.Fs, ui.WindowHost } {
 }
 
 /// Bring in changes made by another program. Unsaved edits are never replaced.
-pub fn State.refresh(mut s: State) needs { std.sys.Fs, ui.WindowHost } {
+pub fn State.refresh(mut s: State) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
     let paths = vault.changes(s.index, s.root) catch { e => { s.notice = why(e); return } }
     if !paths.is_empty() {
         vault.refresh(mut s.index, paths) catch { e => { s.notice = why(e); return } }
         side.set_index(mut s.side, s.index)
         s.side.calendar.days = daily_days(s.index)
+        if s.planner is .Some { s.load_tasks() }
     }
     for i in 0..s.notes.len() {
         // A note deleted elsewhere stays open; saving it then reports the change.
@@ -146,7 +151,7 @@ pub fn State.refresh(mut s: State) needs { std.sys.Fs, ui.WindowHost } {
 }
 
 /// Settle a conflict: keep this copy, or take the one on disk. Undo still reaches the other text.
-pub fn State.settle_conflict(mut s: State, mine: bool) needs { std.sys.Fs, ui.WindowHost } {
+pub fn State.settle_conflict(mut s: State, mine: bool) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
     let .Some(i) = s.current() else { return }
     let doc = vault.read(s.root, s.notes[i].path) catch { e => { s.notice = why(e); return } }
     s.notes[i].version = doc.version
@@ -161,7 +166,7 @@ pub fn State.settle_conflict(mut s: State, mine: bool) needs { std.sys.Fs, ui.Wi
 }
 
 /// Show a page in the current tab, or in a new one.
-pub fn State.show(mut s: State, move page: Page, new_tab: bool) needs { std.sys.Fs, ui.WindowHost } {
+pub fn State.show(mut s: State, move page: Page, new_tab: bool) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
     if page is .Note(path) && !s.load(path) { return }
     if s.tabs[s.at].page == page { return }
     if new_tab {
@@ -176,7 +181,7 @@ pub fn State.show(mut s: State, move page: Page, new_tab: bool) needs { std.sys.
 }
 
 /// The current tab changed.
-fn State.arrive(mut s: State) needs { std.sys.Fs, ui.WindowHost } {
+fn State.arrive(mut s: State) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
     s.side.active = match s.tabs[s.at].page { .Note(p) => p.clone(), .View(p) => p.clone(), .Empty => "" }
     if s.side.active.starts_with("daily/") && (try std.time.parse_date(name_of(s.side.active))) is .Ok(d) {
         s.side.calendar.selected = .Some(d)
@@ -186,6 +191,7 @@ fn State.arrive(mut s: State) needs { std.sys.Fs, ui.WindowHost } {
     if s.current() is .Some(i) { s.notes[i].e.focused = true; s.notes[i].e.blink = true }
     s.prune()
     s.fit()
+    if s.tabs[s.at].page is .View(path) && path == TASKS && s.planner is .None { s.load_tasks() }
 }
 
 fn State.load(mut s: State, path: str) -> bool needs { std.sys.Fs } {
@@ -198,7 +204,7 @@ fn State.load(mut s: State, path: str) -> bool needs { std.sys.Fs } {
     true
 }
 
-pub fn State.travel(mut s: State, forward: bool) needs { std.sys.Fs, ui.WindowHost } {
+pub fn State.travel(mut s: State, forward: bool) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
     let to = if forward { s.tabs[s.at].forward.pop() ?? return } else { s.tabs[s.at].back.pop() ?? return }
     if to is .Note(path) && !s.load(path) { return }
     let old = std.mem.replace(mut s.tabs[s.at].page, move to)
@@ -206,17 +212,17 @@ pub fn State.travel(mut s: State, forward: bool) needs { std.sys.Fs, ui.WindowHo
     s.arrive()
 }
 
-pub fn State.pick_tab(mut s: State, i: u64) needs { std.sys.Fs, ui.WindowHost } {
+pub fn State.pick_tab(mut s: State, i: u64) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
     if i < s.tabs.len() { s.at = i; s.arrive() }
 }
 
-pub fn State.new_tab(mut s: State) needs { std.sys.Fs, ui.WindowHost } {
+pub fn State.new_tab(mut s: State) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
     s.tabs.push(Tab { page: .Empty })
     s.at = s.tabs.len() - 1
     s.arrive()
 }
 
-pub fn State.close_tab(mut s: State, i: u64) needs { std.sys.Fs, ui.WindowHost } {
+pub fn State.close_tab(mut s: State, i: u64) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
     if i >= s.tabs.len() { return }
     if s.tabs[i].page is .Note(path) && s.find_note(path) is .Some(n) && !s.save(n) { return }
     let _ = s.tabs.remove(i) ?? return
@@ -241,7 +247,7 @@ pub fn daily_days(index: vault.Index) -> Set<std.time.Date> {
 }
 
 /// Open a note, creating it first when it isn't there yet.
-pub fn State.open_or_create(mut s: State, path: str, new_tab: bool = false) needs { std.sys.Fs, ui.WindowHost } {
+pub fn State.open_or_create(mut s: State, path: str, new_tab: bool = false) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
     if vault.lookup(s.index, path) is .None {
         let _ = vault.create(s.root, path, "") catch { e => { s.notice = why(e); return } }
         s.reindex()
@@ -250,11 +256,39 @@ pub fn State.open_or_create(mut s: State, path: str, new_tab: bool = false) need
 }
 
 /// Follow a `[[link]]` from the current note. A link to nothing creates the note beside it.
-pub fn State.follow(mut s: State, target: str, new_tab: bool) needs { std.sys.Fs, ui.WindowHost } {
+pub fn State.follow(mut s: State, target: str, new_tab: bool) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
     let .Some(i) = s.current() else { return }
     let from = s.notes[i].path.clone()
+    s.follow_from(from, target, new_tab)
+}
+
+pub fn State.follow_from(mut s: State, from: str, target: str, new_tab: bool) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
     match vault.resolve(s.index, from, target) {
         .Some(path) => s.show(page_for(path), new_tab)
         .None => s.open_or_create("notes/$target.md", new_tab)
     }
+}
+
+pub fn State.today(s: State) -> str { "${s.side.calendar.today}" }
+
+/// Read tasks, goals and events again.
+pub fn State.load_tasks(mut s: State) needs { std.sys.Fs, std.sys.Clock } {
+    let today = s.today()
+    let store = tasks.load(s.root, today) catch { _ => { s.notice = "Couldn't read the tasks"; return } }
+    match std.mem.replace(mut s.planner, .None) {
+        .Some(old) => {
+            let b = move old.board
+            board.refresh(mut b, store, today)
+            s.planner = .Some(Planner { store: move store, board: move b })
+        }
+        .None => { let b = board.new(store, today); s.planner = .Some(Planner { store: move store, board: move b }) }
+    }
+}
+
+/// Apply one change from the Tasks page. Open notes are saved first and then read back.
+pub fn State.change_task(mut s: State, change: tasks.Change) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
+    if !s.save_all() { s.notice = "Some edits aren't saved yet" }
+    tasks.apply(s.root, s.today(), change) catch { _ => s.notice = "Couldn't save that task. It may have changed on disk." }
+    s.refresh()
+    s.load_tasks()
 }
