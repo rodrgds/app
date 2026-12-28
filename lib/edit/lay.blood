@@ -112,6 +112,14 @@ fn State.columns(s: edit.State, i: u64) -> Vec<f32> {
     edges
 }
 
+/// How wide a wanted image will be shown, in points.
+pub fn State.picture_room(s: edit.State, target: str) -> f32 {
+    for l in s.doc.lines {
+        if l.laid.targets.len() > 0 && l.laid.targets[0] == target && !l.laid.thumb { return s.width }
+    }
+    THUMB_W
+}
+
 /// Lay out one line unless that is already done.
 fn State.lay(mut s: edit.State, i: u64) needs { edit.Metrics } {
     let active = s.focused && i >= std.num.min(s.anchor.line, s.caret.line) && i <= std.num.max(s.anchor.line, s.caret.line)
