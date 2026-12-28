@@ -58,8 +58,7 @@ priv fn pick(index: Index, source: str, target: str, ids: [u64]) -> Option<str> 
         else if target == full || target == short || full.ends_with(suffix) || short.ends_with(suffix) {
             score = 2
         } else {
-            let alias = false
-            for name in file.aliases { if folded(name) == target { alias = true; break } }
+            let alias = for name in file.aliases { if folded(name) == target { break true } } else { false }
             if !alias { continue }
             score = 3
         }

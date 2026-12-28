@@ -1,0 +1,114 @@
+namespace vault
+
+priv fn under(path: str, prefix: str) -> bool {
+    path == prefix || (path.len() > prefix.len() && path.byte(prefix.len()) == '/' && path.starts_with(prefix))
+}
+
+priv fn moved_path(path: str, from: str, to: str) -> str {
+    if under(path, from) { return "$to${path[from.len()..]}" }
+    path.clone()
+}
+
+priv fn after_move(before: Index, from: str, to: str) -> Index {
+    let after = Index { root: before.root.clone(), entries: [], folders: [] }
+    for file in before.entries {
+        let path = moved_path(file.path, from, to)
+        let next = entry(path, std.sys.Stat { kind: .File, len: file.size, inode: 0, modified: std.time.Timestamp { ns: 0 } })
+        next.aliases = file.aliases.clone()
+        after.entries.push(move next)
+    }
+    sort_index(mut after)
+    link_index(mut after)
+    after
+}
+
+priv fn markdown_path(path: str, angle: bool) -> str {
+    let escaped = path.replace("%", "%25").replace("#", "%23").replace("?", "%3F")
+    if angle { return escaped }
+    escaped.replace(" ", "%20").replace("(", "%28").replace(")", "%29")
+}
+
+// Leave a surviving alias or short link alone. For moved targets prefer
+// the same spelling style (bare, relative, qualified, explicit extension).
+priv struct MoveTarget { old: str, dest: str }
+
+priv fn rewritten(after: Index, source: str, target: str, change: MoveTarget,
+    markdown: bool, angle: bool) -> str {
+    let old = change.old
+    let dest = change.dest
+    let with_ext = std.text.lower(target).ends_with(".md")
+    let explicit = target.starts_with("./") || target.starts_with("../")
+    let path = if with_ext { dest.clone() } else { note_path(dest) }
+    let unchanged = resolve(after, source, target) == Option.Some(dest.clone())
+    let changed_case = old != dest && folded(old) == folded(dest)
+    if unchanged && (!changed_case || folded(leaf(note_path(target))) != folded(leaf(note_path(old)))) { return "" }
+    if explicit || markdown {
+        let relative = std.path.relative(parent(source), path)
+        if target.starts_with("./") && !relative.starts_with("../") { relative = "./$relative" }
+        if markdown { return markdown_path(relative, angle) }
+        return relative
+    }
+    if !target.contains("/") {
+        let name = leaf(path)
+        if resolve(after, source, name) == Option.Some(dest.clone()) { return name }
+    }
+    path
+}
+
+priv struct Change { path: str, before: Document, after: str }
+
+priv fn plan_move(before: Index, after: Index, from: str, to: str) -> Vec<Change>
+    needs { std.sys.Fs } fails { Error } {
+    let result: Vec<Change> = []
+    for file in before.entries {
+        if file.links.is_empty() { continue }
+        let doc = read(before.root, file.path)?
+        let parsed = file.clone()
+        parsed.links.clear()
+        let spans = scan_text(mut parsed, doc.text)
+        let source = moved_path(file.path, from, to)
+        let cursor: u64 = 0
+        let text = ""
+        for i in 0..spans.len() {
+            let span = spans[i]
+            let target = parsed.links[i].target
+            if target == "" { continue }
+            let .Some(old) = resolve(before, file.path, target) else { continue }
+            let dest = moved_path(old, from, to)
+            if dest == old && source == file.path { continue }
+            let angle = span.start > 0 && doc.text.byte(span.start - 1) == '<'
+            let replacement = rewritten(after, source, target, MoveTarget { old: old.clone(), dest: dest.clone() }, span.markdown, angle)
+            if replacement == "" || replacement == doc.text[span.start..span.end] { continue }
+            text.push(doc.text[cursor..span.start])
+            text.push(replacement)
+            cursor = span.end
+        }
+        if cursor == 0 { continue }
+        text.push(doc.text[cursor..])
+        result.push(Change { path: source.clone(), before: move doc, after: move text })
+    }
+    result
+}
+
+/// Plan against the actual disk snapshot. Guard each dependent note and never
+/// force a rollback over a concurrent edit. The caller should refresh on error.
+pub fn rename(root: str, from: str, to: str) needs { std.sys.Fs } fails { Error } {
+    let _ = movable(root, from)?
+    if !valid(to) || (from != to && under(to, from)) { fail .InvalidPath }
+    if from == to { return }
+    let _ = checked(root, to)?
+    let before = open(root)?
+    let after = after_move(before, from, to)
+    let edits = plan_move(before, after, from, to)?
+    relocate(root, from, to)?
+    let saved: Vec<Version> = []
+    errdefer {
+        for i in 0..saved.len() {
+            let _ = try write(root, edits[i].path, edits[i].before.text, saved[i])
+        }
+        let _ = try relocate(root, to, from)
+    }
+    for edit in edits {
+        saved.push(write(root, edit.path, edit.after, edit.before.version)?)
+    }
+}

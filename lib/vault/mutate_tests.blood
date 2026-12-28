@@ -1,0 +1,50 @@
+namespace vault
+
+test "creation is exclusive, creates parents, numbers names and trashes without destroying collisions" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("tinta")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let root = t.path()
+        let ver = create(root, "a/b/H.md", "one")?
+        assert ver == read(root, "a/b/H.md")?.version
+        assert (try create(root, "a/b/H.md", "two")).is_err()
+        assert (try make_folder(root, "a/b")).is_err()
+        assert create_note(root, "a/b/H", "two")? == "a/b/H 1.md"
+        let _ = create(root, "H.md", "three")?
+        assert (try rename(root, "a/b/H.md", "H.md")).is_err()
+        trash(root, "a/b/H.md")?
+        trash(root, "H.md")?
+        assert read(root, ".trash/H.md")?.text == "one"
+        assert read(root, ".trash/H 1.md")?.text == "three"
+        assert open(root)?.entries.len() == 1
+        assert (try create(root, "../escape", "bad")).is_err()
+        assert (try make_folder(root, "/absolute")).is_err()
+        std.sys.Fs.symlink(root, "$root/bad")?
+        assert (try create(root, "bad/x.md", "bad")).is_err()
+        assert (try rename(root, "a/b/H 1.md", "bad/x.md")).is_err()
+        assert (try trash(root, "bad")).is_err()
+        assert !std.sys.Fs.exists("$root/x.md")?
+    }
+}
+
+test "rename rewrites only resolved destination bytes, including moving folders and relative links" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("tinta")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let root = t.path()
+        let _ = create(root, "old/Foo.md", "---\naliases: [Other]\n---\n[back](../Index.md)")?
+        let _ = create(root, "Index.md",
+            "![[ Foo#A|as is]] [[old/Foo.md#^block]] [[Other]]\r\n[Label](old/Foo.md#h \"Title\")\r\n`[[Foo]]`\r\n~~~\r\n[[Foo]]\r\n~~~")?
+        make_folder(root, "new/sub")?
+        rename(root, "old/Foo.md", "new/sub/Bar note.md")?
+        assert read(root, "Index.md")?.text ==
+            "![[ Bar note#A|as is]] [[new/sub/Bar note.md#^block]] [[Other]]\r\n[Label](new/sub/Bar%20note.md#h \"Title\")\r\n`[[Foo]]`\r\n~~~\r\n[[Foo]]\r\n~~~"
+        assert read(root, "new/sub/Bar note.md")?.text.ends_with("[back](../../Index.md)")
+        rename(root, "new/sub", "short")?
+        assert read(root, "Index.md")?.text.contains("[[short/Bar note.md#^block]]")
+        assert read(root, "short/Bar note.md")?.text.ends_with("[back](../Index.md)")
+        rename(root, "short/Bar note.md", "short/bar note.md")?
+        assert read(root, "Index.md")?.text.starts_with("![[ bar note#A|as is]]")
+        assert read(root, "Index.md")?.text.contains("[[Other]]")
+    }
+}
