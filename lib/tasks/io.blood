@@ -1,0 +1,79 @@
+namespace tasks
+
+// A hard link publishes a fully written sibling only if the destination is
+// still absent. A normal rename would replace a note synced during creation.
+priv fn create_file(root: str, path: str, text: str) needs { std.sys.Fs } fails { Error } {
+    let full = std.path.join(root, path)
+    let parent = std.path.parent(full) catch { _ => fail .Invalid(path.clone()) }
+    std.sys.Fs.make_dir_all(parent) catch { _ => fail .Io(path.clone()) }
+    if !((std.sys.Fs.lstat(parent) catch { _ => fail .Io(path.clone()) }).kind is .Dir) { fail .Invalid(path.clone()) }
+    let file = std.sys.AtomicFile.create(full, 0o644) catch { _ => fail .Io(path.clone()) }
+    file.write_all(text) catch { _ => {
+        std.sys.AtomicFile.abort(move file)
+        fail .Io(path.clone())
+    } }
+    let (tmp, fd) = std.sys.AtomicFile.into_parts(move file)
+    defer { let _ = try std.sys.Fs.remove_os(tmp) }
+    std.sys.Fs.sync(fd, .Ordered) catch { _ => {
+        std.sys.Fs.close_quiet(move fd)
+        fail .Io(path.clone())
+    } }
+    std.sys.Fs.close(move fd) catch { _ => fail .Io(path.clone()) }
+    std.sys.Fs.link_os(tmp, std.path.OsPath.from_str(full)) catch { e => {
+        if e.kind is .Exists { fail .Changed(path.clone()) }
+        fail .Io(path.clone())
+    } }
+    std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(parent)) catch { _ => fail .Io(path.clone()) }
+}
+
+priv fn write_file(root: str, path: str, before: Option<str>, after: str) needs { std.sys.Fs } fails { Error } {
+    let .Some(original) = before else {
+        create_file(root, path, after)?
+        return
+    }
+    let doc = vault.read(root, path) catch { _ => fail .Changed(path.clone()) }
+    if doc.text != original { fail .Changed(path.clone()) }
+    let _ = vault.write(root, path, after, doc.version) catch {
+        vault.Error.Changed => fail .Changed(path.clone())
+        _ => fail .Io(path.clone())
+    }
+}
+
+priv fn commit(root: str, before: Map<str, str>, after: Map<str, str>) needs { std.sys.Fs } fails { Error } {
+    let written: Vec<str> = []
+    for path in after.keys_view() {
+        let next = after.get(path) ?? ""
+        let original = before.lookup(path)
+        if original is .Some(old) && old == next { continue }
+        write_file(root, path, original, next) catch { err => {
+            let conflict = ""
+            written.reverse()
+            for undo in written {
+                // A failed move can leave an empty destination. Never delete
+                // a new note another device might already be editing.
+                if (try write_file(root, undo, after.lookup(undo), before.get(undo) ?? "")).is_err() {
+                    conflict = undo.clone()
+                }
+            }
+            if conflict != "" { fail .Rollback(conflict) }
+            fail err
+        } }
+        written.push(path.clone())
+    }
+}
+
+priv fn toggle_goal(root: str, g: Goal) needs { std.sys.Fs } fails { Error } {
+    let path = "quarters/${g.quarter}.md"
+    if !valid_quarter(g.quarter) || g.source_path != path { fail .Invalid(path) }
+    let text = read_file(root, path)? ?? fail .Missing(path.clone())
+    if text != g.source { fail .Changed(path) }
+    let lines = text.split("\n")
+    if g.line >= lines.len() { fail .Changed(path) }
+    let raw = lines[g.line].clone()
+    let line = raw.trim_start_view()
+    if !check_line(line) || line[5..].trim() != g.text || (line.byte(3) != ' ') != g.done { fail .Changed(path) }
+    let at = raw.len() - line.len() + 3
+    let mark = if g.done { " " } else { "x" }
+    lines[g.line] = "${raw[..at]}$mark${raw[at+1..]}"
+    write_file(root, path, .Some(text), std.text.join(lines, "\n"))?
+}

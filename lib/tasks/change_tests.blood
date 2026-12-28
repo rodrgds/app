@@ -1,0 +1,136 @@
+namespace tasks
+
+test "creation, edit, move, check, reopen and delete preserve journal text and untouched metadata" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("tinta-changes")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let root = temp.path()
+        let today = "2026-12-27"
+        let tomorrow = "2026-12-28"
+        let first = "$root/daily/$today.md"
+        let second = "$root/daily/$tomorrow.md"
+        std.sys.Fs.make_dir_all("$root/daily")?
+        std.sys.Fs.make_dir_all("$root/_setup")?
+        let raw = "## Tasks\r\n- [ ] Existing\r\n\r\n## Journal\r\nBody\r\n"
+        std.sys.write_text(first, raw)?
+        std.sys.write_text(second, "- [ ] Keep\n")?
+        let original = r#"{"version":1,"byId":{"unrelated":{"z":3,"a":true}},"slots":{},"unknown":["hello"]}"#
+        std.sys.write_text("$root/$INDEX", original)?
+        save(root, today)?
+        assert std.sys.Fs.read_text("$root/$INDEX")? == original
+        apply(root, today, .Create(Task { title: "Read [[Book]]", due: today.clone(), project: "School", labels: ["Study"] }))?
+        let task = by_project(load(root, today)?, "School")[0].clone()
+        let id = task.id.clone()
+        assert id.starts_with("task-")
+        assert std.sys.Fs.read_text(first)? == raw.replace("\r\n\r\n", "\r\n- [ ] Read [[Book]] #study ^$id\r\n\r\n")
+        let patch = Patch {
+            due: .Some(tomorrow.clone()), deadline: .Some("2027-01-02"), project: .Some("Class"),
+            priority: .Some("P2"), description: .Some(" Notes\nNext "), labels: .Some(["Work", "work"]),
+            title: .Some("Review")
+        }
+        apply(root, today, .Edit(id.clone(), patch))?
+        assert std.sys.Fs.read_text(first)? == raw
+        assert std.sys.Fs.read_text(second)? == "- [ ] Keep\n- [ ] Review #work ^$id\n"
+        let meta = std.sys.Fs.read_text("$root/$INDEX")?
+        assert meta.ends_with("\n") && meta.contains("\"z\": 3,\n      \"a\": true") && meta.contains("\"unknown\": [")
+        assert !meta.contains("Review") && !meta.contains("#work")
+        std.sys.write_text(second, "* [ ]   Manual  #new ^$id\nJournal\n")?
+        apply(root, today, .Complete(id.clone()))?
+        assert std.sys.Fs.read_text(second)? == "* [x]   Manual  #new ^$id\nJournal\n"
+        let done = completed(load(root, today)?)[0].clone()
+        assert done.completed_date == today && done.title == "Manual" && done.description == "Notes\nNext"
+        apply(root, today, .Reopen(id.clone()))?
+        apply(root, today, .Edit(id.clone(), Patch { due: .Some(""), project: .Some("Inbox") }))?
+        assert std.sys.Fs.read_text(second)? == "Journal\n"
+        assert std.sys.Fs.read_text("$root/$INBOX")? == "## Tasks\n- [ ] Manual #new ^$id\n"
+        apply(root, today, .Delete(id, false))?
+        assert std.sys.Fs.read_text("$root/$INBOX")? == "## Tasks\n"
+    }
+}
+
+test "externally completed series reuses its planner slot exactly once" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("tinta-repeat")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let root = temp.path()
+        let today = "2026-12-27"
+        let a = "daily/$today.md"
+        let b = "daily/2026-12-28.md"
+        std.sys.Fs.make_dir_all("$root/daily")?
+        std.sys.Fs.make_dir_all("$root/_setup")?
+        std.sys.write_text("$root/$a", "- [x] Run ^run\n- [ ] Extra\n")?
+        std.sys.write_text("$root/$b", "* [ ] Run\n")?
+        let slot = line_key(b, "Run")
+        let index = r#"{"version":1,"byId":{"run":{"repeat":{"frequency":"daily","interval":1,"mode":"scheduledDate","ends":"never","future":42},"foreign":{"ok":true}}},"slots":{"SLOT":"run"}}"#
+        std.sys.write_text("$root/$INDEX", index.replace("SLOT", slot))?
+        save(root, today)?
+        assert std.sys.Fs.read_text("$root/$a")? == "- [x] Run ^setup-done-run-1\n- [ ] Extra\n"
+        assert std.sys.Fs.read_text("$root/$b")? == "* [ ] Run ^run\n"
+        let after = std.sys.Fs.read_text("$root/$INDEX")?
+        assert after.contains("\"future\": 42") && after.contains("\"foreign\": {") && after.contains("\"slots\": {}")
+        let s = load(root, today)?
+        assert s.tasks.len() == 2 && completed_on(s, today)[0].id == "run"
+        save(root, today)?
+        assert std.sys.Fs.read_text("$root/$INDEX")? == after
+    }
+}
+
+test "a stale file rolls back the move and cannot be overwritten by undo" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("tinta-conflict")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let root = temp.path()
+        std.sys.write_text("$root/a.md", "old")?
+        std.sys.write_text("$root/b.md", "synced")?
+        let before: Map<str, str> = Map.new()
+        before.insert("a.md", "old")
+        before.insert("b.md", "earlier")
+        let after: Map<str, str> = Map.new()
+        after.insert("a.md", "changed")
+        after.insert("b.md", "update")
+        assert (try commit(root, before, after)) is .Err(.Changed(_))
+        assert std.sys.Fs.read_text("$root/a.md")? == "old"
+        assert std.sys.Fs.read_text("$root/b.md")? == "synced"
+        assert (try write_file(root, "b.md", .None, "new")) is .Err(.Changed(_))
+        assert std.sys.Fs.read_text("$root/b.md")? == "synced"
+    }
+}
+
+test "goal toggles preserve CRLF and reject a stale duplicate line" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("tinta-goals")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let root = temp.path()
+        std.sys.Fs.make_dir_all("$root/quarters")?
+        let file = "$root/quarters/2026-Q4.md"
+        let raw = "# Plan\r\n- [ ] Next\r\n- [ ] Next\r\n"
+        std.sys.write_text(file, raw)?
+        let s = load(root, "2026-12-27")?
+        let change = Change.ToggleGoal(s.goals[1].clone())
+        apply(root, "2026-12-27", change)?
+        assert std.sys.Fs.read_text(file)? == "# Plan\r\n- [ ] Next\r\n- [x] Next\r\n"
+        assert (try apply(root, "2026-12-27", change)) is .Err(.Changed(_))
+    }
+}
+
+test "cross-day rank changes reject stale groups and promote surviving subtasks" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("tinta-order")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let root = temp.path()
+        let day = "2027-01-03"
+        std.sys.Fs.make_dir_all("$root/daily")?
+        std.sys.write_text("$root/daily/$day.md", "- [ ] First ^a\n- [ ] Second ^b\n")?
+        std.sys.write_text("$root/daily/2027-01-02.md", "- [ ] Third ^c\n")?
+        assert (try apply(root, day, .Move("c", day.clone(), ["a"], "b"))) is .Err(.Changed(_))
+        apply(root, day, .Move("c", day.clone(), ["a", "b"], "b"))?
+        let rows = by_day(load(root, day)?, day)
+        assert rows.len() == 3 && rows[0].id == "a" && rows[1].id == "c" && rows[2].id == "b"
+        apply(root, day, .Edit("b", Patch { parent_id: .Some("a") }))?
+        apply(root, day, .Edit("c", Patch { parent_id: .Some("a") }))?
+        apply(root, day, .ReorderSubtask("c", "b", false))?
+        assert subtasks(load(root, day)?, "a")[0].id == "c"
+        apply(root, day, .Delete("a", false))?
+        assert by_day(load(root, day)?, day).len() == 2
+    }
+}

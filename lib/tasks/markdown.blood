@@ -164,7 +164,7 @@ priv fn read_goals(mut s: Store, path: str, text: str) {
         let line = lines[i].trim_start_view()
         if visible(mut scan, lines[i], i, true) && lines[i].len() - line.len() <= 3 && check_line(line) {
             s.goals.push(Goal {
-                quarter: path[9..16].clone(), source_path: path.clone(), line: i,
+                source: text.clone(), quarter: path[9..16].clone(), source_path: path.clone(), line: i,
                 text: line[5..].trim(), done: line.byte(3) != ' '
             })
         }

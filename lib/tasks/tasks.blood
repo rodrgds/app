@@ -50,6 +50,8 @@ pub struct Task {
 }
 
 pub struct Goal {
+    /// Original quarter note for stale-toggle detection.
+    pub source: str = ""
     pub quarter: str
     pub text: str
     pub done: bool

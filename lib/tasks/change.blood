@@ -1,0 +1,197 @@
+namespace tasks
+
+/// None leaves a field untouched. Some("") removes an optional value.
+pub struct Patch {
+    pub title: Option<str> = .None
+    pub due: Option<str> = .None
+    pub deadline: Option<str> = .None
+    pub project: Option<str> = .None
+    pub priority: Option<str> = .None
+    pub description: Option<str> = .None
+    pub parent_id: Option<str> = .None
+    pub labels: Option<Vec<str>> = .None
+    pub repeat: Option<Option<Repeat>> = .None
+}
+
+pub enum Change {
+    Create(Task)
+    Complete(str)
+    Reopen(str)
+    Edit(str, Patch)
+    /// ID, destination day, displayed destination IDs, insert before ID ("" appends).
+    Move(str, str, Vec<str>, str)
+    /// ID, target sibling ID, place after.
+    ReorderSubtask(str, str, bool)
+    /// ID, include subtasks. Otherwise promote direct children.
+    Delete(str, bool)
+    ToggleGoal(Goal)
+}
+
+priv fn position(s: Store, id: str) -> u64 fails { Error } {
+    s.tasks.find_index { t => t.id == id } ?? fail .Missing(id.clone())
+}
+
+priv fn clean_labels(labels: Vec<str>) -> Vec<str> fails { Error } {
+    let result: Vec<str> = []
+    for label in labels { add_label(mut result, label) }
+    for label in result {
+        if tag_end(label, 0) != label.len() || digits(label) { fail .Invalid("label") }
+    }
+    result
+}
+
+priv fn check_task(s: Store, t: Task) fails { Error } {
+    if t.title == "" && t.labels.is_empty() { fail .Invalid("title") }
+    if t.due != "" && !valid_date(t.due) { fail .Invalid("due") }
+    if t.deadline != "" && !valid_date(t.deadline) { fail .Invalid("deadline") }
+    if t.priority != "P1" && t.priority != "P2" && t.priority != "P3" && t.priority != "P4" && t.priority != "none" {
+        fail .Invalid("priority")
+    }
+    if t.parent_id != "" {
+        let i = position(s, t.parent_id)?
+        if t.id == t.parent_id || s.tasks[i].parent_id != "" || !subtasks(s, t.id).is_empty() {
+            fail .Invalid("parent")
+        }
+    }
+    if t.repeat is .Some(r) { let _ = next_occurrence(r, if t.due == "" { t.created } else { t.due })? }
+}
+
+priv fn new_id() -> str needs { std.sys.Clock, std.sys.Fs } {
+    let (_, seed) = std.sys.Fs.temp_seed("task")
+    let token = base36(2176782336 + seed % 2176782336)
+    let stamp = base36(std.time.wall_ns().to_u64() / 1000000)
+    "task-$stamp-${token[1..]}"
+}
+
+priv fn add(mut s: Snapshot, input: Task, today: str) needs { std.sys.Clock, std.sys.Fs } fails { Error } {
+    let id = new_id()
+    if s.rows.contains(id) || s.meta.contains(id) { fail .Changed(id) }
+    let order: u64 = 0
+    for row in s.store.tasks {
+        if row.order >= 9007199254740991 { fail .Invalid("order") }
+        order = std.num.max(order, row.order + 1)
+    }
+    let t = Task {
+        id, order, created: today.clone(), title: input.title.trim(), description: input.description.trim(),
+        due: input.due.trim(), deadline: input.deadline.trim(), project: project_name(input.project),
+        priority: input.priority.clone(), labels: clean_labels(input.labels)?, attachments: input.attachments.clone(),
+        repeat: input.repeat.clone(), parent_id: input.parent_id.clone(), source_path: path_for(input.due)
+    }
+    check_task(s.store, t)?
+    s.store.tasks.push(move t)
+}
+
+priv fn update(mut s: Store, id: str, patch: Patch) fails { Error } {
+    let i = position(s, id)?
+    let t = s.tasks[i].clone()
+    if patch.title is .Some(x) { t.title = x.trim() }
+    if patch.due is .Some(x) {
+        if t.due != x.trim() { t.day_rank = 0 }
+        t.due = x.trim()
+        t.source_path = path_for(t.due)
+    }
+    if patch.deadline is .Some(x) { t.deadline = x.trim() }
+    if patch.project is .Some(x) { t.project = project_name(x) }
+    if patch.priority is .Some(x) { t.priority = x.clone() }
+    if patch.labels is .Some(x) { t.labels = clean_labels(x)? }
+    if patch.description is .Some(x) { t.description = x.trim() }
+    if patch.parent_id is .Some(x) { t.parent_id = x.clone() }
+    if patch.repeat is .Some(x) { t.repeat = x.clone() }
+    check_task(s, t)?
+    s.tasks[i] = move t
+}
+
+priv fn move_day(mut s: Store, id: str, due: str, ordered: Vec<str>, before: str) fails { Error } {
+    let i = position(s, id)?
+    if !valid_date(due) || !active(s, s.tasks[i]) { fail .Invalid("move") }
+    if before == id { return }
+    let dest = by_day(s, due)
+    if dest.len() != ordered.len() { fail .Changed(due.clone()) }
+    let ids = ordered.filter { x => x != id }
+    for j in 0..dest.len() {
+        if dest[j].id != ordered[j] { fail .Changed(due.clone()) }
+    }
+    let insert = if before == "" { ids.len() } else { ids.find_index { x => x == before } ?? fail .Changed(due.clone()) }
+    ids.insert(insert, id.clone()) catch { _ => fail .Invalid("move") }
+    if ids == ordered { return }
+    for j in 0..ids.len() {
+        let index = position(s, ids[j])?
+        s.tasks[index].due = due.clone()
+        s.tasks[index].source_path = path_for(due)
+        s.tasks[index].day_rank = j + 1
+    }
+}
+
+priv fn reorder_child(mut s: Store, id: str, target: str, after: bool) fails { Error } {
+    if id == target { return }
+    let index = position(s, id)?
+    let parent = s.tasks[index].parent_id.clone()
+    if parent == "" || s.tasks[position(s, target)?].parent_id != parent { fail .Invalid("sibling") }
+    s.tasks.sort_by { a, b => a.order.cmp(b.order) }
+    let ids: Vec<str> = []
+    let first = s.tasks.len()
+    for i in 0..s.tasks.len() {
+        let t = s.tasks[i]
+        if t.parent_id == parent {
+            first = std.num.min(first, i)
+            if t.id != id { ids.push(t.id.clone()) }
+        }
+    }
+    let at = ids.find_index { x => x == target } ?? fail .Invalid("sibling")
+    ids.insert(at + (if after { 1 } else { 0 }), id.clone()) catch { _ => fail .Invalid("sibling") }
+    for i in 0..ids.len() {
+        let j = position(s, ids[i])?
+        s.tasks[j].order = first + i
+    }
+}
+
+priv fn remove_task(mut s: Store, id: str, children: bool) fails { Error } {
+    let _ = position(s, id)?
+    s.tasks.sort_by { a, b => a.order.cmp(b.order) }
+    s.tasks.retain { t => t.id != id && (!children || t.parent_id != id) }
+    for i in 0..s.tasks.len() {
+        if s.tasks[i].parent_id == id {
+            s.tasks[i].parent_id = ""
+            s.tasks[i].order = i
+        } else if s.tasks[i].parent_id != "" { s.tasks[i].order = i }
+    }
+}
+
+priv fn flush(root: str, mut s: Snapshot) needs { std.sys.Fs } fails { Error } {
+    let changes = plan(mut s)?
+    commit(root, s.notes, changes)?
+}
+
+/// Reconcile externally checked repeats. A normal round trip writes no files.
+pub fn save(root: str, today: str) needs { std.sys.Fs } fails { Error } {
+    let s = snapshot(root, today)?
+    flush(root, mut s)?
+}
+
+/// Reload before every command. Patches affect only the requested fields.
+pub fn apply(root: str, today: str, change: Change) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    if change is .ToggleGoal(g) {
+        toggle_goal(root, g)?
+        return
+    }
+    let s = snapshot(root, today)?
+    match change {
+        .Create(t) => add(mut s, t, today)?
+        .Complete(id) => {
+            let i = position(s.store, id)?
+            let .Some(row) = s.rows.get_view(id) else { fail .Missing(id.clone()) }
+            if !row.task.completed { finish(mut s.store.tasks[i], today)? }
+        }
+        .Reopen(id) => {
+            let i = position(s.store, id)?
+            s.store.tasks[i].completed = false
+            s.store.tasks[i].completed_date = ""
+        }
+        .Edit(id, patch) => update(mut s.store, id, patch)?
+        .Move(id, due, ordered, before) => move_day(mut s.store, id, due, ordered, before)?
+        .ReorderSubtask(id, target, after) => reorder_child(mut s.store, id, target, after)?
+        .Delete(id, children) => remove_task(mut s.store, id, children)?
+        .ToggleGoal(_) => return
+    }
+    flush(root, mut s)?
+}

@@ -1,0 +1,94 @@
+namespace tasks
+
+// Use insertion-ordered maps only at the levels being edited. Everything underneath
+// (including foreign plugin data) remains an ordered JSON value.
+priv fn json<T: std.Json>(value: T) -> std.json.Value fails { Error } {
+    std.json.Value.parse(std.json.encode(value)) catch { _ => fail .Invalid(INDEX) }
+}
+
+priv fn put(mut obj: Map<str, std.json.Value>, key: str, value: str) {
+    if value == "" {
+        let _ = obj.shift_remove(key)
+    } else {
+        obj.insert(key.clone(), .Str { value: value.clone() })
+    }
+}
+
+priv fn repeat_json(r: Repeat, old: std.json.Value) -> std.json.Value fails { Error } {
+    let v = if old.is_object() { object(old.encode())? } else { Map.new<str, std.json.Value>() }
+    put(mut v, "frequency", r.frequency)
+    v.insert("interval", std.json.Value.from_u64(r.interval))
+    put(mut v, "mode", r.mode)
+    put(mut v, "ends", r.ends)
+    if r.weekdays.is_empty() {
+        let _ = v.shift_remove("weekdays")
+        let _ = v.shift_remove("weekday")
+    } else {
+        v.insert("weekdays", json(r.weekdays)?)
+        v.insert("weekday", std.json.Value.from_u64(r.weekdays[0]))
+    }
+    if r.day_of_month != 0 { v.insert("dayOfMonth", std.json.Value.from_u64(r.day_of_month)) }
+    if r.month != 0 { v.insert("month", std.json.Value.from_u64(r.month)) }
+    if r.ends_date != "" { put(mut v, "endsDate", r.ends_date) }
+    if r.ends_count != 0 { v.insert("endsCount", std.json.Value.from_u64(r.ends_count)) }
+    json(v)?
+}
+
+priv fn metadata(t: Task, previous: std.json.Value, creating: bool) -> std.json.Value fails { Error } {
+    let fields: Map<str, std.json.Value> = Map.new()
+    // createTask and readNotes insert their defaults in different orders.
+    put(mut fields, "created", t.created)
+    if creating {
+        put(mut fields, "deadline", t.deadline)
+        put(mut fields, "project", t.project)
+    }
+    put(mut fields, "priority", t.priority)
+    if creating { put(mut fields, "description", t.description) }
+    fields.insert("attachments", json(t.attachments)?)
+    if creating {
+        if t.repeat is .Some(r) { fields.insert("repeat", repeat_json(r, .Null)?) }
+        put(mut fields, "parentId", t.parent_id)
+    }
+    fields.insert("extraProperties", previous.get("extraProperties") ?? json(Vec.new<str>())?)
+    fields.insert("order", std.json.Value.from_u64(t.order))
+    if creating { return json(fields)? }
+
+    if !previous.is_null() {
+        let old = object(previous.encode())?
+        for key in old.keys_view() {
+            if !fields.contains(key) { fields.insert(key.clone(), old.get(key) ?? .Null) }
+        }
+    }
+    put(mut fields, "completedDate", t.completed_date)
+    if !t.completed_occurrences.is_empty() {
+        fields.insert("completedOccurrences", json(t.completed_occurrences)?)
+    }
+    if t.repeat is .Some(r) {
+        let old = previous.get("repeat") ?? .Null
+        if !old.is_object() || r != read_repeat(old) || t.completed_occurrences.len() > strings(previous, "completedOccurrences").len() {
+            fields.insert("repeat", repeat_json(r, old)?)
+        }
+    } else {
+        let _ = fields.shift_remove("repeat")
+    }
+    put(mut fields, "deadline", t.deadline)
+    put(mut fields, "project", t.project)
+    put(mut fields, "description", t.description)
+    put(mut fields, "parentId", t.parent_id)
+    if t.day_rank > 0 {
+        let old = previous.get("dayOrder") ?? .Null
+        let day = if old.is_object() { object(old.encode())? } else { Map.new<str, std.json.Value>() }
+        put(mut day, "date", t.due)
+        day.insert("rank", std.json.Value.from_u64(t.day_rank))
+        fields.insert("dayOrder", json(day)?)
+    }
+    json(fields)?
+}
+
+priv fn index_text(s: Snapshot) -> str fails { Error } {
+    let index = s.index.clone()
+    index.insert("byId", json(s.meta)?)
+    index.insert("slots", json(s.slots)?)
+    if std.json.encode(index) == std.json.encode(s.index) { return s.notes.get(INDEX) ?? "" }
+    "${std.json.encode_pretty(index)}\n"
+}

@@ -1,0 +1,144 @@
+namespace tasks
+
+priv struct Edit {
+    priv path: str
+    priv line: u64 = std.u64.MAX
+    priv text: str = ""
+    priv destination: bool = false
+}
+
+priv fn checkbox(t: Task, id: str, done: bool, bullet: str) -> str {
+    let checked = if done { "x" } else { " " }
+    let body = "$bullet [$checked] ${t.title}"
+    for label in t.labels { body.push(" #$label") }
+    body.push(" ^$id")
+    body.replace("\r\n", " ").replace("\r", " ").replace("\n", " ")
+}
+
+priv fn append_note(text: str, items: Vec<str>) -> str {
+    if items.is_empty() { return text.clone() }
+    let eol = if text.contains("\r\n") { "\r\n" } else { "\n" }
+    let extra = std.text.join(items, eol)
+    let lines = text.split("\n")
+    let scan = Scan {}
+    let checklist = text.trim() != ""
+    let at = std.u64.MAX
+    for i in 0..lines.len() {
+        let line = lines[i].strip_suffix("\r") ?? lines[i].clone()
+        if line.trim() != "" && parse_line(line).is_none() { checklist = false }
+        if visible(mut scan, line, i, false) && at == std.u64.MAX && line.trim_end().lower() == "## tasks" {
+            at = i + 1
+        }
+    }
+    let sep = if text.ends_with("\n") { "" } else { eol.clone() }
+    if checklist { return "$text$sep$extra$eol" }
+    if at != std.u64.MAX {
+        while at < lines.len() && lines[at].trim() != "" && !lines[at].starts_with("#") { at += 1 }
+        if at == lines.len() { return "$text$eol$extra" }
+        let offset: u64 = 0
+        for i in 0..at { offset += lines[i].len() + 1 }
+        return "${text[..offset]}$extra$eol${text[offset..]}"
+    }
+    let gap = if text == "" { "" } else { "$sep$eol" }
+    "$text${gap}## Tasks$eol$extra$eol"
+}
+
+priv fn render_note(text: str, path: str, edits: Vec<Edit>) -> str {
+    let additions: Vec<str> = []
+    let lines = text.split("\n")
+    let removed: Set<u64> = Set.new()
+    for e in edits {
+        if e.path != path { continue }
+        if e.line == std.u64.MAX {
+            additions.push(e.text.clone())
+        } else if e.text == "" {
+            let _ = removed.insert(e.line)
+        } else {
+            let cr = if lines[e.line].ends_with("\r") { "\r" } else { "" }
+            lines[e.line] = "${e.text}$cr"
+        }
+    }
+    let kept: Vec<str> = []
+    for i in 0..lines.len() {
+        if !removed.contains(i) { kept.push(lines[i].clone()) }
+    }
+    if !lines.is_empty() && removed.contains(lines.len()-1) && !kept.is_empty() {
+        let last = kept.len()-1
+        kept[last] = kept[last].strip_suffix("\r") ?? kept[last].clone()
+    }
+    append_note(std.text.join(kept, "\n"), additions)
+}
+
+priv fn replace_row(row: Row, text: str) -> Edit {
+    Edit { path: row.task.source_path.clone(), line: row.task.line, text: text.clone() }
+}
+
+priv fn schedule(mut s: Snapshot, t: Task, mut edits: Vec<Edit>) fails { Error } {
+    if !valid_id(t.id) || (t.due != "" && !valid_date(t.due)) { fail .Invalid("task") }
+    let path = path_for(t.due)
+    if s.rows.get_view(t.id) is .Some(row) {
+        let prior = row.task
+        if prior == t { return }
+        let advanced = prior.repeat.is_some() && t.completed_occurrences.len() > prior.completed_occurrences.len() && !t.completed
+        if advanced {
+            let history = "setup-done-${t.id}-${t.completed_occurrences.len()}"
+            edits.push(replace_row(row, checkbox(prior, history, true, "-")))
+        } else if prior.source_path != path {
+            edits.push(replace_row(row, ""))
+        } else {
+            if prior.title != t.title || prior.labels != t.labels {
+                edits.push(replace_row(row, checkbox(t, t.id, t.completed, row.raw[0..1])))
+            } else if prior.completed != t.completed || !row.pinned {
+                let mark = if t.completed { "x" } else { " " }
+                let suffix = if row.pinned { "" } else { " ^${t.id}" }
+                edits.push(replace_row(row, "${row.raw[..3]}$mark${row.raw[4..]}$suffix"))
+            }
+        }
+        let old = s.meta.get(t.id) ?? .Null
+        s.meta.insert(t.id.clone(), metadata(t, old, false)?)
+        if !advanced && prior.source_path == path { return }
+    } else {
+        s.meta.insert(t.id.clone(), metadata(t, .Null, true)?)
+    }
+    for slot in s.rows.values_view() {
+        if slot.placeholder && slot.task.source_path == path && (s.slots.get(slot.task.id) ?? .Null).as_str() == .Some(t.id.clone()) {
+            edits.push(Edit {
+                path: path.clone(), line: slot.task.line, destination: true,
+                text: checkbox(t, t.id, t.completed, slot.raw[0..1])
+            })
+            let _ = s.slots.shift_remove(slot.task.id)
+            return
+        }
+    }
+    edits.push(Edit { path, text: checkbox(t, t.id, t.completed, "-"), destination: true })
+}
+
+/// Plan all edits against the untouched rows. Publish new destinations before
+/// source removals, and publish the index last.
+priv fn plan(mut s: Snapshot) -> Map<str, str> fails { Error } {
+    let edits: Vec<Edit> = []
+    let wanted: Set<str> = Set.new()
+    let tasks = std.mem.take(mut s.store.tasks)
+    for task in tasks {
+        if !wanted.insert(task.id.clone()) { fail .Invalid("duplicate id") }
+        schedule(mut s, task, mut edits)?
+    }
+    for row in s.rows.values_view() {
+        if !row.placeholder && !wanted.contains(row.task.id) {
+            edits.push(replace_row(row, ""))
+            let _ = s.meta.shift_remove(row.task.id)
+        }
+    }
+    let changed: Map<str, str> = Map.new()
+    for destination in [true, false] {
+        for edit in edits {
+            if edit.destination != destination || changed.contains(edit.path) { continue }
+            let original = s.notes.get(edit.path) ?? ""
+            let text = render_note(original, edit.path, edits)
+            if text != original { changed.insert(edit.path.clone(), move text) }
+        }
+    }
+    let index = index_text(s)?
+    if index != (s.notes.get(INDEX) ?? "") { changed.insert(INDEX.clone(), move index) }
+    changed
+}
