@@ -13,29 +13,39 @@ shift 2
 root=$(cd "$(dirname "$0")/.." && pwd)
 box="$root/build/pkg/$name"
 if [ "$name" = app ]; then dir=app; else dir="lib/$name"; fi
-mkdir -p "$box/next"
+mkdir -p "$box"
+next=$(mktemp -d "$box/next.XXXXXX")
+trap 'rm -rf "$next"' EXIT
 # In app, only the demo being built comes from the working copy.
 demos=""
 if [ "$name" = app ]; then
     demos=$(git -C "$root" ls-files --cached --others --exclude-standard 'app/*_demo.blood')
     case ${1:-} in app.*_demo.main) mine="app/$(echo "$1" | cut -d. -f2).blood" ;; *) mine="" ;; esac
 fi
-git -C "$root" archive HEAD workspace.blood package.lock assets app lib | tar -x -C "$box/next"
-rsync -a --delete "$root/$dir/" "$box/next/$dir/"
+git -C "$root" archive HEAD workspace.blood package.lock assets app lib | tar -x -C "$next"
+rsync -a --delete "$root/$dir/" "$next/$dir/"
 for demo in $demos; do
-    [ "$demo" = "$mine" ] || git -C "$root" show "HEAD:$demo" > "$box/next/$demo" 2>/dev/null || rm -f "$box/next/$demo"
+    [ "$demo" = "$mine" ] || git -C "$root" show "HEAD:$demo" > "$next/$demo" 2>/dev/null || rm -f "$next/$demo"
 done
-for extra in ${WITH:-}; do rsync -a --delete "$root/lib/$extra/" "$box/next/lib/$extra/"; done
+for extra in ${WITH:-}; do rsync -a --delete "$root/lib/$extra/" "$next/lib/$extra/"; done
 mkdir -p "$box/ws"
+# One run at a time refreshes the workspace; checks, lint and tests can then overlap.
+tries=0
+until mkdir "$box/lock" 2>/dev/null; do
+    tries=$((tries + 1))
+    if [ $tries -gt 100 ]; then rm -rf "$box/lock"; fi
+    sleep 0.1
+done
 # Checksums keep timestamps stable, so blood's cache stays warm between runs. The lock file
 # is kept because it can differ from the committed one while a dependency is being added, until
 # a new one is committed.
-rsync -rc --delete --exclude /package.lock --exclude /out "$box/next/" "$box/ws/"
-if ! cmp -s "$box/next/package.lock" "$box/committed.lock"; then
-    cp "$box/next/package.lock" "$box/ws/package.lock"
-    cp "$box/next/package.lock" "$box/committed.lock"
+rsync -rc --delete --exclude /package.lock --exclude /out "$next/" "$box/ws/"
+if ! cmp -s "$next/package.lock" "$box/committed.lock"; then
+    cp "$next/package.lock" "$box/ws/package.lock"
+    cp "$next/package.lock" "$box/committed.lock"
 fi
-rm -r "$box/next"
+rm -r "$next"
+rmdir "$box/lock"
 cd "$box/ws"
 db="$box/db"
 case $verb in
