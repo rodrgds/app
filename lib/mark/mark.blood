@@ -62,8 +62,8 @@ pub struct Line {
     pub targets: Vec<str> = []
     /// Callout kind in lowercase, or a fence's language.
     pub kind: str = ""
-    priv flags: Vec<u16> = []
-    priv links: Vec<u16> = []
+    flags: Vec<u16> = []
+    links: Vec<u16> = []
 }
 
 /// Carried from one line to the next, so an edit reparses only until the state settles.
