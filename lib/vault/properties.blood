@@ -1,0 +1,156 @@
+namespace vault
+
+/// An ambiguous or malformed header is never rewritten.
+pub struct InvalidFrontmatter {}
+
+priv fn yaml_value(value: Value) -> str fails { InvalidFrontmatter } {
+    match value {
+        .Null => "null",
+        .Bool(b) => if b { "true" } else { "false" },
+        .Num(n) => {
+            if !std.f64.is_finite(n) { fail InvalidFrontmatter {} }
+            std.json.encode(n)
+        },
+        .Text(s) => std.json.encode(s),
+        .List(values) => {
+            let parts: Vec<str> = []
+            for v in values { parts.push(yaml_value(v)?) }
+            "[${std.text.join(parts, ", ")}]"
+        }
+    }
+}
+
+priv fn yaml_key(key: str) -> str {
+    for i in 0..key.len() {
+        let c = key.byte(i)
+        if !(std.text.is_ascii_alpha(c) || c == '_' || (i > 0 && (c == '-' || std.text.is_ascii_digit(c)))) {
+            return std.json.encode(key)
+        }
+    }
+    let lower = std.text.lower(key)
+    if lower == "true" || lower == "false" || lower == "null" { return std.json.encode(key) }
+    key.clone()
+}
+
+@derive(Copy)
+priv struct Field {
+    start: u64
+    colon: u64
+    tail: u64
+    end: u64
+}
+
+// Find delimiters outside quoted YAML scalars. A hash in a bare URL or a
+// quoted string belongs to the scalar, while a spaced hash begins a comment.
+priv fn delimiter(s: str, at: u64, wanted: u8) -> u64 {
+    let quote: u8 = 0
+    let i = at
+    while i < s.len() {
+        let c = s.byte(i)
+        if quote != 0 {
+            if c == '\\' && quote == '"' && i + 1 < s.len() { i += 2; continue }
+            if c == quote { quote = 0 }
+        } else if (c == '"' || c == 39) && (i == at || std.text.is_ascii_space(s.byte(i - 1)) || s.byte(i - 1) == '[') {
+            quote = c
+        } else if c == wanted {
+            if c == ':' && (i + 1 == s.len() || std.text.is_ascii_space(s.byte(i + 1))) { return i }
+            if c == '#' && (i == at || std.text.is_ascii_space(s.byte(i - 1))) { return i }
+        }
+        i += 1
+    }
+    s.len()
+}
+
+priv fn mapping(raw: str) -> yaml.Doc fails { InvalidFrontmatter } {
+    let options = yaml.Options { allow_duplicate_keys: false, validate_aliases: true }
+    let doc = yaml.parse_with(raw, options) ?? fail InvalidFrontmatter {}
+    if doc.root_id() is .Some(root) {
+        if !(doc.kind(root) is .Map) || doc.is_flow(root) { fail InvalidFrontmatter {} }
+    }
+    doc
+}
+
+// Match physical key lines against the YAML parser's list of top-level keys.
+// Refuse complex key layouts instead of guessing where to cut.
+priv fn locate(raw: str, doc: yaml.Doc, key: str) -> Option<Field> fails { InvalidFrontmatter } {
+    let .Some(root) = doc.root_id() else { return .None }
+    let next = doc.first_child(root)
+    let pos: u64 = 0
+    let field = Field { start: 0, colon: 0, tail: 0, end: 0 }
+    let found = false
+    let active = false
+    while pos < raw.len() {
+        let end = end_of_line(raw, pos)
+        let line: view str = raw[pos..end]
+        let after = after_line(raw, end)
+        let trimmed: view str = line.trim_view()
+        if !trimmed.is_empty() && !trimmed.starts_with("#") {
+            if !std.text.is_ascii_space(line.byte(0)) && !line.starts_with("- ") && trimmed != "-" {
+                let colon = delimiter(line, 0, ':')
+                if colon >= line.len() { fail InvalidFrontmatter {} }
+                let .Some(k) = next else { fail InvalidFrontmatter {} }
+                let .Some(v) = doc.next_child(root, k) else { fail InvalidFrontmatter {} }
+                let .Some(name) = doc.as_str(k) else { fail InvalidFrontmatter {} }
+                let probe = yaml.parse(line[..colon + 1]) ?? fail InvalidFrontmatter {}
+                let .Some(map) = probe.root_id() else { fail InvalidFrontmatter {} }
+                if probe.get(map, name).is_none() { fail InvalidFrontmatter {} }
+                next = doc.next_child(root, v)
+                active = name == key
+                if active {
+                    found = true
+                    let comment = delimiter(line, colon + 1, '#')
+                    field.start = pos
+                    field.colon = pos + colon
+                    field.tail = pos + line[..comment].trim_end_view().len()
+                }
+            }
+            if active { field.end = after }
+        }
+        pos = after
+    }
+    if next.is_some() { fail InvalidFrontmatter {} }
+    if found { .Some(field) } else { .None }
+}
+
+priv fn patch(raw: str, row: Field, value: Option<Value>) -> str fails { InvalidFrontmatter } {
+    let .Some(v) = value else { return "${raw[..row.start]}${raw[row.end..]}" }
+    let at = row.colon + 1
+    while at < row.tail && std.text.is_ascii_space(raw.byte(at)) { at += 1 }
+    let first = after_line(raw, end_of_line(raw, row.start))
+    let space = if at == row.colon + 1 { " " } else { "" }
+    "${raw[..at]}$space${yaml_value(v)?}${raw[row.tail..first]}${raw[row.end..]}"
+}
+
+/// Replace one top-level property, add a missing key, or remove it with None.
+/// No YAML serialization is performed on the rest of the document.
+pub fn edit_property(text: str, key: str, value: Option<Value>) -> str fails { InvalidFrontmatter } {
+    if key.trim_view().is_empty() || key.contains("\n") || key.contains("\r") { fail InvalidFrontmatter {} }
+    let start = bom(text)
+    let line = end_of_line(text, start)
+    let eol = if line > start && text.byte(line - 1) == '\r' { "\r\n" } else { "\n" }
+    let .Some(h) = header(text) else {
+        if text[start..line].trim_end_view() == "---" { fail InvalidFrontmatter {} }
+        let .Some(v) = value else { return text.clone() }
+        let gap = if start == text.len() { "" } else { eol.clone() }
+        return "${text[..start]}---$eol${yaml_key(key)}: ${yaml_value(v)?}$eol---$gap${text[start..]}"
+    }
+    let raw: view str = text[h.start..h.end]
+    let doc = mapping(raw)?
+    let result = if locate(raw, doc, key)? is .Some(row) {
+        patch(raw, row, value)?
+    } else {
+        let .Some(v) = value else { return text.clone() }
+        "$raw${yaml_key(key)}: ${yaml_value(v)?}$eol"
+    }
+    // A changed property may have defined an anchor used elsewhere.
+    let _ = mapping(result)?
+    "${text[..h.start]}$result${text[h.end..]}"
+}
+
+pub fn set_property(text: str, key: str, value: Value) -> str fails { InvalidFrontmatter } {
+    edit_property(text, key, .Some(value.clone()))?
+}
+
+pub fn remove_property(text: str, key: str) -> str fails { InvalidFrontmatter } {
+    edit_property(text, key, .None)?
+}

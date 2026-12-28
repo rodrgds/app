@@ -1,0 +1,30 @@
+namespace vault
+
+test "property editing keeps all surrounding bytes, including BOM, quotes, comments, unknown YAML and CRLF" {
+    let before = "\u{feff}---\r\n# before\r\nx: {deep: [1, 2]}\r\n"
+    let after = "# still here\r\nnext: |-\r\n  a: b\r\n  text\r\n---\r\nBody without a newline"
+    let text = "${before}'a:b':   \"old # val\"  # inline\r\n$after"
+    let result = set_property(text, "a:b", .Text("new: #literal"))?
+    assert result == "${before}'a:b':   \"new: #literal\"  # inline\r\n$after"
+    assert remove_property(text, "a:b")? == "$before$after"
+    assert remove_property(text, "absent")? == text
+}
+
+test "property edits replace whole list values and can insert before the closing delimiter" {
+    let input = "---\ntags:\n  - one\n  - two\n\n# about n\nn: 004\n---"
+    let updated = set_property(input, "tags", .List([.Text("hello"), .Text("a, b")]))?
+    assert updated == "---\ntags: [\"hello\", \"a, b\"]\n\n# about n\nn: 004\n---"
+    assert remove_property(input, "tags")? == "---\n\n# about n\nn: 004\n---"
+    assert set_property(input, "active", .Bool(true))? ==
+        "---\ntags:\n  - one\n  - two\n\n# about n\nn: 004\nactive: true\n---"
+    assert set_property("", "title", .Text("yes"))? == "---\ntitle: \"yes\"\n---"
+    assert set_property("body\r\nrest", "x", .Null)? == "---\r\nx: null\r\n---\r\nbody\r\nrest"
+    assert set_property("---\n---", "value", .Bool(false))? == "---\nvalue: false\n---"
+}
+
+test "refuse ambiguous edits instead of treating malformed YAML as an empty header" {
+    assert (try set_property("---\nx: [\n---\nbody", "x", .Null)).is_err()
+    assert (try set_property("---\nx: 1\nbody", "x", .Null)).is_err()
+    assert (try remove_property("---\nx: 1\nx: 2\n---", "x")).is_err()
+    assert (try remove_property("---\nx: &ref hi\ny: *ref\n---", "x")).is_err()
+}
