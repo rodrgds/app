@@ -8,6 +8,10 @@ pub struct State {
     pub active: str = ""
     pub calendar: Calendar
     pub rows: Vec<Row> = []
+    priv offset: f32 = 0.0
+    priv context: Option<Context> = .None
+    priv editing: Option<Context> = .None
+    priv field: ui.TextField = ui.TextField {}
     priv config: Config
     priv tree: Map<str, Vec<Child>> = Map.new()
     priv folders: Set<str> = Set.new()
@@ -26,4 +30,175 @@ pub fn new(index: vault.Index, move config: Config, today: std.time.Date) -> Sta
 pub fn register_view(mut s: State, path: str, name: str) {
     s.views.insert(path.clone(), name.clone())
     rebuild(mut s)
+}
+
+@derive(Copy, Eq)
+pub struct Context { pub index: u64, pub tree: ui.Id }
+
+@derive(Copy, Eq)
+pub enum Command { NewNote, NewFolder, Rename, Trash, Reveal, CopyLink, Pin, Unpin }
+
+pub enum Msg {
+    Toggle
+    Resize(f32)
+    Scroll(f32)
+    Activate(u64)
+    Navigate(Context, ui.KeyIn, f32)
+    Menu(Context)
+    Choose(Command)
+    Change(ui.FieldChange)
+    Commit
+    Dismiss
+    ToggleMonth
+    Previous
+    Today
+    Next
+    Daily(std.time.Date)
+    Quarter
+}
+
+/// File operations are requests. The app supplies fresh data after a successful operation.
+/// Forward Focus to cmds.focus so arrow navigation and newly mounted text fields receive keys.
+@derive(Eq)
+pub enum Action {
+    OpenNote(str)
+    OpenBase(str)
+    OpenView(str)
+    OpenDaily(std.time.Date)
+    OpenQuarter(std.time.Date)
+    NewNote(str)
+    NewFolder(str)
+    Rename { path: str, name: str }
+    Trash(str)
+    RevealInFinder(str)
+    CopyLink(str)
+    Pin { section: str, path: str }
+    Unpin { section: str, path: str }
+    Focus(ui.Id)
+}
+
+priv const ROW: f32 = look.ROW_HEIGHT
+priv const TOP: f32 = 38.0
+
+priv fn height(row: Row) -> f32 {
+    if row.target is .Section {
+        if row.section == 0 { 28.0 } else { 42.0 }
+    } else { ROW }
+}
+
+priv fn max_scroll(s: State, room: f32) -> f32 {
+    if s.rows.is_empty() { return 0.0 }
+    let last = s.rows[s.rows.len() - 1]
+    std.num.max(0.0, last.top + height(last) + 10.0 - room)
+}
+
+priv fn activate(mut s: State, i: u64, mut out: Vec<Action>) {
+    if i >= s.rows.len() { return }
+    s.editing = .None
+    s.context = .None
+    match s.rows[i].target {
+        .Section | .Folder => toggle(mut s, i)
+        .Note => out.push(.OpenNote(s.rows[i].path.clone()))
+        .Base => out.push(.OpenBase(s.rows[i].path.clone()))
+        .View(name) => out.push(.OpenView(name.clone()))
+    }
+}
+
+priv fn navigate(mut s: State, ctx: Context, key: ui.KeyIn, room: f32, mut out: Vec<Action>) {
+    let i = ctx.index
+    if i >= s.rows.len() { return }
+    let row = s.rows[i]
+    let last = s.rows.len() - 1
+    let dest = match key {
+        .Up => i.saturating_sub(1)
+        .Down => std.num.min(i + 1, last)
+        .Home => 0
+        .End => last
+        .Left => {
+            if row.expanded { toggle(mut s, i); return }
+            row.parent ?? i
+        }
+        .Right => {
+            if !row.expanded { toggle(mut s, i); return }
+            if i < last && s.rows[i + 1].parent == .Some(i) { i + 1 } else { i }
+        }
+        _ => return
+    }
+    let to = s.rows[dest]
+    s.offset = std.num.clamp(std.num.min(s.offset, max_scroll(s, room)),
+        std.num.max(0.0, to.top + height(to) - room), to.top)
+    out.push(.Focus(ctx.tree.index(dest)))
+}
+
+priv fn choose(mut s: State, cmd: Command, mut out: Vec<Action>) {
+    let .Some(ctx) = s.context else { return }
+    s.context = .None
+    let row = s.rows[ctx.index]
+    let path = row.path
+    if row.target is .Section { return }
+    if row.target is .View && !(cmd is .Pin | .Unpin) { return }
+    match cmd {
+        .NewNote | .NewFolder => {
+            let folder = if row.target is .Folder { path.clone() } else { std.path.parent(path) ?? "" }
+            if cmd is .NewNote { out.push(.NewNote(move folder)) } else { out.push(.NewFolder(move folder)) }
+        }
+        .Rename => {
+            s.editing = .Some(ctx)
+            let name = std.path.file_name(path) ?? ""
+            s.field.set(name)
+            s.field.select(0, basename(path, !(row.target is .Folder)).len())
+            out.push(.Focus(ctx.tree.index(ctx.index).child("rename")))
+        }
+        .Trash => out.push(.Trash(path.clone()))
+        .Reveal => out.push(.RevealInFinder(path.clone()))
+        .CopyLink => out.push(.CopyLink(path.clone()))
+        .Pin => out.push(.Pin { section: s.config.sections[0].id.clone(), path: path.clone() })
+        .Unpin => out.push(.Unpin { section: s.config.sections[row.section].id.clone(), path: path.clone() })
+    }
+}
+
+priv fn commit_name(mut s: State, mut out: Vec<Action>) {
+    let .Some(ctx) = s.editing else { return }
+    let name = s.field.value.trim()
+    if name.is_empty() || name == "." || name == ".." || name.contains("/") || name.contains("\\") { return }
+    let path = s.rows[ctx.index].path
+    if name != (std.path.file_name(path) ?? "") { out.push(.Rename { path: path.clone(), name }) }
+    s.editing = .None
+    out.push(.Focus(ctx.tree.index(ctx.index)))
+}
+
+pub fn on(mut s: State, move msg: Msg, mut out: Vec<Action>) {
+    match move msg {
+        .Toggle => {
+            s.collapsed = !s.collapsed
+            s.context = .None
+            s.editing = .None
+        }
+        .Resize(width) => s.width = std.num.clamp(width, 230.0, 520.0)
+        .Scroll(offset) => s.offset = offset
+        .Activate(i) => activate(mut s, i, mut out)
+        .Navigate(ctx, key, room) => navigate(mut s, ctx, key, room, mut out)
+        .Menu(ctx) => {
+            if ctx.index < s.rows.len() && !(s.rows[ctx.index].target is .Section) {
+                s.editing = .None
+                s.context = .Some(ctx)
+            }
+        }
+        .Choose(cmd) => choose(mut s, cmd, mut out)
+        .Change(change) => { if s.editing.is_some() { let _ = s.field.apply_change(change) } }
+        .Commit => commit_name(mut s, mut out)
+        .Dismiss => {
+            s.context = .None
+            s.editing = .None
+        }
+        .ToggleMonth => s.calendar.expanded = !s.calendar.expanded
+        .Previous => page(mut s.calendar, -1)
+        .Today => s.calendar.anchor = s.calendar.today
+        .Next => page(mut s.calendar, 1)
+        .Daily(date) => {
+            s.calendar.selected = .Some(date)
+            out.push(.OpenDaily(date))
+        }
+        .Quarter => out.push(.OpenQuarter(s.calendar.anchor))
+    }
 }

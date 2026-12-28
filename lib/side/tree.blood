@@ -5,6 +5,7 @@ namespace side
 pub enum Target { Section, Folder, Note, Base, View(str) }
 
 pub struct Row {
+    priv top: f32 = 0.0
     pub section: u64
     pub path: str
     pub target: Target
@@ -131,6 +132,14 @@ priv fn rebuild(mut s: State) {
         if section.collapsed { continue }
         for item in section.items { append_item(s, mut rows, i, header, item, 0) }
     }
+    let y: f32 = 0.0
+    for row in mut rows {
+        row.top = y
+        y += height(row)
+    }
+    // A row number must never carry an in-progress file operation to another path.
+    s.context = .None
+    s.editing = .None
     s.rows = move rows
 }
 
