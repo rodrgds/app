@@ -1,0 +1,100 @@
+namespace find
+
+priv fn ink(color: ui.Color, size: f32, face: u8 = ui.FACE_REGULAR) -> ui.Style {
+    ui.Style { color: .Some(color), font: ui.Font.sized(size, face), text_trim: .Cap }
+}
+
+/// Each span is a run of original UTF-8 bytes. Clip inside this column so a
+/// long title cannot displace the parent folder or a keyboard shortcut.
+priv fn marked(mut v: ui.View<Msg>, key: str, text: str, marks: [Span], color: ui.Color, size: f32, p: look.Palette, width: ui.Sizing = .Fill) {
+    let normal = v.style(ink(color, size))
+    let accent = v.style(ink(p.accent, size, ui.FACE_SEMIBOLD))
+    let clip = v.style(ui.Style { clip_children: true })
+    v.row(key, ui.Box { w: width, h: .Fill, align: .Center, style: clip }) { mut v =>
+        let at: u64 = 0
+        for span in marks {
+            if at < span.start { v.label_styled(text[at..span.start], normal) }
+            v.label_styled(text[span.start..span.end], accent)
+            at = span.end
+        }
+        if at < text.len() { v.label_styled(text[at..], normal) }
+    }
+}
+
+priv fn row_view(s: State, i: u64, width: f32, p: look.Palette, mut v: ui.View<Msg>) {
+    let row = s.rows[i]
+    let selected = s.selected == i
+    let st = v.style(ui.Style { bg: .Some(if selected { p.active } else { ui.Color.clear() }), radius: look.RADIUS })
+    v.row_ix(i, ui.Box { h: .Fixed(look.ROW_HEIGHT), gap: 9.0, pad: ui.Insets.xy(10.0, 0.0), align: .Center, style: st }) { mut v =>
+        let icon = if s.field.value.is_empty() && row.recent > 0 { "clock" } else { "file-text" }
+        look.icon(mut v, "icon", icon, look.ICON_PT, if selected { p.accent } else { p.muted })
+        marked(mut v, "title", row.title, row.marks, p.text, look.UI_PT, p)
+        if !row.detail.is_empty() {
+            let font = ui.Font.sized(12.0, ui.FACE_REGULAR)
+            let room = std.num.min(width * 0.34, v.measure_text(row.detail, font) + 4.0)
+            marked(mut v, "detail", row.detail, row.detail_marks, p.side_muted, 12.0, p, .Fixed(room))
+        }
+    }
+    v.on_click(.Click(i))
+    v.describe_click_label(row.title)
+    v.describe(if selected { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+    v.on_input_masked(ui.InputMask.of(.Move)) { move _ev => .Send(.Hover(i)) }
+}
+
+priv fn keys(mut v: ui.View<Msg>, page: u64) {
+    for key in [ui.KeyIn.Up, .Down, .PageUp, .PageDown, .Home, .End] {
+        v.on_key(key, ui.Mods {}, .Navigate(key, page))
+    }
+    v.on_key(.Char { ch: 'n' }, ui.Mods { ctrl: true }, .Navigate(.Down, page))
+    v.on_key(.Char { ch: 'p' }, ui.Mods { ctrl: true }, .Navigate(.Up, page))
+    v.on_key(.Enter, ui.Mods {}, .Choose(false))
+    v.on_key(.Enter, ui.Mods { cmd: true }, .Choose(true))
+    v.on_key(.Enter, ui.Mods { shift: true }, .Create)
+    v.on_key(.Escape, ui.Mods {}, .Dismiss)
+}
+
+priv fn header(s: State, page: u64, p: look.Palette, mut v: ui.View<Msg>) {
+    v.row("header", ui.Box { h: .Fixed(54.0), gap: 9.0, pad: ui.Insets { left: 17.0, right: 12.0 }, align: .Center }) { mut v =>
+        look.icon(mut v, "icon", "search", 18.0, p.side_muted)
+        let st = v.style(ui.Style { bg: .Some(p.raised), caret_ink: .Some(p.accent), color: .Some(p.text), font: ui.Font.sized(16.0, ui.FACE_REGULAR) })
+        v.text_field("query", "Find a note", s.field, ui.FieldSpec { h: .Fixed(36.0), style: st }) { move change => .Change(move change) }
+        keys(mut v, page)
+        look.icon_button(mut v, "close", p, "x", "Close", .Dismiss)
+    }
+}
+
+priv fn results(s: State, page: u64, width: f32, p: look.Palette, mut v: ui.View<Msg>) {
+    let start = std.num.min(s.top, s.rows.len().saturating_sub(page))
+    v.col("results", ui.Box { pad: ui.Insets.all(7.0) }) { mut v =>
+        if s.rows.is_empty() {
+            look.section_label(mut v, "empty", p, "No matching notes")
+        }
+        for i in start..std.num.min(start + page, s.rows.len()) { row_view(s, i, width, p, mut v) }
+    }
+    v.on_input_masked(ui.InputMask.of(.Wheel)) { move ev =>
+        match ev.kind {
+            .Wheel { dy, .. } => .Send(.Scroll(dy, page))
+            _ => .Pass
+        }
+    }
+}
+
+pub fn draw<M: std.Clone + std.Storable>(s: State, p: look.Palette, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    if s.mode == .Closed { return }
+    let width = std.num.min(620.0, v.width() - 32.0)
+    let room = std.num.max(look.ROW_HEIGHT, v.height() * 0.85 - 124.0)
+    let page = std.num.min(12u64, (room / look.ROW_HEIGHT).to_u64())
+    v.scope("find", |move msg: Msg| -> M { wrap(move msg) }) { mut v =>
+        look.modal(mut v, "modal", p, width, .Dismiss) { mut v =>
+            header(s, page, p, mut v)
+            look.divider(mut v, "rule", p)
+            results(s, page, width, p, mut v)
+            look.divider(mut v, "line", p)
+            v.row("hints", ui.Box { h: .Fixed(36.0), pad: ui.Insets.xy(17.0, 0.0), align: .Center, gap: 18.0 }) { mut v =>
+                look.shortcut(mut v, "open", p, "↵  Open")
+                if width > 350.0 { look.shortcut(mut v, "tab", p, "⌘↵  New tab") }
+                look.shortcut(mut v, "create", p, "⇧↵  Create")
+            }
+        }
+    }
+}

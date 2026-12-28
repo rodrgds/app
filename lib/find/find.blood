@@ -1,3 +1,118 @@
 namespace find
 
 pub const VERSION: u8 = 0
+
+@derive(Copy, Eq)
+pub enum Mode { Closed, Quick }
+
+pub struct State {
+    pub mode: Mode = .Closed
+    priv field: ui.TextField = ui.TextField {}
+    priv rows: Vec<Row> = []
+    priv recent: Map<str, u64> = Map.new()
+    priv selected: u64 = 0
+    priv top: u64 = 0
+    priv wheel: f32 = 0.0
+}
+
+pub fn new() -> State { State {} }
+
+pub enum Msg {
+    Change(ui.FieldChange)
+    Navigate(ui.KeyIn, u64)
+    Scroll(f32, u64)
+    Hover(u64)
+    Click(u64)
+    Choose(bool)
+    Create
+    Dismiss
+}
+
+@derive(Eq)
+pub enum Action {
+    OpenNote { path: str, line: u64, new_tab: bool }
+    Create(str)
+    Close
+}
+
+priv fn refresh(mut s: State, index: vault.Index) {
+    s.rows.clear()
+    s.selected = 0
+    s.top = 0
+    s.wheel = 0.0
+    let q = fold(s.field.value.trim_view())
+    match s.mode {
+        .Closed => {}
+        .Quick => notes(mut s, index, q.text)
+    }
+}
+
+/// Open a note picker. Recent paths are newest first, then modification time.
+pub fn quick(mut s: State, index: vault.Index, recent: [str] = []) {
+    s.mode = .Quick
+    s.field = ui.TextField {}
+    s.recent.clear()
+    for i in 0..recent.len() {
+        if !s.recent.contains(recent[i]) { s.recent.insert(recent[i].clone(), recent.len() - i) }
+    }
+    refresh(mut s, index)
+}
+
+/// Focus this id after opening, using the scope containing draw as parent.
+pub fn field_id(parent: ui.Id = ui.Id.root()) -> ui.Id {
+    parent.child("find").child("modal").child("frame").child("card").child("header").child("query")
+}
+
+priv fn navigate(mut s: State, key: ui.KeyIn, page: u64) {
+    if s.rows.is_empty() { return }
+    let last = s.rows.len() - 1
+    s.selected = match key {
+        .Up => s.selected.saturating_sub(1)
+        .Down => std.num.min(s.selected + 1, last)
+        .PageUp => s.selected.saturating_sub(page)
+        .PageDown => std.num.min(s.selected + page, last)
+        .Home => 0
+        .End => last
+        _ => s.selected
+    }
+    s.top = std.num.clamp(s.top, (s.selected + 1).saturating_sub(page), s.selected)
+    s.wheel = 0.0
+}
+
+priv fn choose(mut s: State, i: u64, tab: bool, mut out: Vec<Action>) {
+    if i >= s.rows.len() { return }
+    out.push(.OpenNote { path: s.rows[i].path.clone(), line: 0, new_tab: tab })
+    s.mode = .Closed
+}
+
+pub fn on(mut s: State, index: vault.Index, move msg: Msg, mut out: Vec<Action>) {
+    if s.mode == .Closed { return }
+    match move msg {
+        .Dismiss => { s.mode = .Closed; out.push(.Close) }
+        .Change(change) => {
+            let rev = s.field.rev
+            let _ = s.field.apply_change(change)
+            if s.field.rev != rev { refresh(mut s, index) }
+        }
+        .Navigate(key, page) => navigate(mut s, key, page)
+        .Scroll(dy, page) => {
+            s.wheel += dy
+            let n = (std.f32.abs(s.wheel) / look.ROW_HEIGHT).to_u64()
+            if n == 0 { return }
+            if s.wheel < 0.0 {
+                s.top = s.top.saturating_sub(n)
+                s.wheel += n.to_f32() * look.ROW_HEIGHT
+            } else {
+                s.top = std.num.min(s.top + n, s.rows.len().saturating_sub(page))
+                s.wheel -= n.to_f32() * look.ROW_HEIGHT
+            }
+        }
+        .Hover(i) => if i < s.rows.len() { s.selected = i }
+        .Click(i) => choose(mut s, i, false, mut out)
+        .Choose(tab) => { let i = s.selected; choose(mut s, i, tab, mut out) }
+        .Create => {
+            let name = s.field.value.trim()
+            if !name.is_empty() { s.mode = .Closed; out.push(.Create(move name)) }
+        }
+    }
+}

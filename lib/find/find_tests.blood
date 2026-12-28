@@ -1,0 +1,96 @@
+namespace find
+
+priv fn entry(name: str, folder: str, modified: i64) -> vault.Entry {
+    let path = if folder.is_empty() { "$name.md" } else { "$folder/$name.md" }
+    vault.Entry { path: move path, name: name.clone(), folder: folder.clone(), ext: "md", size: 0,
+        mtime_ms: modified, ctime_ms: 0, props: [], tags: [], aliases: [], links: [], headings: [] }
+}
+
+priv fn sample() -> vault.Index {
+    let e = entry("João", "Notes", 1)
+    e.aliases.push("Nuno")
+    vault.Index { root: "", folders: [], entries: [entry("Alpha", "", 4), move e, entry("Beta", "João", 10)] }
+}
+
+test "folding preserves original UTF-8 ranges including combining marks" {
+    let m = fuzzy.Matcher.new(.Sensitive)
+    let text = "🙂 São João 字"
+    let .Some(hit) = fuzzy_hit(mut m, "sao joao", text) else { assert false; return }
+    assert hit.marks.len() == 1
+    assert text[hit.marks[0].start..hit.marks[0].end] == "São João"
+    let .Some(end) = fuzzy_hit(mut m, "a", "ãb") else { assert false; return }
+    assert end.marks[0].end == 3
+    assert fold("AÇÚCAR e Luís").text == "acucar e luis"
+}
+
+test "recents outrank modification time and exact titles outrank folder hits" {
+    let s = new()
+    let index = sample()
+    quick(mut s, index, ["Alpha.md"])
+    assert s.rows[0].path == "Alpha.md"
+    assert s.rows[1].title == "Beta"
+    s.field.set("joao")
+    refresh(mut s, index)
+    assert s.rows[0].title == "João"
+    assert s.rows[1].detail_marks[0].end == 5
+    s.field.set("nno")
+    refresh(mut s, index)
+    assert s.rows.len() == 1 && s.rows[0].path == "Notes/João.md"
+    assert s.rows[0].marks.len() == 2
+}
+
+priv struct Model { s: State, index: vault.Index, out: Vec<Action> = [] }
+priv struct Harness { w: ui.Scene<Msg>, m: Model, sh: ui.FakeShell = ui.FakeShell {} }
+
+priv fn paint(m: Model, mut v: ui.View<Msg>) {
+    draw(m.s, look.dark(), mut v) { move msg => move msg }
+}
+
+priv fn handle(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    on(mut m.s, m.index, move msg, mut m.out)
+    cmds
+}
+
+priv fn event(mut h: Harness, move ev: ui.Input) {
+    h.w.input_with(mut h.m, ev, paint, handle)
+    let _ = h.w.step_with(h.m, mut h.sh, ui.OutlineText {}, paint)
+}
+
+priv fn harness(move m: Model) -> Harness {
+    let h = Harness { w: ui.Scene.open<Msg>(512, 980.0, 640.0), m: move m }
+    h.w.prefer(.Instant)
+    let _ = h.w.step_with(h.m, mut h.sh, ui.OutlineText {}, paint)
+    event(mut h, .Focus { id: field_id() })
+    h
+}
+
+test "Scene routes typing, navigation and new tab through the focused field" {
+    let m = Model { s: new(), index: sample() }
+    quick(mut m.s, m.index)
+    let h = harness(move m)
+    defer h.w.close()
+    assert h.w.focused() == field_id()
+    event(mut h, .Commit { text: "joao" })
+    assert h.m.s.rows.len() == 2
+    event(mut h, .Key { key: .Down })
+    assert h.m.s.selected == 1
+    event(mut h, .Key { key: .Char { ch: 'p' }, mods: ui.Mods { ctrl: true } })
+    assert h.m.s.selected == 0
+    event(mut h, .Key { key: .End })
+    assert h.m.s.selected == 1
+    event(mut h, .Key { key: .Home })
+    assert h.m.s.selected == 0
+    event(mut h, .Key { key: .Enter, mods: ui.Mods { cmd: true } })
+    assert h.m.out.contains(.OpenNote { path: "Notes/João.md", line: 0, new_tab: true })
+    assert h.m.s.mode == .Closed
+}
+
+test "Scene creates a new note even with no matches" {
+    let m = Model { s: new(), index: sample() }
+    quick(mut m.s, m.index)
+    let h = harness(move m)
+    defer h.w.close()
+    event(mut h, .Commit { text: "Fresh page" })
+    event(mut h, .Key { key: .Enter, mods: ui.Mods { shift: true } })
+    assert h.m.out.contains(.Create("Fresh page"))
+}

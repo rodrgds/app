@@ -1,0 +1,140 @@
+namespace find
+
+@derive(Copy, Eq)
+priv struct Span { start: u64, end: u64 }
+
+/// Only store boundaries where UTF-8 width changes. A stripped combining mark
+/// advances the end of the preceding match, so its accent stays with the base.
+@derive(Copy)
+priv struct Offset { at: u64, original: u64 }
+priv struct Fold { text: str = "", offsets: Vec<Offset> = [] }
+
+priv fn original(f: Fold, at: u64) -> u64 {
+    let lo: u64 = 0
+    let hi = f.offsets.len()
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        if f.offsets[mid].at <= at { lo = mid + 1 } else { hi = mid }
+    }
+    if lo == 0 { return at }
+    let base = f.offsets[lo - 1]
+    base.original + (at - base.at)
+}
+
+priv fn base_letter(c: u32) -> u32 {
+    match c {
+        'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' | 'ā' | 'ă' | 'ą' => 'a'
+        'ç' | 'ć' | 'č' | 'ĉ' | 'ċ' => 'c'
+        'ď' | 'đ' => 'd'
+        'è' | 'é' | 'ê' | 'ë' | 'ē' | 'ĕ' | 'ė' | 'ę' | 'ě' => 'e'
+        'ğ' | 'ĝ' | 'ġ' | 'ģ' => 'g'
+        'ĥ' | 'ħ' => 'h'
+        'ì' | 'í' | 'î' | 'ï' | 'ĩ' | 'ī' | 'ĭ' | 'į' | 'İ' => 'i'
+        'ĵ' => 'j'
+        'ķ' => 'k'
+        'ĺ' | 'ļ' | 'ľ' | 'ł' => 'l'
+        'ñ' | 'ń' | 'ņ' | 'ň' => 'n'
+        'ò' | 'ó' | 'ô' | 'õ' | 'ö' | 'ø' | 'ō' | 'ŏ' | 'ő' => 'o'
+        'ŕ' | 'ŗ' | 'ř' => 'r'
+        'ś' | 'ŝ' | 'ş' | 'š' | 'ș' => 's'
+        'ţ' | 'ť' | 'ț' => 't'
+        'ù' | 'ú' | 'û' | 'ü' | 'ũ' | 'ū' | 'ŭ' | 'ů' | 'ű' | 'ų' => 'u'
+        'ŵ' => 'w'
+        'ý' | 'ÿ' | 'ŷ' => 'y'
+        'ź' | 'ż' | 'ž' => 'z'
+        _ => c
+    }
+}
+
+priv fn fold(text: str) -> Fold {
+    if std.text.is_ascii(text) { return Fold { text: std.text.lower(text) } }
+    let f = Fold {}
+    let i: u64 = 0
+    while i < text.len() {
+        let d = std.text.decode_char(text, i)
+        let c: u32 = std.text.fold_char(d.c)
+        let before = f.text.len()
+        if c < 768 || c > 879 { f.text.push_char(std.text.Char(base_letter(c))) }
+        i += d.len
+        if f.text.len() - before != d.len { f.offsets.push(Offset { at: f.text.len(), original: i }) }
+    }
+    f
+}
+
+priv struct Hit { score: i64, marks: Vec<Span> = [] }
+
+priv fn fuzzy_hit(mut m: fuzzy.Matcher, query: str, text: str) -> Option<Hit> {
+    let f = fold(text)
+    let hit = m.match_indices(query, f.text)?
+    let bonus: i64 = if f.text == query { 64 } else if f.text.starts_with(query) { 12 } else { 0 }
+    let result = Hit { score: hit.score + bonus }
+    let i: u64 = 0
+    while i < hit.positions.len() {
+        let start = hit.positions[i]
+        i += 1
+        while i < hit.positions.len() && hit.positions[i] == hit.positions[i - 1] + 1 { i += 1 }
+        result.marks.push(Span { start: original(f, start), end: original(f, hit.positions[i - 1] + 1) })
+    }
+    .Some(move result)
+}
+
+priv struct Row {
+    path: str = ""
+    title: str
+    detail: str = ""
+    marks: Vec<Span> = []
+    detail_marks: Vec<Span> = []
+    score: i64 = 0
+    recent: u64 = 0
+    modified: i64 = 0
+}
+
+priv fn order(a: Row, b: Row) -> Ordering {
+    if a.score != b.score { return b.score.cmp(a.score) }
+    if a.recent != b.recent { return b.recent.cmp(a.recent) }
+    if a.modified != b.modified { return b.modified.cmp(a.modified) }
+    a.path.cmp(b.path)
+}
+
+priv fn note(mut m: fuzzy.Matcher, query: str, e: vault.Entry, recent: u64) -> Option<Row> {
+    let row = Row { path: e.path.clone(), title: e.name.clone(), detail: e.folder.clone(), modified: e.mtime_ms, recent }
+    if query.is_empty() { return .Some(move row) }
+    row.score = std.i64.MIN
+    if fuzzy_hit(mut m, query, e.name) is .Some(hit) {
+        row.score = hit.score + 8
+        row.marks = hit.marks.clone()
+    }
+    for alias in e.aliases {
+        if fuzzy_hit(mut m, query, alias) is .Some(hit) && hit.score > row.score {
+            row.score = hit.score
+            row.marks = hit.marks.clone()
+            row.title = "$alias  ·  ${e.name}"
+        }
+    }
+    if !e.folder.is_empty() && fuzzy_hit(mut m, query, e.path) is .Some(hit) && hit.score - 16 > row.score {
+        row.score = hit.score - 16
+        row.title = e.name.clone()
+        row.marks.clear()
+        let split = e.folder.len() + 1
+        for span in hit.marks {
+            if span.start < e.folder.len() {
+                row.detail_marks.push(Span { start: span.start, end: std.num.min(span.end, e.folder.len()) })
+            }
+            if span.end > split && span.start < split + e.name.len() {
+                row.marks.push(Span { start: span.start.saturating_sub(split), end: std.num.min(span.end - split, e.name.len()) })
+            }
+        }
+    }
+    if row.score == std.i64.MIN { return .None }
+    .Some(move row)
+}
+
+priv fn notes(mut s: State, index: vault.Index, query: str) {
+    let m = fuzzy.Matcher.new(.Sensitive)
+    for e in index.entries {
+        if e.ext != "md" { continue }
+        let recent = s.recent.get(e.path) ?? 0
+        if move note(mut m, query, e, recent) is .Some(row) { s.rows.push(move row) }
+    }
+    s.rows.sort_by(order)
+}
