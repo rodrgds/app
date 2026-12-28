@@ -1,3 +1,156 @@
 namespace base
 
 pub const VERSION: u8 = 0
+
+@derive(Eq, Show)
+pub struct Error { pub message: str }
+
+@derive(Copy, Eq)
+pub enum Layout { Table, Cards, List }
+
+@derive(Eq)
+pub struct Sort { pub property: str, pub desc: bool = false }
+
+pub struct View {
+    pub name: str
+    pub layout: Layout = .Table
+    pub filters: str = ""
+    pub order: Vec<str> = []
+    pub sort: Vec<Sort> = []
+    pub group: Option<Sort> = .None
+    pub limit: Option<u64> = .None
+    pub widths: Map<str, u64> = Map.new()
+    pub image: str = ""
+    pub card_size: u64 = 240
+    pub image_fit: str = ""
+    pub aspect: f64 = 1.5
+}
+
+/// The original document stays authoritative. Navigation and sorting are session state.
+pub struct Base {
+    pub source: str
+    pub filters: str = ""
+    pub formulas: Map<str, str> = Map.new()
+    pub labels: Map<str, str> = Map.new()
+    pub views: Vec<View> = []
+}
+
+priv fn field(doc: yaml.Doc, id: yaml.NodeId, key: str, fallback: str = "") -> str {
+    let .Some(child) = doc.get(id, key) else { return fallback.clone() }
+    doc.as_str(child) ?? fallback.clone()
+}
+
+priv fn pairs(doc: yaml.Doc, id: yaml.NodeId, key: str) -> Map<str, yaml.NodeId> fails { Error } {
+    let result: Map<str, yaml.NodeId> = Map.new()
+    let .Some(map) = doc.get(id, key) else { return result }
+    if !(doc.kind(map) is .Map) { fail Error { message: "Expected a mapping for $key" } }
+    let next = doc.first_child(map)
+    while next is .Some(k) {
+        let .Some(value) = doc.next_child(map, k) else { break }
+        next = doc.next_child(map, value)
+        let .Some(name) = doc.as_str(k) else { fail Error { message: "Expected a name in $key" } }
+        result.insert(move name, value)
+    }
+    result
+}
+
+priv fn children(doc: yaml.Doc, id: yaml.NodeId, key: str) -> Vec<yaml.NodeId> fails { Error } {
+    let result: Vec<yaml.NodeId> = []
+    let .Some(seq) = doc.get(id, key) else { return result }
+    if !(doc.kind(seq) is .Seq) { fail Error { message: "Expected a list for $key" } }
+    let next = doc.first_child(seq)
+    while next is .Some(item) {
+        result.push(item)
+        next = doc.next_child(seq, item)
+    }
+    result
+}
+
+/// Flatten the YAML boolean tree into one parenthesized expression. A not group
+/// excludes any matching child. Blank editor placeholders never participate.
+priv fn condition(doc: yaml.Doc, id: yaml.NodeId) -> str fails { Error } {
+    if doc.kind(id) is .Scalar { return (doc.as_str(id) ?? "").trim() }
+    if doc.kind(id) is .Map && doc.pair_count(id) == 1 {
+        for op in ["and", "or", "not"] {
+            if doc.get(id, op).is_none() { continue }
+            let terms: Vec<str> = []
+            for child in children(doc, id, op)? {
+                let term = condition(doc, child)?
+                if !term.is_empty() { terms.push("($term)") }
+            }
+            if terms.is_empty() { return "" }
+            let body = std.text.join(terms, if op == "and" { " && " } else { " || " })
+            return if op == "not" { "!($body)" } else { move body }
+        }
+    }
+    fail Error { message: "Expected a filter expression or an and, or or not group" }
+}
+
+priv fn filters(doc: yaml.Doc, id: yaml.NodeId) -> str fails { Error } {
+    let .Some(node) = doc.get(id, "filters") else { return "" }
+    condition(doc, node)?
+}
+
+priv fn sort_key(doc: yaml.Doc, id: yaml.NodeId) -> Sort fails { Error } {
+    let property = field(doc, id, "property")
+    let direction = std.text.lower(field(doc, id, "direction", "asc"))
+    if property.is_empty() || (direction != "asc" && direction != "desc") {
+        fail Error { message: "Expected a property and ASC or DESC" }
+    }
+    Sort { property: move property, desc: direction == "desc" }
+}
+
+priv fn read_view(doc: yaml.Doc, id: yaml.NodeId) -> View fails { Error } {
+    if !(doc.kind(id) is .Map) { fail Error { message: "Expected a view definition" } }
+    let kind = field(doc, id, "type", "table")
+    let layout: Layout = match kind {
+        "table" => .Table
+        "cards" => .Cards
+        "list" => .List
+        _ => fail Error { message: "Unsupported view type '$kind'" }
+    }
+    let v = View {
+        name: field(doc, id, "name", kind), layout, filters: filters(doc, id)?,
+        image: field(doc, id, "image"), image_fit: field(doc, id, "imageFit")
+    }
+    for col in children(doc, id, "order")? {
+        let .Some(key) = doc.as_str(col) else { fail Error { message: "Expected a column name" } }
+        v.order.push(move key)
+    }
+    if v.order.is_empty() { v.order.push("file.name") }
+    for sort in children(doc, id, "sort")? { v.sort.push(sort_key(doc, sort)?) }
+    if doc.get(id, "groupBy") is .Some(g) { v.group = .Some(sort_key(doc, g)?) }
+    if doc.get(id, "limit") is .Some(n) {
+        v.limit = doc.as_u64(n)
+        if v.limit.is_none() { fail Error { message: "Expected a non-negative limit" } }
+    }
+    if doc.get(id, "cardSize") is .Some(n) { v.card_size = doc.as_u64(n) ?? 240 }
+    if doc.get(id, "imageAspectRatio") is .Some(n) { v.aspect = doc.as_f64(n) ?? 1.5 }
+    let widths = pairs(doc, id, "columnSize")?
+    widths.for_each { key, n =>
+        if doc.as_u64(n) is .Some(w) { v.widths.insert(key.clone(), w) }
+    }
+    v
+}
+
+pub fn parse(source: str) -> Base fails { Error } {
+    let doc = yaml.parse(source) catch {
+        e => fail Error { message: "Base YAML at line ${e.line}, column ${e.col}: ${e.msg}" }
+    }
+    let .Some(root) = doc.root_id() else { fail Error { message: "Empty base" } }
+    if !(doc.kind(root) is .Map) { fail Error { message: "Expected a base definition" } }
+    let b = Base { source: source.clone(), filters: filters(doc, root)? }
+    let formulas = pairs(doc, root, "formulas")?
+    formulas.for_each { name, id =>
+        let .Some(expr) = doc.as_str(id) else { fail Error { message: "Expected an expression for '$name'" } }
+        b.formulas.insert(name.clone(), move expr)
+    }
+    let properties = pairs(doc, root, "properties")?
+    properties.for_each { name, id =>
+        let label = field(doc, id, "displayName")
+        if !label.is_empty() { b.labels.insert(name.clone(), move label) }
+    }
+    for id in children(doc, root, "views")? { b.views.push(read_view(doc, id)?) }
+    if b.views.is_empty() { b.views.push(View { name: "Table", order: ["file.name"] }) }
+    b
+}
