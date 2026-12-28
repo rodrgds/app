@@ -1,0 +1,153 @@
+namespace board
+
+priv struct Quick {
+    root: ui.Id
+    modal: bool
+    due: str
+    project: str
+    field: ui.TextField = ui.TextField {}
+    parsed: tasks.QuickAdd = tasks.QuickAdd {}
+    choices: Vec<str> = []
+    start: u64 = 0
+    end: u64 = 0
+}
+
+priv fn input_id(q: Quick) -> ui.Id {
+    let host = if q.modal { q.root.child("quick").child("frame").child("card") }
+        else { q.root.child("frame").child("column") }
+    host.child("composer").child("entry").child("task")
+}
+
+priv fn parse(mut q: Quick, store: tasks.Store, today: str) {
+    let raw = q.field.value
+    q.parsed = tasks.quick_add(raw, today, store.projects)
+    q.choices.clear()
+    let caret = q.field.selection.caret
+    let start = caret
+    let end = caret
+    while start > 0 && raw.byte(start - 1) != ' ' { start -= 1 }
+    while end < raw.len() && raw.byte(end) != ' ' { end += 1 }
+    if start == caret { return }
+    let project = raw.byte(start) == '#'
+    if !project && raw.byte(start) != '@' { return }
+    if (try std.text.rfind(raw[..start], "[[")).ok() is .Some(open) {
+        if !raw[open..start].contains("]]") { return }
+    }
+    let query = raw[start+1..caret].lower()
+    q.start = start
+    q.end = end
+    if project {
+        for name in store.projects {
+            if q.choices.len() >= 3 { break }
+            if !name.lower().starts_with(query) || store.archived_projects.contains(name) || name.contains("\"") { continue }
+            q.choices.push(if name.contains(" ") { "#\"$name\"" } else { "#$name" })
+        }
+    } else {
+        for name in store.labels {
+            if q.choices.len() >= 3 { break }
+            if name.lower().starts_with(query) { q.choices.push("@$name") }
+        }
+    }
+}
+
+priv fn choose(mut s: State, store: tasks.Store, today: str, i: u64, mut out: Vec<Action>) {
+    let .Some(q) = std.mem.replace(mut s.quick, .None) else { return }
+    if i < q.choices.len() {
+        q.field.select(q.start, q.end)
+        let space = if q.end == q.field.value.len() { " " } else { "" }
+        let _ = q.field.paste("${q.choices[i]}$space")
+        parse(mut q, store, today)
+        out.push(.Focus(input_id(q)))
+    }
+    s.quick = .Some(move q)
+}
+
+priv fn submit(mut s: State, mut out: Vec<Action>) {
+    let .Some(q) = std.mem.replace(mut s.quick, .None) else { return }
+    if q.parsed.task.title.trim() == "" { s.quick = .Some(move q); return }
+    let t = q.parsed.task.clone()
+    if t.due == "" { t.due = q.due.clone() }
+    if !(q.parsed.ranges.any { span => span.kind == "project" }) { t.project = q.project.clone() }
+    out.push(.Change(.Create(move t)))
+}
+
+priv fn quick_height(s: State) -> f32 {
+    if s.quick is .Some(q) && !q.modal { 106.0 } else { 0.0 }
+}
+
+priv fn token_ink(kind: str, p: look.Palette) -> ui.Color {
+    match kind {
+        "priority" => p.red
+        "project" => p.cyan
+        "label" => p.purple
+        "deadline" => p.accent
+        _ => p.blue
+    }
+}
+
+// Let the native field handle editing and selection. Paint the parsed byte
+// ranges beneath it while all text fits, before horizontal scrolling takes over.
+priv fn highlights(mut v: ui.View<Msg>, q: Quick, width: f32, p: look.Palette) {
+    let face = look.input_style(p).font
+    let value = q.field.value
+    if q.field.marked_line != "" || v.measure_text(value, face) > width - 46.0 { return }
+    v.row("tokens", ui.Box { h: .Fill, align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+        let last: f32 = 0.0
+        for i in 0..q.parsed.ranges.len() {
+            let span = q.parsed.ranges[i]
+            let left = v.measure_text(value[..span.start], face)
+            let right = v.measure_text(value[..span.end], face)
+            let ink = token_ink(span.kind, p)
+            let st = v.style(ui.Style { bg: .Some(ink.scale_alpha(0.25)), radius: 4.0 })
+            if left > last { v.spacer("gap$i", .Fixed(left - last), .Fixed(1.0)) }
+            v.rect("mark$i", ui.Box { w: .Fixed(right - left), h: .Fixed(21.0), style: st })
+            last = right
+        }
+    }
+}
+
+priv fn quick_footer(mut v: ui.View<Msg>, q: Quick, width: f32, p: look.Palette) {
+    let clip = v.style(ui.Style { clip_children: true })
+    v.row("actions", ui.Box { h: .Fixed(32.0), align: .Center, gap: 6.0 }) { mut v =>
+        v.row("options", ui.Box { h: .Fill, gap: 5.0, align: .Center, style: clip }) { mut v =>
+            if !q.choices.is_empty() {
+                for i in 0..q.choices.len() {
+                    let text = fit(mut v, q.choices[i], ui.Font.sized(12.0, ui.FACE_MEDIUM), 95.0)
+                    look.chip(mut v, "choice$i", p, text, .Some(if i == 0 { p.accent } else { p.side_muted }))
+                    v.on_click(.Choose(i))
+                    v.describe_click_label(q.choices[i])
+                }
+            } else {
+                let t = q.parsed.task
+                let due = if t.due == "" { q.due.clone() } else { t.due.clone() }
+                let project = if t.project == "" { q.project.clone() } else { t.project.clone() }
+                if due != "" { look.chip(mut v, "date", p, short_date(due), .Some(p.blue)) }
+                if project != "" { look.chip(mut v, "project", p, project, .Some(p.cyan)) }
+                if due == "" && project == "" {
+                    label(mut v, "help", "Tomorrow   #project   @label   p1", font(p.muted, 12.0), width - 210.0)
+                }
+            }
+        }
+        look.text_button(mut v, "cancel", p, "Cancel", .Plain, .Dismiss)
+        look.text_button(mut v, "submit", p, "Add task", .Primary, .Submit)
+    }
+}
+
+priv fn composer(mut v: ui.View<Msg>, q: Quick, width: f32, p: look.Palette) {
+    let box = v.style(ui.Style { bg: .Some(p.raised), radius: look.RADIUS })
+    v.col("composer", ui.Box { h: .Fixed(106.0), gap: 10.0, style: box, pad: ui.Insets.xy(12.0, 12.0) }) { mut v =>
+        let base = look.input_style(p)
+        let backdrop = v.style(ui.Style { pad: ui.Insets {}, ..base })
+        v.stack("entry", ui.Box { h: .Fixed(40.0), style: backdrop }) { mut v =>
+            highlights(mut v, q, width, p)
+            let st = v.style(ui.Style { bg: .Some(ui.Color.clear()), border_w: 0.0, ..base })
+            v.text_field("task", "Task name", q.field, ui.FieldSpec { h: .Fill, style: st }) { move change =>
+                Msg.Draft(move change)
+            }
+            if !q.choices.is_empty() { v.on_key(.Tab, ui.Mods {}, .Choose(0)) }
+            v.on_key(.Enter, ui.Mods {}, .Submit)
+            v.on_key(.Escape, ui.Mods {}, .Dismiss)
+        }
+        quick_footer(mut v, q, width, p)
+    }
+}

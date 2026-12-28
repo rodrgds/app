@@ -12,6 +12,7 @@ pub struct State {
     pub inset_y: f32 = 0.0
     priv quarter: i64 = 0
     priv period: str = ""
+    priv quick: Option<Quick> = .None
     priv rows: Vec<Row> = []
     priv height: f32 = 0.0
     priv offset: f32 = 0.0
@@ -21,6 +22,11 @@ pub struct State {
 
 pub enum Msg {
     Show(Page)
+    Add(ui.Id, bool, str)
+    Draft(ui.FieldChange)
+    Choose(u64)
+    Submit
+    Dismiss
     Quarter(i64)
     Goal(u64)
     Scroll(f32)
@@ -74,7 +80,23 @@ priv fn undo(mut s: State, store: tasks.Store, today: str, i: u64, mut out: Vec<
 
 pub fn on(mut s: State, store: tasks.Store, today: str, move msg: Msg, mut out: Vec<Action>) {
     match move msg {
+        .Add(root, modal, due) => {
+            let project = if s.page is .Project(name) { name.clone() } else { "" }
+            let q = Quick { root, modal, due: due.clone(), project }
+            out.push(.Focus(input_id(q)))
+            s.quick = .Some(move q)
+        }
+        .Draft(change) => {
+            let .Some(q) = std.mem.replace(mut s.quick, .None) else { return }
+            let _ = q.field.apply_change(change)
+            parse(mut q, store, today)
+            s.quick = .Some(move q)
+        }
+        .Choose(i) => choose(mut s, store, today, i, mut out)
+        .Submit => submit(mut s, mut out)
+        .Dismiss => s.quick = .None
         .Show(page) => {
+            s.quick = .None
             s.page = page.clone()
             s.offset = 0.0
             refresh(mut s, store, today)

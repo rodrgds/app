@@ -126,3 +126,37 @@ test "navigate project and completed listings and toggle the source goal across 
     assert h.m.state.period == "2026-Q4"
     h.w.close()
 }
+
+test "inline add inherits its day and supports Tab for project and label completions" {
+    let store = example()
+    store.projects = ["Print Room"]
+    store.labels = ["home"]
+    let h = harness(move store)
+    click(mut h, list_id().index(5).child("day").child("add"))
+    let entry = column().child("composer").child("entry")
+    assert h.w.focused() == entry.child("task")
+    event(mut h, .Commit { text: "Print #pr" })
+    event(mut h, .Key { key: .Tab })
+    event(mut h, .Commit { text: "@ho" })
+    event(mut h, .Key { key: .Tab })
+    assert h.w.rect_of(entry.child("tokens").child("mark1")).is_some()
+    event(mut h, .Key { key: .Enter })
+    let .Change(.Create(t)) = h.m.out[h.m.out.len() - 1] else { assert false; return }
+    assert t.project == "Print Room" && t.labels == ["home"] && t.title == "Print"
+    assert t.due == "2026-12-29" && h.m.state.quick.is_none()
+    h.w.close()
+}
+
+test "modal quick add recognises schedules and Escape discards unfinished input" {
+    let h = harness(example())
+    event(mut h, .Key { key: .Char { ch: 'q' } })
+    event(mut h, .Commit { text: "Cancel me" })
+    event(mut h, .Key { key: .Escape })
+    assert h.m.state.quick.is_none() && h.m.out.len() == 1
+    event(mut h, .Key { key: .Char { ch: 'q' } })
+    event(mut h, .Commit { text: "Deliver p1 amanhã" })
+    event(mut h, .Key { key: .Enter })
+    let .Change(.Create(t)) = h.m.out[h.m.out.len() - 1] else { assert false; return }
+    assert t.priority == "P1" && t.title == "Deliver" && t.due == "2026-12-29"
+    h.w.close()
+}
