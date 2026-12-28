@@ -1,0 +1,49 @@
+/// `tools/pkg app run app.edit_demo.main -- NOTE.md [SCREENSHOT.png]`
+namespace app.edit_demo
+
+pub enum Msg { Edit(edit.Msg), Blink, Ready }
+
+struct Demo { e: edit.State, host: u64 = 0, w: f32 = 980.0, h: f32 = 820.0 }
+
+fn fit(mut d: Demo) needs { edit.Metrics } {
+    let col = std.num.min(d.w - 80.0, look.LINE_WIDTH)
+    d.e.left = std.f32.floor((d.w - col) / 2.0)
+    d.e.settle(col, d.h)
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost, std.sys.Host } {
+        let args = std.os.args()
+        let text = std.sys.Fs.read_text(args[0]) catch { _ => return 1 }
+        let d = Demo { e: edit.State.open(text, "Demo") }
+        d.e.rewind()
+        let r = ui.app.Runner.open<ui.app.Main, Msg>()
+        defer r.close()
+        for f in look.faces().items { r.font(f.face, f.spec, f.weight) }
+        let frames: u64 = 0
+        while r.next(mut d, { _d, mut sh => sh.window(ui.app.MAIN, "edit", 980.0, 820.0) }, { _id, d, mut v =>
+            let p = look.dark()
+            let root = v.style(ui.Style { bg: .Some(p.bg) })
+            v.col("root", ui.Box { h: .Fill, style: root }) { mut v => edit.draw(d.e, p, mut v, { move m => Msg.Edit(move m) }) }
+        }, { mut d, move m, mut _cmds =>
+            let out: Vec<edit.Action> = []
+            match move m {
+                .Edit(e) => provide { edit.Metrics.Host(d.host) } { edit.on(mut d.e, move e, mut out) }
+                _ => {}
+            }
+        }) {
+            let host = r.window_handle(ui.app.MAIN)
+            if r.window(ui.app.MAIN) is .Some(info) && (host != d.host || info.w != d.w || info.h != d.h) {
+                d.host = host
+                d.w = info.w
+                d.h = info.h
+                provide { edit.Metrics.Host(host) } { fit(mut d) }
+                r.invalidate_all()
+            }
+            frames += 1
+            if args.len() > 1 && frames < 20 { r.wake_now() }
+            if args.len() > 1 && frames == 20 { r.with_window(ui.app.MAIN) { mut w => let _ = w.screenshot(args[1]) } }
+        }
+        0
+    }
+}
