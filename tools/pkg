@@ -1,0 +1,34 @@
+#!/bin/sh
+# Run blood on one package without being blocked by unfinished work elsewhere.
+#
+#   tools/pkg NAME check | lint | test [ARGS] | lock | build ENTRY [ARGS] | run ENTRY [ARGS]
+#
+# A syntax error anywhere in a Blood workspace blocks every package. This builds a throwaway
+# workspace in build/pkg/NAME from the working copy of lib/NAME plus the committed version of
+# every other package. Edit the real files in lib/, never the generated ones.
+set -eu
+name=$1
+verb=$2
+shift 2
+root=$(cd "$(dirname "$0")/.." && pwd)
+box="$root/build/pkg/$name"
+mkdir -p "$box/next"
+git -C "$root" archive HEAD workspace.blood package.lock assets lib | tar -x -C "$box/next"
+sed -i '' 's/"app", //' "$box/next/workspace.blood"
+rsync -a --delete "$root/lib/$name/" "$box/next/lib/$name/"
+mkdir -p "$box/ws"
+# Checksums keep timestamps stable, so blood's cache stays warm between runs. The lock file
+# is kept because it can differ from the committed one while a dependency is being added.
+rsync -rc --delete --exclude /package.lock --exclude /out "$box/next/" "$box/ws/"
+[ -f "$box/ws/package.lock" ] || cp "$box/next/package.lock" "$box/ws/"
+rm -r "$box/next"
+cd "$box/ws"
+db="$box/db"
+case $verb in
+    check | lint) exec blood --db "$db" --all-errors "$verb" "lib/$name" "$@" ;;
+    test) exec blood --db "$db" test "$name" "$@" ;;
+    lock) exec blood --db "$db" pkg lock "$@" ;;
+    build) entry=$1; shift; mkdir -p out; exec blood --db "$db" build "$entry" -o "out/$entry" "$@" ;;
+    run) entry=$1; shift; exec blood --db "$db" run "$entry" "$@" ;;
+    *) echo "unknown command: $verb" >&2; exit 2 ;;
+esac

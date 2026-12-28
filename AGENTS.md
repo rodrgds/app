@@ -61,7 +61,10 @@ The Blood checkout for reading source, READMEs and tests is `~/.cache/tinta/bloo
 ## Commands
 
 ```sh
-blood check lib/NAME        # a syntax error anywhere in the workspace blocks every package
-blood test NAME
+tools/pkg NAME check        # one package, isolated from unfinished work in the others
+tools/pkg NAME lint
+tools/pkg NAME test
+tools/pkg NAME run NAME.demo.main
+blood check && blood test   # everything, before finishing
 blood build app.main -o build/tinta
 ```
