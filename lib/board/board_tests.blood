@@ -102,3 +102,27 @@ test "scene mounts only visible rows while scrolling" {
     assert h.w.rect_of(list_id().index(1)).is_none()
     h.w.close()
 }
+
+test "navigate project and completed listings and toggle the source goal across year boundaries" {
+    let store = example()
+    store.goals.push(tasks.Goal { quarter: "2027-Q1", text: "Ship", done: false, line: 12, source_path: "quarters/2027-Q1.md" })
+    store.tasks.push(tasks.Task { id: "z", title: "Packed", completed: true, completed_date: TODAY.clone() })
+    let h = harness(move store)
+    let nav = column().child("header").child("nav")
+    click(mut h, nav.child("Projects"))
+    click(mut h, list_id().index(0).child("project"))
+    assert h.m.state.page == .Project("Studio") && h.m.state.rows.len() == 1
+    click(mut h, nav.child("Completed"))
+    click(mut h, list_id().index(1).child("body").child("check"))
+    assert h.m.out[0] is .Change(.Reopen("z"))
+    click(mut h, nav.child("Goals"))
+    assert h.m.state.rows[0].kind is .Empty
+    click(mut h, column().child("header").child("title").child("next"))
+    assert h.m.state.period == "2027-Q1"
+    click(mut h, list_id().index(1).child("goal").child("check"))
+    let .Change(.ToggleGoal(g)) = h.m.out[1] else { assert false; return }
+    assert g.line == 12 && h.m.out.len() == 2
+    click(mut h, column().child("header").child("title").child("prev"))
+    assert h.m.state.period == "2026-Q4"
+    h.w.close()
+}

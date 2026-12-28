@@ -1,7 +1,7 @@
 namespace board
 
 @derive(Copy)
-priv enum Kind { Heading, Event, Task, Empty }
+priv enum Kind { Heading, Event, Task, Empty, Project, Goal }
 
 priv struct Piece { text: str, link: str = "" }
 
@@ -15,6 +15,7 @@ priv struct Row {
     parts: Vec<Piece> = []
     detail: str = ""
     progress: str = ""
+    meta: bool = false
 }
 
 priv fn push(mut s: State, move row: Row) {
@@ -97,12 +98,12 @@ priv fn task_row(mut s: State, idx: Index, t: tasks.Task, today: str) {
     let count = idx.counts.get(t.id) ?? 0
     let done = idx.done.get(t.id) ?? 0
     let progress = if count > 0 { "$done/$count" } else { "" }
-    let date = if t.due == "" || (s.page is .Upcoming && t.due >= today) { "" }
+    let date = if s.page is .Completed || t.due == "" || (s.page is .Upcoming && t.due >= today) { "" }
         else if t.due == today { "Today" } else { short_date(t.due) }
     let detail = t.description.replace("\n", " ")
-    let meta = date != "" || progress != "" || !t.labels.is_empty() || t.repeat.is_some() || t.deadline != ""
+    let meta = date != "" || progress != "" || !t.labels.is_empty() || t.deadline != ""
     let height: f32 = 44.0 + (if meta { 22.0 } else { 0.0 }) + (if detail != "" { 20.0 } else { 0.0 })
-    push(mut s, Row { kind: .Task, height, ix, date, progress, detail, parts: pieces(t.title) })
+    push(mut s, Row { kind: .Task, height, ix, date, progress, detail, meta, parts: pieces(t.title) })
 }
 
 priv fn heading(mut s: State, title: str, date: str) {
@@ -167,6 +168,14 @@ pub fn refresh(mut s: State, store: tasks.Store, today: str) {
     let idx = index_of(s, store)
     match s.page {
         .Upcoming => upcoming(mut s, store, today, idx)
+        .Projects => projects(mut s, idx, store, today)
+        .Project(name) => {
+            let rows = tasks.by_project(store, name)
+            for t in rows { task_row(mut s, idx, t, today) }
+            if s.rows.is_empty() { empty_row(mut s, "No open tasks") }
+        }
+        .Completed => completed(mut s, idx, store, today)
+        .Goals => goals(mut s, store, today)
         .Inbox => {
             for t in tasks.inbox(store) { task_row(mut s, idx, t, today) }
             if s.rows.is_empty() { empty_row(mut s, "Inbox is empty") }

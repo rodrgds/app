@@ -3,13 +3,15 @@ namespace board
 pub const VERSION: u8 = 0
 
 @derive(Eq)
-pub enum Page { Upcoming, Inbox }
+pub enum Page { Upcoming, Inbox, Projects, Project(str), Completed, Goals }
 
 pub struct State {
     pub page: Page = .Upcoming
     /// Optional space taken up by the host's sidebar and tabs.
     pub inset_x: f32 = 0.0
     pub inset_y: f32 = 0.0
+    priv quarter: i64 = 0
+    priv period: str = ""
     priv rows: Vec<Row> = []
     priv height: f32 = 0.0
     priv offset: f32 = 0.0
@@ -19,6 +21,8 @@ pub struct State {
 
 pub enum Msg {
     Show(Page)
+    Quarter(i64)
+    Goal(u64)
     Scroll(f32)
     Link(str)
     Toggle(str)
@@ -74,6 +78,14 @@ pub fn on(mut s: State, store: tasks.Store, today: str, move msg: Msg, mut out: 
             s.page = page.clone()
             s.offset = 0.0
             refresh(mut s, store, today)
+        }
+        .Quarter(delta) => {
+            s.quarter = std.num.clamp(s.quarter + delta, -400, 400)
+            s.offset = 0.0
+            refresh(mut s, store, today)
+        }
+        .Goal(i) => {
+            if s.page is .Goals && i < store.goals.len() && store.goals[i].quarter == s.period { out.push(.Change(.ToggleGoal(store.goals[i].clone()))) }
         }
         .Scroll(offset) => s.offset = offset
         .Link(path) => out.push(.OpenNote(path.clone()))

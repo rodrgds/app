@@ -30,7 +30,7 @@ priv fn label(mut v: ui.View<Msg>, key: str, text: str, style: ui.Style, room: f
 }
 
 priv fn title_line(mut v: ui.View<Msg>, row: Row, width: f32, ink: ui.Color, p: look.Palette) {
-    v.row("title", ui.Box { h: .Fixed(22.0), align: .Center }) { mut v =>
+    v.row("title", ui.Box { w: .Hug, h: .Fixed(22.0), align: .Center }) { mut v =>
         let room = width
         for i in 0..row.parts.len() {
             if room < 9.0 { break }
@@ -90,7 +90,7 @@ priv fn task(mut v: ui.View<Msg>, s: State, row: Row, t: tasks.Task, width: f32,
     let pending = s.pending.any { entry => entry.id == t.id && !entry.settled }
     let progress = v.spring("done-${t.id}", if pending { 1.0 } else { 0.0 }, motion.SWIFT)
     let ink = if t.completed { p.muted } else { p.text.mix_srgb(p.muted, progress) }
-    let project = if t.project == "" || width < 360.0 { "" }
+    let project = if s.page is .Project | .Projects || t.project == "" || width < 360.0 { "" }
         else { fit(mut v, t.project, ui.Font.sized(12.0, ui.FACE_MEDIUM), std.num.min(135.0, width * 0.24)) }
     let tag = if project == "" { 0.0 } else { v.measure_text(project, ui.Font.sized(12.0, ui.FACE_MEDIUM)) + 24.0 }
     let room = width - tag - 48.0
@@ -98,24 +98,36 @@ priv fn task(mut v: ui.View<Msg>, s: State, row: Row, t: tasks.Task, width: f32,
     v.row("body", ui.Box { h: .Fill, gap: 10.0, pad: ui.Insets.xy(6.0, 9.0), style }) { mut v =>
         look.task_checkbox(mut v, "check", p, t.title, pending || t.completed, t.priority, .Toggle(t.id.clone()))
         v.col("content", ui.Box { h: .Fill }) { mut v =>
-            title_line(mut v, row, room, ink, p)
+            if t.repeat.is_some() && !row.meta {
+                v.row("repeating", ui.Box { h: .Fixed(22.0), align: .Center, gap: 7.0 }) { mut v =>
+                    title_line(mut v, row, room - 20.0, ink, p)
+                    look.icon(mut v, "repeat", "repeat", 13.0, p.cyan)
+                }
+            } else { title_line(mut v, row, room, ink, p) }
             if row.detail != "" {
                 v.row("hint", ui.Box { h: .Fixed(20.0), align: .Center }) { mut v =>
                     label(mut v, "description", row.detail, font(p.muted, 13.0), room)
                 }
             }
-            if row.height > 64.0 { metadata(mut v, row, t, today, p, room) }
+            if row.meta { metadata(mut v, row, t, today, p, room) }
         }
-        if project != "" { look.chip(mut v, "project", p, project, .Some(p.cyan)) }
+        if project != "" {
+            look.chip(mut v, "project", p, project, .Some(tint(t.project, p)))
+            v.on_click(.Show(.Project(t.project.clone())))
+        }
     }
-    look.divider(mut v, "rule", p)
 }
 
 priv fn render_row(mut v: ui.View<Msg>, s: State, store: tasks.Store, today: str, i: u64, width: f32, p: look.Palette) {
     let row = s.rows[i]
     v.col_ix(i, ui.Box { h: .Fixed(row.height) }) { mut v =>
         match row.kind {
-            .Task => task(mut v, s, row, store.tasks[row.ix], width, today, p)
+            .Task => {
+                task(mut v, s, row, store.tasks[row.ix], width, today, p)
+                if i + 1 < s.rows.len() && s.rows[i+1].kind is .Task { look.divider(mut v, "rule", p) }
+            }
+            .Project => project_header(mut v, row, store, width, p)
+            .Goal => goal_row(mut v, row, store, width, p)
             .Heading => {
                 let ink = if row.title == "Overdue" { p.red } else { p.text }
                 let pad = ui.Insets { top: row.height - 40.0, left: 6.0 }
@@ -131,7 +143,7 @@ priv fn render_row(mut v: ui.View<Msg>, s: State, store: tasks.Store, today: str
                     let bar = v.style(ui.Style { bg: .Some(p.blue), radius: 2.0 })
                     v.rect("bar", ui.Box { w: .Fixed(3.0), h: .Fixed(20.0), style: bar })
                     let time = v.style(font(p.side_muted, 12.0))
-                    v.text("time", row.detail, time)
+                    v.text_box("time", row.detail, .Fixed(84.0), .Fixed(22.0), time)
                     label(mut v, "summary", e.title, font(p.text, 13.0, ui.FACE_MEDIUM), width - 140.0)
                 }
             }
@@ -158,24 +170,42 @@ priv fn visible(s: State, offset: f32, room: f32) -> ui.ListAt {
     ui.ListAt { first: lo, anchor: lo, end, top: s.rows[lo].top - offset, count: s.rows.len(), sticky: .None }
 }
 
-priv fn header(mut v: ui.View<Msg>, s: State, p: look.Palette) {
+priv fn header(mut v: ui.View<Msg>, s: State, width: f32, p: look.Palette) {
     v.col("header", ui.Box { h: .Fixed(HEADER), pad: ui.Insets { top: 16.0 } }) { mut v =>
         v.row("nav", ui.Box { h: .Fixed(34.0), align: .Center, gap: 4.0 }) { mut v =>
-            for name in ["Upcoming", "Inbox"] {
-                let page = if name == "Upcoming" { Page.Upcoming } else { Page.Inbox }
-                let current = page == s.page
+            for page in [Page.Upcoming, Page.Inbox, Page.Projects, Page.Completed, Page.Goals] {
+                let name = page_name(page)
+                let current = page == s.page || (page is .Projects && s.page is .Project)
+                if width < 430.0 {
+                    let icon = match page {
+                        .Upcoming => "calendar-days"
+                        .Inbox => "inbox"
+                        .Completed => "circle-check"
+                        .Goals => "target"
+                        _ => "folder"
+                    }
+                    look.icon_button(mut v, name, p, icon, name, .Show(page.clone()))
+                    continue
+                }
                 let base = font(if current { p.text } else { p.muted }, 13.0, ui.FACE_MEDIUM)
                 let st = v.style(ui.Style {
                     hover_bg: .Some(p.hover), bg: .Some(if current { p.active } else { p.bg })
-                    pad: ui.Insets.xy(10.0, 0.0), radius: look.RADIUS, ..base
+                    pad: ui.Insets.xy(6.0, 0.0), radius: look.RADIUS, ..base
                 })
-                v.button_box(name, name, .Hug, .Fixed(28.0), st, .Show(page))
+                v.button_box(name, name, .Hug, .Fixed(28.0), st, .Show(page.clone()))
             }
         }
         v.row("title", ui.Box { h: .Fill, pad: ui.Insets.xy(6.0, 0.0), gap: 10.0, align: .Center }) { mut v =>
-            let st = v.style(font(p.text, 26.0, ui.FACE_BOLD))
-            v.text("name", if s.page is .Upcoming { "Upcoming" } else { "Inbox" }, st)
+            if s.page is .Project { look.icon_button(mut v, "back", p, "chevron-left", "All projects", .Show(.Projects)) }
+            let reserve: f32 = if s.pending.is_empty() { 140.0 } else { 220.0 }
+            label(mut v, "name", page_name(s.page), font(p.text, 34.0, look.SERIF), width - reserve)
             v.describe_heading()
+            if s.page is .Goals {
+                look.icon_button(mut v, "prev", p, "chevron-left", "Previous quarter", .Quarter(-1))
+                let period = v.style(font(p.text, look.UI_PT, ui.FACE_MEDIUM))
+                v.text("quarter", period_of(s.period), period)
+                look.icon_button(mut v, "next", p, "chevron-right", "Next quarter", .Quarter(1))
+            }
             v.spacer("gap", .Fill, .Fill)
             if !s.pending.is_empty() {
                 look.text_button(mut v, "undo", p, "Undo", .Plain, .Undo)
@@ -196,7 +226,7 @@ pub fn draw<M: std.Clone + std.Storable>(s: State, store: tasks.Store, today: st
         v.stack("page", ui.Box { h: .Fill, style: bg }) { mut v =>
             v.col("frame", ui.Box { h: .Fill, align: .Center, pad: ui.Insets.xy(20.0, 0.0) }) { mut v =>
                 v.col("column", ui.Box { max_w: look.LINE_WIDTH, h: .Fill }) { mut v =>
-                    header(mut v, s, p)
+                    header(mut v, s, width, p)
                     v.list("rows", ui.Box { h: .Fill }, at) { mut v =>
                         for i in at.first..at.end { render_row(mut v, s, store, today, i, width, p) }
                     }
