@@ -1,0 +1,112 @@
+namespace mark
+
+/// Text shown when syntax is hidden, with each styled run as `flags:text|`.
+fn shown(t: str, state: mark.State) -> str {
+    let l = mark.Line {}
+    let _ = mark.line(t, state, mut l)
+    let o = ""
+    for s in l.spans {
+        if (s.flags & (SYNTAX | HIDDEN)) == 0 {
+            let part = t[s.start.to_u64()..s.end.to_u64()].clone()
+            o.push("${s.flags}:$part|")
+        }
+    }
+    o
+}
+
+fn block_of(t: str, state: mark.State) -> mark.Block {
+    let l = mark.Line {}
+    let _ = mark.line(t, state, mut l)
+    l.block
+}
+
+test "emphasis runs" {
+    assert shown("a **b** *c* ~~d~~ ==e==", .Body) == "0:a |1:b|0: |2:c|0: |4:d|0: |8:e|"
+    assert shown("***x***", .Body) == "3:x|"
+    assert shown("2 * 3 * 4", .Body) == "0:2 * 3 * 4|"
+    assert shown("snake_case_name", .Body) == "0:snake_case_name|"
+    assert shown("**a *b* c**", .Body) == "1:a |3:b|1: c|"
+    assert shown("\\*not\\*", .Body) == "0:*not|0:*|"
+    assert shown("**open", .Body) == "0:**open|"
+}
+
+test "links and their targets" {
+    let l = mark.Line {}
+    let _ = mark.line("see [[Note#Part|the note]] and [x](https://a.pt/b_(c)) ![[pic.png]]", .Body, mut l)
+    assert l.targets.len() == 3
+    assert l.targets[0] == "Note#Part"
+    assert l.targets[1] == "https://a.pt/b_(c)"
+    assert l.targets[2] == "pic.png"
+    assert shown("see [[Note#Part|the note]].", .Body) == "0:see |32:the note|0:.|"
+    assert shown("[[João]]", .Body) == "32:João|"
+    assert shown("https://a.pt/x_y_z.", .Body) == "64:https://a.pt/x_y_z|0:.|"
+    assert shown("**[[a]]**", .Body) == "33:a|"
+    assert shown("[[unclosed", .Body) == "0:[[unclosed|"
+}
+
+test "code and tags" {
+    assert shown("`a **b** #c` #d/é #12 x#y", .Body) == "16:a **b** #c|0: |128:#d/é|0: #12 x#y|"
+    assert shown("``a`b``", .Body) == "16:a`b|"
+}
+
+test "block ids and comments are hidden" {
+    assert shown("- [ ] Climb ^task-my5mumsi-g9fvm6", .Body) == "0:Climb|"
+    assert shown("a %%secret%% b", .Body) == "0:a |0: b|"
+    assert shown("2^10", .Body) == "0:2^10|"
+}
+
+test "blocks" {
+    assert block_of("## Tasks", .Body) == .Heading { level: 2 }
+    assert block_of("#tag", .Body) == .Paragraph
+    assert block_of("- a", .Body) == .Bullet
+    assert block_of("12. a", .Body) == .Ordered
+    assert block_of("- [x] a", .Body) == .Task { done: true }
+    assert block_of("- [ ]", .Body) == .Task { done: false }
+    assert block_of("---", .Body) == .Rule
+    assert block_of("---", .Start) == .FrontmatterRule
+    assert block_of("![[a.png]]", .Body) == .Embed
+    assert block_of("![[a.png]] text", .Body) == .Paragraph
+    assert block_of("| a | b |", .Body) == .TableRow { header: true }
+    assert block_of("|---|:-:|", .Table) == .TableRule
+    assert block_of("> [!note] Title", .Body) == .Callout
+}
+
+test "state carries across lines" {
+    let l = mark.Line {}
+    let s = mark.line("```js", .Body, mut l)
+    assert l.kind == "js"
+    s = mark.line("# not a heading", s, mut l)
+    assert l.block == .Code
+    s = mark.line("```", s, mut l)
+    assert l.block == .Fence && s == .Body
+    s = mark.line("---", .Start, mut l)
+    s = mark.line("title: x", s, mut l)
+    assert l.block == .Frontmatter
+    s = mark.line("---", s, mut l)
+    assert s == .Body
+}
+
+test "nesting" {
+    let l = mark.Line {}
+    let _ = mark.line("\t\t- deep", .Body, mut l)
+    assert l.depth == 2 && l.marker_start == 2 && l.marker_end == 4
+    let _ = mark.line("  - two", .Body, mut l)
+    assert l.depth == 1
+}
+
+test "spans cover any line in order on character boundaries" (seed: u64, mut tape: std.Tape) {
+    let parts = ["*", "**", "_", "`", "``", "[[", "]]", "|", "](", ")", "![", "[", "#", "é", "日", " ", "a", "\\", "%%", "==", "~~", "https://", "^", "- ", "> ", "\t", "<", "="]
+    for _ in 0..200 {
+        let t = ""
+        for _ in 0..tape.pick(14) { t.push(parts[tape.pick(parts.len())]) }
+        let l = mark.Line {}
+        let _ = mark.line(t, .Body, mut l)
+        let at: u32 = 0
+        for s in l.spans {
+            assert s.start == at && s.end > s.start
+            assert t.is_char_boundary(s.start.to_u64())
+            at = s.end
+        }
+        assert at.to_u64() == t.len()
+    }
+}

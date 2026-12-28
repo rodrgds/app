@@ -1,59 +1,552 @@
 /// Obsidian-flavoured Markdown, one source line at a time, for a live-preview editor. Pure.
+///
+/// The parser tags every byte with style flags and then merges equal neighbours, so spans
+/// always cover the whole line in order and styles combine freely.
 namespace mark
 
-@derive(Copy, Eq, Show)
-pub enum Style {
-    Text
-    Bold
-    Italic
-    BoldItalic
-    Strike
-    Highlight
-    Code
-    /// Internal link text. `Span.target` indexes `Line.targets`.
-    Link
-    /// External link text.
-    Url
-    Tag
-    /// Syntax characters. Hidden unless the caret is on the line.
-    Syntax
-    /// Obsidian comments and trailing block ids: always hidden outside source mode.
-    Hidden
-    Muted
-}
+pub const BOLD: u16 = 1
+pub const ITALIC: u16 = 2
+pub const STRIKE: u16 = 4
+pub const HIGHLIGHT: u16 = 8
+pub const CODE: u16 = 16
+/// Internal link text. `Span.target` indexes `Line.targets`.
+pub const LINK: u16 = 32
+/// External link text, with a target too.
+pub const URL: u16 = 64
+pub const TAG: u16 = 128
+/// Syntax characters. Hidden unless the caret is on the line.
+pub const SYNTAX: u16 = 256
+/// Comments and trailing block ids. Hidden like syntax, and muted when shown.
+pub const HIDDEN: u16 = 512
+pub const EMBED: u16 = 1024
 
-/// Styled byte range of the source line. Spans are sorted, contiguous and cover the whole line.
+pub const NO_TARGET: u16 = 65535
+
+/// Styled byte range of the source line.
 @derive(Copy, Eq, Show)
-pub struct Span { pub start: u32, pub end: u32, pub style: mark.Style, pub target: u16 = 65535 }
+pub struct Span { pub start: u32, pub end: u32, pub flags: u16, pub target: u16 = 65535 }
 
 @derive(Copy, Eq, Show)
 pub enum Block {
     Paragraph
     Heading { level: u8 }
-    /// `depth` counts list nesting from 0. `marker_end` is the byte after the marker and its space.
-    Bullet { depth: u8, marker_end: u32 }
-    Ordered { depth: u8, marker_end: u32 }
-    Task { depth: u8, marker_end: u32, done: bool }
-    Quote { depth: u8 }
-    /// First line of `> [!kind] title`.
+    Bullet
+    Ordered
+    Task { done: bool }
+    Quote
+    /// First line of `> [!kind] title`. The kind is `Line.kind`.
     Callout
-    CodeFence
+    /// Opening or closing fence.
+    Fence
     Code
     Frontmatter
+    /// `---` around frontmatter.
+    FrontmatterRule
     TableRow { header: bool }
     TableRule
     Rule
-    /// A line holding only an image or note embed. Its target is `Line.targets[0]`.
+    /// A line holding only an embed. Its target is `targets[0]`.
     Embed
     Blank
 }
 
 pub struct Line {
     pub block: mark.Block = .Blank
+    /// List nesting, from 0. Quote nesting, from 1.
+    pub depth: u8 = 0
+    /// End of the leading marker and its space: list bullet, checkbox, `#` or `>`.
+    pub marker_end: u32 = 0
+    /// Where the marker starts, after the indentation.
+    pub marker_start: u32 = 0
     pub spans: Vec<mark.Span> = []
     pub targets: Vec<str> = []
+    /// Callout kind in lowercase, or a fence's language.
+    pub kind: str = ""
+    priv flags: Vec<u16> = []
+    priv links: Vec<u16> = []
 }
 
-/// Carried from one line to the next so a change reparses only until the state settles.
+/// Carried from one line to the next, so an edit reparses only until the state settles.
 @derive(Copy, Eq, Show)
-pub enum State { Start, Body, Frontmatter, Fence { tick: u8, len: u8 }, Quote, Table }
+pub enum State {
+    Start
+    Body
+    Frontmatter
+    Fence { tick: u8, len: u8 }
+    Quote
+    Table
+}
+
+fn is_space(c: u8) -> bool { c == ' ' || c == '\t' }
+fn is_digit(c: u8) -> bool { c >= '0' && c <= '9' }
+fn is_alpha(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c >= 128 }
+fn is_word(c: u8) -> bool { is_alpha(c) || is_digit(c) || c == '_' }
+fn is_punct(c: u8) -> bool { c > ' ' && c < 127 && !is_word(c) || c == '_' }
+
+fn run_len(t: str, at: u64, end: u64, c: u8) -> u64 {
+    let n: u64 = 0
+    while at + n < end && t.byte(at + n) == c { n += 1 }
+    n
+}
+
+fn find2(t: str, from: u64, end: u64, a: u8, b: u8) -> u64 {
+    let i = from
+    while i + 1 < end {
+        if t.byte(i) == a && t.byte(i + 1) == b { return i }
+        i += 1
+    }
+    end
+}
+
+fn find1(t: str, from: u64, end: u64, c: u8) -> u64 {
+    let i = from
+    while i < end && t.byte(i) != c { i += 1 }
+    i
+}
+
+fn starts_at(t: str, at: u64, end: u64, what: str) -> bool {
+    if at + what.len() > end { return false }
+    for i in 0..what.len() { if t.byte(at + i) != what.byte(i) { return false } }
+    true
+}
+
+priv fn Line.paint(mut o: mark.Line, from: u64, to: u64, flag: u16) {
+    for i in from..to { o.flags[i] = o.flags[i] | flag }
+}
+
+priv fn Line.aim(mut o: mark.Line, from: u64, to: u64, target: u16) {
+    for i in from..to { o.links[i] = target }
+}
+
+/// Parse one line, without its line ending. `out` is reused and holds the result.
+pub fn line(t: str, state: mark.State, mut out: mark.Line) -> mark.State {
+    let n = t.len()
+    out.block = .Paragraph
+    out.depth = 0
+    out.marker_start = 0
+    out.marker_end = 0
+    out.spans.clear()
+    out.targets.clear()
+    if out.kind.len() > 0 { out.kind = "" }
+    out.flags.clear()
+    out.links.clear()
+    for _ in 0..n {
+        out.flags.push(0)
+        out.links.push(NO_TARGET)
+    }
+    let next = block(t, n, state, mut out)
+    merge(n, mut out)
+    next
+}
+
+fn merge(n: u64, mut out: mark.Line) {
+    let start: u64 = 0
+    while start < n {
+        let f = out.flags[start]
+        let l = out.links[start]
+        let end = start + 1
+        while end < n && out.flags[end] == f && out.links[end] == l { end += 1 }
+        out.spans.push(mark.Span { start: start.to_u32(), end: end.to_u32(), flags: f, target: l })
+        start = end
+    }
+}
+
+fn block(t: str, n: u64, state: mark.State, mut out: mark.Line) -> mark.State {
+    let last = n
+    while last > 0 && is_space(t.byte(last - 1)) { last -= 1 }
+    match state {
+        .Fence { tick, len } => {
+            let at: u64 = 0
+            while at < n && is_space(t.byte(at)) { at += 1 }
+            let r = run_len(t, at, n, tick)
+            if r >= len.to_u64() && at + r == last {
+                out.block = .Fence
+                out.paint(0, n, SYNTAX)
+                return .Body
+            }
+            out.block = .Code
+            out.paint(0, n, CODE)
+            return state
+        }
+        .Frontmatter => {
+            if last == 3 && starts_at(t, 0, n, "---") {
+                out.block = .FrontmatterRule
+                out.paint(0, n, SYNTAX)
+                return .Body
+            }
+            out.block = .Frontmatter
+            return state
+        }
+        _ => {}
+    }
+    if state is .Start && last == 3 && starts_at(t, 0, n, "---") {
+        out.block = .FrontmatterRule
+        out.paint(0, n, SYNTAX)
+        return .Frontmatter
+    }
+    if last == 0 {
+        out.block = .Blank
+        return .Body
+    }
+
+    let at: u64 = 0
+    let cols: u64 = 0
+    while at < n && is_space(t.byte(at)) {
+        cols += if t.byte(at) == '\t' { 4 } else { 1 }
+        at += 1
+    }
+    let tabs = at > 0 && t.byte(0) == '\t'
+    let depth = if tabs { cols / 4 } else { cols / 2 }
+    let c = t.byte(at)
+    out.marker_start = at.to_u32()
+
+    if c == '`' || c == '~' {
+        let r = run_len(t, at, n, c)
+        if r >= 3 && (c == '~' || find1(t, at + r, n, '`') == n) {
+            out.block = .Fence
+            out.kind = std.text.trim(t[at + r..n])
+            out.paint(0, n, SYNTAX)
+            return .Fence { tick: c, len: std.num.min(r, 255).to_u8() }
+        }
+    }
+    if c == '#' {
+        let r = run_len(t, at, n, '#')
+        if r <= 6 && (at + r == n || is_space(t.byte(at + r))) {
+            out.block = .Heading { level: r.to_u8() }
+            let e = at + r
+            while e < n && is_space(t.byte(e)) { e += 1 }
+            out.marker_end = e.to_u32()
+            out.paint(0, e, SYNTAX)
+            inline(t, e, n, mut out)
+            return .Body
+        }
+    }
+    if c == '-' || c == '*' || c == '_' {
+        let i = at
+        let marks: u64 = 0
+        while i < last && (t.byte(i) == c || is_space(t.byte(i))) {
+            if t.byte(i) == c { marks += 1 }
+            i += 1
+        }
+        if i == last && marks >= 3 {
+            out.block = .Rule
+            out.paint(0, n, SYNTAX)
+            return .Body
+        }
+    }
+    if c == '>' {
+        let i = at
+        let d: u64 = 0
+        while i < n && t.byte(i) == '>' {
+            d += 1
+            i += 1
+            while i < n && is_space(t.byte(i)) { i += 1 }
+        }
+        out.block = .Quote
+        out.depth = std.num.min(d, 9).to_u8()
+        out.marker_end = i.to_u32()
+        out.paint(0, i, SYNTAX)
+        if !(state is .Quote) && starts_at(t, i, n, "[!") {
+            let e = find1(t, i, n, ']')
+            if e < n {
+                out.block = .Callout
+                out.kind = lower(t[i + 2..e])
+                let f = e + 1
+                if f < n && (t.byte(f) == '-' || t.byte(f) == '+') { f += 1 }
+                while f < n && is_space(t.byte(f)) { f += 1 }
+                out.paint(i, f, SYNTAX)
+                out.marker_end = f.to_u32()
+                i = f
+            }
+        }
+        inline(t, i, n, mut out)
+        return .Quote
+    }
+    if c == '|' {
+        let rule = true
+        for i in at..last {
+            let x = t.byte(i)
+            if x != '|' && x != '-' && x != ':' && !is_space(x) { rule = false }
+        }
+        if rule && last > at + 1 {
+            out.block = .TableRule
+            out.paint(0, n, SYNTAX)
+        } else {
+            out.block = .TableRow { header: !(state is .Table) }
+            inline(t, at, n, mut out)
+        }
+        return .Table
+    }
+
+    let marker = list_marker(t, at, n)
+    if marker > 0 {
+        let e = at + marker
+        out.depth = std.num.min(depth, 20).to_u8()
+        out.block = if is_digit(c) { .Ordered } else { .Bullet }
+        if e + 3 <= n && t.byte(e) == '[' && t.byte(e + 2) == ']' && (e + 3 == n || is_space(t.byte(e + 3))) {
+            out.block = .Task { done: t.byte(e + 1) != ' ' }
+            e = if e + 3 == n { n } else { e + 4 }
+        }
+        out.marker_end = e.to_u32()
+        out.paint(at, e, SYNTAX)
+        inline(t, e, n, mut out)
+        return .Body
+    }
+
+    inline(t, 0, n, mut out)
+    if starts_at(t, at, n, "![") && out.targets.len() == 1 {
+        let whole = true
+        for i in at..last { if out.links[i] == NO_TARGET && (out.flags[i] & HIDDEN) == 0 { whole = false } }
+        if whole { out.block = .Embed }
+    }
+    .Body
+}
+
+/// Length of a list marker with its space at `at`, or 0.
+fn list_marker(t: str, at: u64, n: u64) -> u64 {
+    let c = t.byte(at)
+    if c == '-' || c == '*' || c == '+' {
+        return if at + 1 < n && is_space(t.byte(at + 1)) { 2 } else { 0 }
+    }
+    let d: u64 = 0
+    while at + d < n && is_digit(t.byte(at + d)) { d += 1 }
+    if d == 0 || d > 9 || at + d + 1 >= n { return 0 }
+    let p = t.byte(at + d)
+    if (p == '.' || p == ')') && is_space(t.byte(at + d + 1)) { d + 2 } else { 0 }
+}
+
+fn lower(s: str) -> str {
+    let o = ""
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c < 128 { std.text.push_scalar(mut o, (if c >= 'A' && c <= 'Z' { c + 32 } else { c }).to_u32()) }
+    }
+    o
+}
+
+priv fn Line.target(mut out: mark.Line, move t: str) -> u16 {
+    if out.targets.len() >= 65000 { return NO_TARGET }
+    out.targets.push(move t)
+    (out.targets.len() - 1).to_u16()
+}
+
+/// Style `from..n`: first what binds tightest (code, links, tags), then emphasis around it.
+fn inline(t: str, from: u64, n: u64, mut out: mark.Line) {
+    let end = block_id(t, from, n)
+    if end < n { out.paint(end, n, HIDDEN) }
+    let i = from
+    while i < end {
+        let c = t.byte(i)
+        if c == '\\' && i + 1 < end && is_punct(t.byte(i + 1)) {
+            out.paint(i, i + 1, SYNTAX)
+            // A second flag-free byte must not open emphasis, so claim it with a target-free link.
+            out.links[i + 1] = NO_TARGET - 1
+            i += 2
+        } else if c == '`' {
+            let r = run_len(t, i, end, '`')
+            let j = i + r
+            let close = end
+            while j < end {
+                if t.byte(j) == '`' {
+                    let k = run_len(t, j, end, '`')
+                    if k == r { close = j; break }
+                    j += k
+                } else {
+                    j += 1
+                }
+            }
+            if close < end {
+                out.paint(i, i + r, SYNTAX | CODE)
+                out.paint(i + r, close, CODE)
+                out.paint(close, close + r, SYNTAX | CODE)
+                i = close + r
+            } else {
+                i += r
+            }
+        } else if c == '%' && starts_at(t, i, end, "%%") {
+            let j = find2(t, i + 2, end, '%', '%')
+            let stop = if j < end { j + 2 } else { end }
+            out.paint(i, stop, HIDDEN)
+            i = stop
+        } else if (c == '[' || c == '!') && link(t, i, end, mut out) is .Some(j) {
+            i = j
+        } else if c == '<' && (starts_at(t, i, end, "<http://") || starts_at(t, i, end, "<https://")) && find1(t, i, end, '>') < end {
+            let e = find1(t, i, end, '>')
+            let g = out.target(t[i + 1..e].clone())
+            out.paint(i, i + 1, SYNTAX)
+            out.paint(i + 1, e, URL)
+            out.paint(e, e + 1, SYNTAX)
+            out.aim(i, e + 1, g)
+            i = e + 1
+        } else if c == 'h' && (i == from || !is_word(t.byte(i - 1))) && (starts_at(t, i, end, "http://") || starts_at(t, i, end, "https://")) {
+            let e = i
+            while e < end && !is_space(t.byte(e)) && t.byte(e) != '>' && t.byte(e) != '<' && t.byte(e) != '|' { e += 1 }
+            while e > i && is_trail(t.byte(e - 1), t, i, e) { e -= 1 }
+            let g = out.target(t[i..e].clone())
+            out.paint(i, e, URL)
+            out.aim(i, e, g)
+            i = e
+        } else if c == '#' && (i == from || is_space(t.byte(i - 1)) || t.byte(i - 1) == '(') {
+            let e = i + 1
+            let word = false
+            while e < end && (is_word(t.byte(e)) || t.byte(e) == '-' || t.byte(e) == '/') {
+                if !is_digit(t.byte(e)) { word = true }
+                e += 1
+            }
+            if word {
+                let g = out.target(t[i + 1..e].clone())
+                out.paint(i, e, TAG)
+                out.aim(i, e, g)
+            }
+            i = e
+        } else {
+            i += 1
+        }
+    }
+    emphasis(t, from, end, mut out)
+    for k in from..end { if out.links[k] == NO_TARGET - 1 { out.links[k] = NO_TARGET } }
+}
+
+/// Punctuation that ends a sentence rather than a bare URL. A `)` stays when it closes one inside.
+fn is_trail(c: u8, t: str, from: u64, end: u64) -> bool {
+    if c == ')' {
+        let open: u64 = 0
+        let close: u64 = 0
+        for i in from..end {
+            if t.byte(i) == '(' { open += 1 }
+            if t.byte(i) == ')' { close += 1 }
+        }
+        return close > open
+    }
+    c == '.' || c == ',' || c == ';' || c == ':' || c == '!' || c == '?' || c == '"' || c == '\'' || c == '*' || c == '_'
+}
+
+/// Start of a trailing ` ^block-id`, or `n`.
+fn block_id(t: str, from: u64, n: u64) -> u64 {
+    let e = n
+    while e > from && is_space(t.byte(e - 1)) { e -= 1 }
+    let i = e
+    while i > from && (is_word(t.byte(i - 1)) && t.byte(i - 1) < 128 || t.byte(i - 1) == '-') { i -= 1 }
+    if i == e || i < from + 1 || t.byte(i - 1) != '^' { return n }
+    let s = i - 1
+    if s > from && !is_space(t.byte(s - 1)) { return n }
+    while s > from && is_space(t.byte(s - 1)) { s -= 1 }
+    s
+}
+
+/// Style a link or embed at `i` and return the byte after it.
+fn link(t: str, i: u64, end: u64, mut out: mark.Line) -> Option<u64> {
+    let embed = t.byte(i) == '!'
+    let o = if embed { i + 1 } else { i }
+    if o >= end || t.byte(o) != '[' { return .None }
+    let extra: u16 = if embed { EMBED } else { 0 }
+    if o + 1 < end && t.byte(o + 1) == '[' {
+        let e = find2(t, o + 2, end, ']', ']')
+        if e >= end || e == o + 2 { return .None }
+        // In a table the pipe is escaped: `[[Note\|Alias]]`.
+        let bar = find1(t, o + 2, e, '|')
+        let stop = if bar < e && bar > o + 2 && t.byte(bar - 1) == '\\' { bar - 1 } else { bar }
+        let g = out.target(t[o + 2..stop].clone())
+        let shown = if bar < e && bar + 1 < e { bar + 1 } else { o + 2 }
+        let shown_end = if bar < e && bar + 1 == e { stop } else { e }
+        out.paint(i, shown, SYNTAX)
+        out.paint(shown, shown_end, LINK | extra)
+        out.paint(shown_end, e + 2, SYNTAX)
+        out.aim(i, e + 2, g)
+        return .Some(e + 2)
+    }
+    let depth: u64 = 0
+    let e = o
+    while e < end {
+        let c = t.byte(e)
+        if c == '\\' { e += 1 } else if c == '[' { depth += 1 } else if c == ']' {
+            depth -= 1
+            if depth == 0 { break }
+        }
+        e += 1
+    }
+    if e + 1 >= end || t.byte(e + 1) != '(' { return .None }
+    let p: u64 = 1
+    let q = e + 2
+    while q < end {
+        let c = t.byte(q)
+        if c == '(' { p += 1 } else if c == ')' {
+            p -= 1
+            if p == 0 { break }
+        }
+        q += 1
+    }
+    if q >= end { return .None }
+    let stop = e + 2
+    while stop < q && !(t.byte(stop) == ' ' && stop + 1 < q && t.byte(stop + 1) == '"') { stop += 1 }
+    let g = out.target(t[e + 2..stop].clone())
+    out.paint(i, o + 1, SYNTAX)
+    out.paint(o + 1, e, URL | extra)
+    out.paint(e, q + 1, SYNTAX)
+    out.aim(i, q + 1, g)
+    .Some(q + 1)
+}
+
+fn emphasis(t: str, from: u64, end: u64, mut out: mark.Line) {
+    let i = from
+    while i < end {
+        let c = t.byte(i)
+        let open = (c == '*' || c == '_' || c == '~' || c == '=') && (out.flags[i] & (SYNTAX | CODE | HIDDEN | URL | TAG)) == 0 && out.links[i] == NO_TARGET
+        if !open { i += 1; continue }
+        let r = run_len(t, i, end, c)
+        let pair = c == '~' || c == '='
+        let want = if pair { 2 } else { std.num.min(r, 3) }
+        let after = i + r
+        if (pair && r != 2) || after >= end || is_space(t.byte(after)) || (c == '_' && i > from && is_word(t.byte(i - 1))) {
+            i = after
+            continue
+        }
+        let done = false
+        // `***a** b*` closes in two steps, so try the longest run first.
+        while want > 0 && !done {
+            let close = closer(t, after, end, c, want, out)
+            if close < end {
+                let flag = if c == '~' { STRIKE } else if c == '=' { HIGHLIGHT } else if want == 3 { BOLD | ITALIC } else if want == 2 { BOLD } else { ITALIC }
+                let begin = after - want
+                out.paint(begin, after, SYNTAX)
+                out.paint(after, close, flag)
+                out.paint(close, close + want, SYNTAX)
+                done = true
+            } else if pair {
+                want = 0
+            } else {
+                want -= 1
+            }
+        }
+        i = if done && want < r { i } else { after }
+        // Whatever the outer run kept is examined again; the inner markers are already claimed.
+        if done && want < r {
+            let rest = r - want
+            let close = closer(t, after, end, c, rest, out)
+            if close < end && rest <= 3 {
+                let flag = if rest == 3 { BOLD | ITALIC } else if rest == 2 { BOLD } else { ITALIC }
+                out.paint(i, i + rest, SYNTAX)
+                out.paint(i + rest, close, flag)
+                out.paint(close, close + rest, SYNTAX)
+            }
+            i = after
+        }
+    }
+}
+
+/// First run of `c` that can close `want` markers opened just before `from`, or `end`.
+fn closer(t: str, from: u64, end: u64, c: u8, want: u64, out: mark.Line) -> u64 {
+    let j = from
+    while j < end {
+        let free = (out.flags[j] & (SYNTAX | CODE | HIDDEN | URL | TAG)) == 0 && out.links[j] == NO_TARGET
+        if t.byte(j) == c && free {
+            let r = run_len(t, j, end, c)
+            let word = c == '_' && j + r < end && is_word(t.byte(j + r))
+            if r >= want && (r == want || r >= 3) && j > from && !is_space(t.byte(j - 1)) && !word { return j }
+            j += r
+        } else {
+            j += 1
+        }
+    }
+    end
+}
