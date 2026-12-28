@@ -1,4 +1,4 @@
-# Tinta
+# rgo-app
 
 Rodrigo's personal notes app, written entirely in Blood 0.0.26. It opens an ordinary Obsidian
 vault: Markdown files and folders are the only source of truth, with no server and no private
@@ -66,5 +66,5 @@ tools/pkg NAME lint
 tools/pkg NAME test
 tools/pkg NAME run NAME.demo.main
 blood check && blood test   # everything, before finishing
-blood build app.main -o build/tinta
+blood build app.main -o build/rgo-app
 ```
