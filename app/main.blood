@@ -49,6 +49,7 @@ pub fn main() -> u8 {
                 vault.parse_all(mut s.index) catch { e => s.notice = why(e) }
                 r.wake_now()
             }
+            if frames > 2 && s.next_picture() { r.invalidate_all(); r.wake_now() }
             if !shot.is_empty() {
                 if frames < 20 { r.wake_now() }
                 if frames == 20 { r.with_window(ui.app.MAIN) { mut w => let _ = w.screenshot(shot) } }

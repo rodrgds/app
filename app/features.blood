@@ -38,7 +38,7 @@ pub fn commands() -> Vec<Entry> {
     ]
 }
 
-pub fn run(mut s: State, cmd: Command) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
+pub fn run(mut s: State, cmd: Command) needs { std.sys.Fs, ui.WindowHost } {
     match cmd {
         .Tasks => s.show(.View(TASKS), false)
         .Today => s.open_or_create("daily/${s.side.calendar.today}.md")

@@ -38,6 +38,7 @@ pub struct State {
     /// Counts edits, so only the last pending autosave runs.
     pub edits: u64 = 0
     pub quitting: bool = false
+    pub last_image: u32 = 0
 }
 
 pub const BAR: f32 = 38.0
@@ -109,19 +110,28 @@ pub fn State.save_all(mut s: State) -> bool needs { std.sys.Fs } {
 }
 
 /// Forget notes no tab shows any more, once they are saved.
-fn State.prune(mut s: State) needs { std.sys.Fs } {
+fn State.prune(mut s: State) needs { std.sys.Fs, ui.WindowHost } {
     let i = 0
     while i < s.notes.len() {
         let path = s.notes[i].path.clone()
         let shown = false
         for t in s.tabs { if t.page is .Note(p) && p == path { shown = true } }
-        if shown || !s.save(i) { i += 1 } else { let _ = s.notes.remove(i) ?? return }
+        if shown || !s.save(i) { i += 1; continue }
+        let note = s.notes.remove(i) ?? return
+        forget_pictures(s.host, note)
     }
 }
 
 /// Bring in changes made by another program. Unsaved edits are never replaced.
 pub fn State.refresh(mut s: State) needs { std.sys.Fs, ui.WindowHost } {
+    let paths = vault.changes(s.index, s.root) catch { e => { s.notice = why(e); return } }
+    if !paths.is_empty() {
+        vault.refresh(mut s.index, paths) catch { e => { s.notice = why(e); return } }
+        side.set_index(mut s.side, s.index)
+        s.side.calendar.days = daily_days(s.index)
+    }
     for i in 0..s.notes.len() {
+        // A note deleted elsewhere stays open; saving it then reports the change.
         let doc = vault.read(s.root, s.notes[i].path) catch { _ => continue }
         if doc.version == s.notes[i].version { continue }
         if s.notes[i].e.doc.rev != s.notes[i].saved {

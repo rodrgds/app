@@ -117,7 +117,7 @@ fn blank(heading: str, hint: str, p: look.Palette, mut v: ui.View<Msg>) {
 }
 
 pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
-    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, ui.WindowHost } {
+    needs { std.sys.Fs, std.sys.Process, ui.WindowHost } {
     match move msg {
         .Side(m) => {
             let width = s.page_width()

@@ -19,3 +19,24 @@ pub fn main() fails { vault.Error, std.sys.IoError } {
         std.sys.Stdio.write_out("list ${(listed - start) / 1000} us, parse ${(end - listed) / 1000} us, total ${(end - start) / 1000} us\n")?
     }
 }
+
+test "the vault watcher delivers a relative path from a real filesystem event" {
+    provide { std.sys.Host, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("tinta-watch")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let root = t.path()
+        vault.make_folder(root, "sub")?
+        let w = vault.Watcher.open(root)?
+        defer vault.Watcher.close(move w)
+        assert w.poll()?.is_empty()
+        let _ = vault.create(root, "sub/Café.md", "body")?
+        let start = std.sys.Clock.now()
+        let seen = false
+        while std.sys.Clock.now() - start < 3000000000 {
+            let paths = w.poll()?
+            if paths.contains("sub/Café.md") { seen = true; break }
+            std.time.sleep(std.time.millis(15))
+        }
+        assert seen
+    }
+}
