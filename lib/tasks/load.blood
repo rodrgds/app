@@ -18,6 +18,7 @@ priv struct Snapshot {
     priv meta: Map<str, std.json.Value> = Map.new()
     priv slots: Map<str, std.json.Value> = Map.new()
     priv rows: Map<str, Row> = Map.new()
+    priv ambiguous: Set<str> = Set.new()
     priv store: Store = Store {}
 }
 
@@ -95,7 +96,8 @@ priv fn merge_meta(mut task: Task, v: std.json.Value) {
     }
 }
 
-priv fn scan_note(mut s: Snapshot, path: str, text: str, due: str, today: str) {
+priv fn scan_note(mut s: Snapshot, text: str, due: str, today: str) {
+    let path = path_for(due)
     let scan = Scan {}
     let lines = text.split("\n")
     for i in 0..lines.len() {
@@ -106,6 +108,7 @@ priv fn scan_note(mut s: Snapshot, path: str, text: str, due: str, today: str) {
         let pinned = task.id != ""
         if !pinned { task.id = line_key(path, task.title) }
         if s.rows.contains(task.id) {
+            if pinned { let _ = s.ambiguous.insert(task.id.clone()) }
             let base = line_key(path, raw)
             task.id = base.clone()
             let n: u64 = 1
@@ -113,6 +116,7 @@ priv fn scan_note(mut s: Snapshot, path: str, text: str, due: str, today: str) {
                 task.id = "$base-$n"
                 n += 1
             }
+            if pinned { let _ = s.ambiguous.insert(task.id.clone()) }
         }
         task.created = if due == "" { today.clone() } else { due.clone() }
         task.due = due.clone()
@@ -177,7 +181,7 @@ priv fn snapshot(root: str, today: str) -> Snapshot needs { std.sys.Fs } fails {
         if due != "" && !valid_date(due) { continue }
         let path = path_for(due)
         if read_file(root, path)? is .Some(text) {
-            scan_note(mut s, path, text, due, today)
+            scan_note(mut s, text, due, today)
             s.notes.insert(move path, text.clone())
         }
     }

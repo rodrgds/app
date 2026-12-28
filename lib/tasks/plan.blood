@@ -79,6 +79,7 @@ priv fn schedule(mut s: Snapshot, t: Task, mut edits: Vec<Edit>) fails { Error }
     if s.rows.get_view(t.id) is .Some(row) {
         let prior = row.task
         if prior == t { return }
+        if s.ambiguous.contains(t.id) { fail .Changed(path.clone()) }
         let advanced = prior.repeat.is_some() && t.completed_occurrences.len() > prior.completed_occurrences.len() && !t.completed
         if advanced {
             let history = "setup-done-${t.id}-${t.completed_occurrences.len()}"
@@ -125,6 +126,7 @@ priv fn plan(mut s: Snapshot) -> Map<str, str> fails { Error } {
     }
     for row in s.rows.values_view() {
         if !row.placeholder && !wanted.contains(row.task.id) {
+            if s.ambiguous.contains(row.task.id) { fail .Changed(row.task.source_path.clone()) }
             edits.push(replace_row(row, ""))
             let _ = s.meta.shift_remove(row.task.id)
         }

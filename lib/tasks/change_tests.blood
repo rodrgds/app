@@ -134,3 +134,38 @@ test "cross-day rank changes reject stale groups and promote surviving subtasks"
         assert by_day(load(root, day)?, day).len() == 2
     }
 }
+
+test "duplicate block IDs cannot redirect a completion or an ordered move" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("tinta-ambiguous")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let root = temp.path()
+        let today = "2026-12-27"
+        let path = "$root/daily/$today.md"
+        std.sys.Fs.make_dir_all("$root/daily")?
+        let raw = "- [ ] One ^shared\n- [ ] Two ^shared\n"
+        std.sys.write_text(path, raw)?
+        let s = load(root, today)?
+        assert s.tasks.len() == 2 && s.tasks[0].id != s.tasks[1].id
+        assert (try apply(root, today, .Complete(s.tasks[1].id.clone()))) is .Err(.Changed(_))
+        assert (try apply(root, today, .Move("shared", "2026-12-28", [], ""))) is .Err(.Changed(_))
+        assert std.sys.Fs.read_text(path)? == raw
+    }
+}
+
+test "changing the repeat pattern clears stale anchors and preserves foreign fields" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("tinta-pattern")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let root = temp.path()
+        let day = "2026-12-27"
+        std.sys.Fs.make_dir_all("$root/daily")?
+        std.sys.Fs.make_dir_all("$root/_setup")?
+        std.sys.write_text("$root/daily/$day.md", "- [ ] Swim ^swim")?
+        std.sys.write_text("$root/$INDEX", r#"{"version":1,"slots":{},"byId":{"swim":{"repeat":{"frequency":"yearly","dayOfMonth":27,"month":12,"ends":"onDate","endsDate":"2028-12-27","custom":3}}}}"#)?
+        apply(root, day, .Edit("swim", Patch { repeat: .Some(.Some(Repeat { frequency: "weekly", weekdays: [1, 5] })) }))?
+        let text = std.sys.Fs.read_text("$root/$INDEX")?
+        assert text.contains("\"custom\": 3")
+        assert !text.contains("dayOfMonth") && !text.contains("endsDate")
+    }
+}

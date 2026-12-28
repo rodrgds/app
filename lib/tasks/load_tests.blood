@@ -3,7 +3,7 @@ namespace tasks
 test "daily notes supply the date, title, labels and check state" {
     let s = Snapshot {}
     let raw = "---\ntags: [personal]\n- [ ] hidden\n---\n# Day\n~~~md\n- [ ] Example\n~~~\n<!--\n- [x] hidden\n-->\n- [ ] Finish [[A #B|C]] #study/math #Study/math ^a\n  - [ ] detail\n- [x] Log ^setup-done-y-1\n* [X] Fix #123 [spec #no](target) `#literal` #ação"
-    scan_note(mut s, "daily/2026-12-27.md", raw, "2026-12-27", "2026-12-28")
+    scan_note(mut s, raw, "2026-12-27", "2026-12-28")
     let rows = s.store.tasks
     assert rows.len() == 2
     assert rows[0].title == "Finish [[A #B|C]]"

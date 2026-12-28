@@ -1,34 +1,14 @@
 namespace tasks
 
-// A hard link publishes a fully written sibling only if the destination is
-// still absent. A normal rename would replace a note synced during creation.
-priv fn create_file(root: str, path: str, text: str) needs { std.sys.Fs } fails { Error } {
-    let full = std.path.join(root, path)
-    let parent = std.path.parent(full) catch { _ => fail .Invalid(path.clone()) }
-    std.sys.Fs.make_dir_all(parent) catch { _ => fail .Io(path.clone()) }
-    if !((std.sys.Fs.lstat(parent) catch { _ => fail .Io(path.clone()) }).kind is .Dir) { fail .Invalid(path.clone()) }
-    let file = std.sys.AtomicFile.create(full, 0o644) catch { _ => fail .Io(path.clone()) }
-    file.write_all(text) catch { _ => {
-        std.sys.AtomicFile.abort(move file)
-        fail .Io(path.clone())
-    } }
-    let (tmp, fd) = std.sys.AtomicFile.into_parts(move file)
-    defer { let _ = try std.sys.Fs.remove_os(tmp) }
-    std.sys.Fs.sync(fd, .Ordered) catch { _ => {
-        std.sys.Fs.close_quiet(move fd)
-        fail .Io(path.clone())
-    } }
-    std.sys.Fs.close(move fd) catch { _ => fail .Io(path.clone()) }
-    std.sys.Fs.link_os(tmp, std.path.OsPath.from_str(full)) catch { e => {
-        if e.kind is .Exists { fail .Changed(path.clone()) }
-        fail .Io(path.clone())
-    } }
-    std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(parent)) catch { _ => fail .Io(path.clone()) }
-}
-
 priv fn write_file(root: str, path: str, before: Option<str>, after: str) needs { std.sys.Fs } fails { Error } {
     let .Some(original) = before else {
-        create_file(root, path, after)?
+        let _ = vault.create(root, path, after) catch {
+            vault.Error.Io(e) => {
+                if e.kind is .Exists { fail .Changed(path.clone()) }
+                fail .Io(path.clone())
+            }
+            _ => fail .Io(path.clone())
+        }
         return
     }
     let doc = vault.read(root, path) catch { _ => fail .Changed(path.clone()) }
