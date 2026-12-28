@@ -1,0 +1,31 @@
+namespace find
+
+test "Scene accepts a wikilink from its alias without replacing the opener" {
+    let m = Model { s: new(), index: sample() }
+    suggest(mut m.s, m.index, '[', "nno", 950.0, 620.0)
+    let h = harness(move m)
+    defer h.w.close()
+    let id = ui.key("find").child("position").child("suggestions")
+    let .Some(box) = h.w.rect_of(id) else { assert false; return }
+    assert box.x + box.w <= 980.0 && box.y + box.h < 620.0
+    event(mut h, .Key { key: .Tab })
+    assert h.m.out.contains(.Accept("João|Nuno]]"))
+    assert h.m.s.mode == .Closed
+}
+
+test "qualified note suggestions stay unambiguous and tags are deduplicated" {
+    let m = Model { s: new(), index: sample() }
+    m.index.entries.push(entry("João", "Other", 2))
+    suggest(mut m.s, m.index, '[', "other/joao", 40.0, 230.0)
+    on(mut m.s, m.index, .Choose(false), mut m.out)
+    assert m.out.contains(.Accept("Other/João]]"))
+    m.index.entries[0].tags = ["Água", "Projeto"]
+    m.index.entries[1].tags = ["água", "Projeto"]
+    suggest(mut m.s, m.index, '#', "agua", 10.0, 200.0)
+    assert m.s.rows.len() == 1
+    let .Some(msg) = suggestion_key(m.s, .Enter, ui.Mods {}) else { assert false; return }
+    on(mut m.s, m.index, msg.clone(), mut m.out)
+    assert m.out.contains(.Accept("Água"))
+    suggest(mut m.s, m.index, '#', "nothing", 10.0, 200.0)
+    assert m.s.mode == .Closed
+}

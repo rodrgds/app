@@ -83,6 +83,7 @@ priv struct Row {
     command: u64 = 0
     excerpts: Vec<Excerpt> = []
     title: str
+    alias: str = ""
     detail: str = ""
     marks: Vec<Span> = []
     detail_marks: Vec<Span> = []
@@ -113,11 +114,13 @@ priv fn note(mut m: fuzzy.Matcher, query: str, e: vault.Entry, recent: u64) -> O
         if fuzzy_hit(mut m, query, alias) is .Some(hit) && hit.score > row.score {
             row.score = hit.score
             row.marks = hit.marks.clone()
+            row.alias = alias.clone()
             row.title = "$alias  ·  ${e.name}"
         }
     }
     if !e.folder.is_empty() && fuzzy_hit(mut m, query, e.path) is .Some(hit) && hit.score - 16 > row.score {
         row.score = hit.score - 16
+        row.alias = ""
         row.title = e.name.clone()
         row.marks.clear()
         let split = e.folder.len() + 1

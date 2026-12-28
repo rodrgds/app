@@ -3,7 +3,7 @@ namespace find
 pub const VERSION: u8 = 0
 
 @derive(Copy, Eq)
-pub enum Mode { Closed, Quick, Palette, Search }
+pub enum Mode { Closed, Quick, Palette, Search, Suggest }
 
 pub struct State {
     pub mode: Mode = .Closed
@@ -16,6 +16,9 @@ pub struct State {
     priv cursor: u64 = 0
     priv pinned: bool = false
     priv pick: u64 = 0
+    priv tag: bool = false
+    priv x: f32 = 0.0
+    priv y: f32 = 0.0
     priv last: str = ""
     priv docs: Map<str, Document> = Map.new()
     priv terms: Vec<Term> = []
@@ -44,6 +47,7 @@ pub enum Action {
     OpenNote { path: str, line: u64, new_tab: bool }
     Create(str)
     Run(u64)
+    Accept(str)
     Close
 }
 
@@ -61,6 +65,7 @@ priv fn refresh(mut s: State, index: vault.Index) {
         .Closed => {}
         .Quick => notes(mut s, index, q.text)
         .Palette => command_rows(mut s, q.text)
+        .Suggest => suggestions(mut s, index, q.text)
         .Search => {
             s.last = s.field.value.clone()
             s.terms = parse_query(q.text)
@@ -133,9 +138,11 @@ priv fn navigate(mut s: State, key: ui.KeyIn, page: u64) {
     s.wheel = 0.0
 }
 
-priv fn choose(mut s: State, i: u64, tab: bool, mut out: Vec<Action>) {
+priv fn choose(mut s: State, index: vault.Index, i: u64, tab: bool, mut out: Vec<Action>) {
     if i >= s.rows.len() { return }
-    if s.mode == .Palette {
+    if s.mode == .Suggest {
+        out.push(.Accept(completion(s, index, i)))
+    } else if s.mode == .Palette {
         let id = s.rows[i].command
         remember(mut s, id)
         out.push(.Run(id))
@@ -143,14 +150,13 @@ priv fn choose(mut s: State, i: u64, tab: bool, mut out: Vec<Action>) {
         let line = if s.rows[i].excerpts.get_view(s.pick) is .Some(item) { item.line } else { 0 }
         out.push(.OpenNote { path: s.rows[i].path.clone(), line, new_tab: tab })
     }
-    s.mode = .Closed
-    s.pending = false
+    dismiss(mut s)
 }
 
 pub fn on(mut s: State, index: vault.Index, move msg: Msg, mut out: Vec<Action>) {
     if s.mode == .Closed { return }
     match move msg {
-        .Dismiss => { s.pending = false; s.mode = .Closed; out.push(.Close) }
+        .Dismiss => { dismiss(mut s); out.push(.Close) }
         .Change(change) => {
             let rev = s.field.rev
             let _ = s.field.apply_change(change)
@@ -175,8 +181,8 @@ pub fn on(mut s: State, index: vault.Index, move msg: Msg, mut out: Vec<Action>)
             s.pick = pick
             preview(mut s)
         }
-        .Click(i, pick) => { s.pick = pick; choose(mut s, i, false, mut out) }
-        .Choose(tab) => { let i = s.selected; choose(mut s, i, tab, mut out) }
+        .Click(i, pick) => { s.pick = pick; choose(mut s, index, i, false, mut out) }
+        .Choose(tab) => { let i = s.selected; choose(mut s, index, i, tab, mut out) }
         .Create => {
             let name = s.field.value.trim()
             if s.mode == .Quick && !name.is_empty() { s.mode = .Closed; out.push(.Create(move name)) }

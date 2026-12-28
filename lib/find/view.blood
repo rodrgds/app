@@ -26,7 +26,10 @@ priv fn row_view(s: State, i: u64, width: f32, p: look.Palette, mut v: ui.View<M
     let selected = s.selected == i
     let st = v.style(ui.Style { bg: .Some(if selected { p.active } else { ui.Color.clear() }), radius: look.RADIUS })
     v.row_ix(i, ui.Box { h: .Fixed(look.ROW_HEIGHT), gap: 9.0, pad: ui.Insets.xy(10.0, 0.0), align: .Center, style: st }) { mut v =>
-        let icon = if s.mode == .Palette { "command" } else if s.field.value.is_empty() && row.recent > 0 { "clock" } else { "file-text" }
+        let icon = if s.mode == .Palette { "command" }
+            else if s.mode == .Suggest && s.tag { "hash" }
+            else if s.field.value.is_empty() && row.recent > 0 { "clock" }
+            else { "file-text" }
         look.icon(mut v, "icon", icon, look.ICON_PT, if selected { p.accent } else { p.muted })
         marked(mut v, "title", row.title, row.marks, p.text, look.UI_PT, p)
         if !row.detail.is_empty() {
@@ -90,6 +93,7 @@ pub fn draw<M: std.Clone + std.Storable>(s: State, p: look.Palette, mut v: ui.Vi
     let page = if s.mode == .Search { std.num.clamp((room / LINE).to_u64(), 4, 17) }
         else { std.num.min(12u64, (room / look.ROW_HEIGHT).to_u64()) }
     v.scope("find", |move msg: Msg| -> M { wrap(move msg) }) { mut v =>
+        if s.mode == .Suggest { popup(s, p, mut v); return }
         look.modal(mut v, "modal", p, width, .Dismiss) { mut v =>
             header(s, page, p, mut v)
             look.divider(mut v, "rule", p)
