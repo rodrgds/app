@@ -163,6 +163,12 @@ priv fn upcoming(mut s: State, store: tasks.Store, today: str, idx: Index) {
 
 /// Call after loading a new Store or rolling over to a new day.
 pub fn refresh(mut s: State, store: tasks.Store, today: str) {
+    if s.detail is .Some(d) {
+        let children = tasks.subtasks(store, d.original.id)
+        let .Some(edit) = std.mem.replace(mut s.detail, .None) else { return }
+        edit.children = children
+        s.detail = .Some(move edit)
+    }
     s.rows.clear()
     s.height = 0.0
     let idx = index_of(s, store)

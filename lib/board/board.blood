@@ -12,6 +12,8 @@ pub struct State {
     pub inset_y: f32 = 0.0
     priv quarter: i64 = 0
     priv period: str = ""
+    priv detail: Option<Detail> = .None
+    priv picker: Option<Picker> = .None
     priv quick: Option<Quick> = .None
     priv rows: Vec<Row> = []
     priv height: f32 = 0.0
@@ -23,6 +25,9 @@ pub struct State {
 pub enum Msg {
     Show(Page)
     Add(ui.Id, bool, str)
+    Open(ui.Id, str)
+    Edit(EditMsg)
+    Date(DateMsg)
     Draft(ui.FieldChange)
     Choose(u64)
     Submit
@@ -55,6 +60,7 @@ priv struct Pending {
     id: str
     token: u64
     deferred: bool
+    deletion: bool = false
     settled: bool = false
 }
 
@@ -80,6 +86,9 @@ priv fn undo(mut s: State, store: tasks.Store, today: str, i: u64, mut out: Vec<
 
 pub fn on(mut s: State, store: tasks.Store, today: str, move msg: Msg, mut out: Vec<Action>) {
     match move msg {
+        .Open(root, id) => open_detail(mut s, store, root, id, mut out)
+        .Edit(edit) => edit_task(mut s, store, today, edit, mut out)
+        .Date(date) => change_date(mut s, store, today, date, mut out)
         .Add(root, modal, due) => {
             let project = if s.page is .Project(name) { name.clone() } else { "" }
             let q = Quick { root, modal, due: due.clone(), project }
@@ -94,7 +103,10 @@ pub fn on(mut s: State, store: tasks.Store, today: str, move msg: Msg, mut out: 
         }
         .Choose(i) => choose(mut s, store, today, i, mut out)
         .Submit => submit(mut s, mut out)
-        .Dismiss => s.quick = .None
+        .Dismiss => {
+            if s.picker.is_some() { s.picker = .None }
+            else { s.detail = .None; s.quick = .None }
+        }
         .Show(page) => {
             s.quick = .None
             s.page = page.clone()
@@ -122,7 +134,8 @@ pub fn on(mut s: State, store: tasks.Store, today: str, move msg: Msg, mut out: 
         .Expire(token) => {
             let i = s.pending.find_index { x => x.token == token } ?? return
             let entry = s.pending.remove(i) catch { std.NotFound {} => return }
-            if entry.deferred || !entry.settled { out.push(.Change(.Complete(entry.id))) }
+            if entry.deletion { out.push(.Change(.Delete(entry.id, false))) }
+            else if entry.deferred || !entry.settled { out.push(.Change(.Complete(entry.id))) }
         }
         .Undo => {
             if !s.pending.is_empty() { undo(mut s, store, today, s.pending.len() - 1, mut out) }

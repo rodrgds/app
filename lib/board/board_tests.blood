@@ -160,3 +160,50 @@ test "modal quick add recognises schedules and Escape discards unfinished input"
     assert t.priority == "P1" && t.title == "Deliver" && t.due == "2026-12-29"
     h.w.close()
 }
+
+priv fn form_id() -> ui.Id { card_id(page_id(), "detail").child("form") }
+priv fn calendar_id() -> ui.Id { card_id(page_id(), "picker").child("calendar") }
+
+test "details edit due and deadline independently without rewriting untouched metadata" {
+    let store = example()
+    store.tasks[0].description = "First\nSecond"
+    let h = harness(move store)
+    click(mut h, list_id().index(4).child("body"))
+    assert h.w.focused() == form_id().child("title")
+    click(mut h, form_id().child("group").child("P2"))
+    click(mut h, form_id().child("schedule").child("repeat").child("weekly"))
+    click(mut h, form_id().child("dates").child("due-value"))
+    assert h.w.focused() == calendar_id().child("input")
+    event(mut h, .Commit { text: "tomorrow" })
+    event(mut h, .Key { key: .Enter })
+    click(mut h, form_id().child("dates").child("deadline-value"))
+    click(mut h, calendar_id().child("nav").child("next"))
+    click(mut h, calendar_id().index(1).child("2027-01-05"))
+    click(mut h, form_id().child("actions").child("save"))
+    let .Change(.Edit(id, patch)) = h.m.out[h.m.out.len() - 1] else { assert false; return }
+    assert id == "a" && patch.priority == .Some("P2") && patch.due == .Some("2026-12-29")
+    assert patch.deadline == .Some("2027-01-05") && patch.description.is_none()
+    assert patch.repeat is .Some(.Some(r)) && r.frequency == "weekly"
+    h.w.close()
+}
+
+test "subtasks keep the parent and project; undo prevents a delayed delete" {
+    let h = harness(example())
+    click(mut h, list_id().index(4).child("body"))
+    click(mut h, form_id().child("new").child("child"))
+    event(mut h, .Commit { text: "Bring ink" })
+    event(mut h, .Key { key: .Enter })
+    let .Change(.Create(t)) = h.m.out[h.m.out.len() - 1] else { assert false; return }
+    assert t.title == "Bring ink" && t.parent_id == "a" && t.project == "Studio"
+    click(mut h, form_id().child("actions").child("delete"))
+    assert h.m.state.pending.len() == 1 && h.m.state.detail.is_none()
+    let n = h.m.out.len()
+    click(mut h, column().child("header").child("title").child("undo"))
+    on(mut h.m.state, h.m.store, TODAY, .Expire(1), mut h.m.out)
+    assert h.m.state.pending.is_empty() && h.m.out.len() == n
+    click(mut h, list_id().index(4).child("body"))
+    click(mut h, form_id().child("actions").child("delete"))
+    on(mut h.m.state, h.m.store, TODAY, .Expire(2), mut h.m.out)
+    assert h.m.out[h.m.out.len() - 1] is .Change(.Delete("a", false))
+    h.w.close()
+}

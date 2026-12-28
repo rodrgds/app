@@ -1,0 +1,243 @@
+namespace board
+
+@derive(Copy)
+pub enum Field { Title, Description, Project, Labels, Child }
+
+pub enum EditMsg {
+    Input(Field, ui.FieldChange)
+    Priority(str)
+    Frequency(str)
+    AddChild
+    Children(i64)
+    Save
+    Delete
+}
+
+priv struct Detail {
+    root: ui.Id
+    original: tasks.Task
+    title: ui.TextField = ui.TextField {}
+    description: ui.TextField = ui.TextField {}
+    project: ui.TextField = ui.TextField {}
+    labels: ui.TextField = ui.TextField {}
+    child: ui.TextField = ui.TextField {}
+    children: Vec<tasks.Task>
+    start: u64 = 0
+    due: str
+    deadline: str
+    priority: str
+    repeat: Option<tasks.Repeat>
+    error: str = ""
+}
+
+priv fn card_id(root: ui.Id, key: str) -> ui.Id {
+    root.child(key).child("frame").child("card")
+}
+
+priv fn open_detail(mut s: State, store: tasks.Store, root: ui.Id, id: str, mut out: Vec<Action>) {
+    let i = store.tasks.find_index { t => t.id == id } ?? return
+    let t = store.tasks[i]
+    let d = Detail {
+        root, original: t.clone(), children: tasks.subtasks(store, id), due: t.due.clone()
+        deadline: t.deadline.clone(), priority: t.priority.clone(), repeat: t.repeat.clone()
+    }
+    d.title.set(t.title)
+    d.description.set(t.description)
+    d.project.set(t.project)
+    d.labels.set(std.text.join(t.labels, ", "))
+    s.detail = .Some(move d)
+    s.quick = .None
+    out.push(.Focus(card_id(root, "detail").child("form").child("title")))
+}
+
+priv fn label_values(text: str) -> Vec<str> {
+    let result: Vec<str> = []
+    for value in text.replace(",", " ").split(" ") {
+        let label = value.strip_prefix("@") ?? value.clone()
+        if label != "" && !result.contains(label) { result.push(label.clone()) }
+    }
+    result
+}
+
+// Only send fields the user actually edited. In particular, a single-line
+// preview must never flatten an untouched multiline description on save.
+priv fn patch(d: Detail) -> tasks.Patch {
+    let t = d.original
+    let change = tasks.Patch {}
+    if d.title.value != ui.field_single_line(t.title) { change.title = .Some(d.title.value.trim()) }
+    if d.description.value != ui.field_single_line(t.description) { change.description = .Some(d.description.value.clone()) }
+    if d.project.value != t.project { change.project = .Some(d.project.value.trim()) }
+    if d.labels.value != std.text.join(t.labels, ", ") { change.labels = .Some(label_values(d.labels.value)) }
+    if d.priority != t.priority { change.priority = .Some(d.priority.clone()) }
+    if d.due != t.due { change.due = .Some(d.due.clone()) }
+    if d.deadline != t.deadline { change.deadline = .Some(d.deadline.clone()) }
+    if d.repeat != t.repeat { change.repeat = .Some(d.repeat.clone()) }
+    change
+}
+
+priv fn edit_task(mut s: State, store: tasks.Store, today: str, msg: EditMsg, mut out: Vec<Action>) {
+    let .Some(d) = std.mem.replace(mut s.detail, .None) else { return }
+    d.error = ""
+    match msg {
+        .Input(field, change) => {
+            let _ = match field {
+                .Title => d.title.apply_change(change)
+                .Description => d.description.apply_change(change)
+                .Project => d.project.apply_change(change)
+                .Labels => d.labels.apply_change(change)
+                .Child => d.child.apply_change(change)
+            }
+        }
+        .Priority(priority) => d.priority = priority.clone()
+        .Frequency(name) => {
+            if name == "never" { d.repeat = .None }
+            else if d.original.repeat is .Some(r) && r.frequency == name { d.repeat = d.original.repeat.clone() }
+            else { d.repeat = .Some(tasks.Repeat { frequency: name.clone() }) }
+        }
+        .Children(step) => d.start = std.num.clamp(d.start.to_i64() + step, 0, d.children.len().saturating_sub(3).to_i64()).to_u64()
+        .AddChild => {
+            let text = d.child.value.trim()
+            if text != "" && d.original.parent_id == "" {
+                let t = tasks.quick_add(text, today, store.projects).task
+                if t.title != "" {
+                    t.parent_id = d.original.id.clone()
+                    if t.project == "" { t.project = d.project.value.trim() }
+                    out.push(.Change(.Create(move t)))
+                    d.child.set("")
+                    d.start = d.children.len().saturating_sub(2)
+                }
+            }
+        }
+        .Save => {
+            if d.title.value.trim() == "" { d.error = "Enter a title" }
+            else {
+                out.push(.Change(.Edit(d.original.id.clone(), patch(d))))
+                return
+            }
+        }
+        .Delete => {
+            s.serial += 1
+            s.pending.push(Pending { token: s.serial, id: d.original.id.clone(), deferred: true, settled: true, deletion: true })
+            out.push(.After(4500, .Expire(s.serial)))
+            refresh(mut s, store, today)
+            return
+        }
+    }
+    s.detail = .Some(move d)
+}
+
+priv fn edit_field(mut v: ui.View<Msg>, key: str, name: str, value: ui.TextField, kind: Field, p: look.Palette) {
+    let base = look.input_style(p)
+    let face = if kind is .Title { ui.Font.sized(17.0, ui.FACE_SEMIBOLD) } else { base.font }
+    let st = v.style(ui.Style { font: face, ..base })
+    v.text_field(key, name, value, ui.FieldSpec { style: st }) { move change =>
+        Msg.Edit(.Input(kind, move change))
+    }
+    v.on_key(.Enter, ui.Mods {}, if kind is .Child { Msg.Edit(.AddChild) } else { Msg.Edit(.Save) })
+}
+
+priv fn choice_button(mut v: ui.View<Msg>, key: str, name: str, selected: bool, ink: ui.Color, p: look.Palette, move msg: Msg) {
+    let base = font(if selected { ink } else { p.side_muted }, 13.0, ui.FACE_MEDIUM)
+    let st = v.style(ui.Style {
+        radius: look.RADIUS, pad: ui.Insets.xy(8.0, 0.0), hover_bg: .Some(p.active)
+        bg: .Some(if selected { p.raised.mix_srgb(ink, 0.16) } else { ui.Color.clear() }), ..base
+    })
+    v.button_box(key, name, .Hug, .Fixed(28.0), st, move msg)
+    v.describe_radio(selected)
+}
+
+priv fn sublist(mut v: ui.View<Msg>, d: Detail, width: f32, p: look.Palette) {
+    let start = std.num.min(d.start, d.children.len().saturating_sub(3))
+    let st = v.style(font(p.side_muted, 13.0, ui.FACE_MEDIUM))
+    v.row("children", ui.Box { h: .Fixed(28.0), gap: 6.0, align: .Center }) { mut v =>
+        v.text("label", "Subtasks", st)
+        if !d.children.is_empty() { v.text("count", "${d.children.len()}", st) }
+        v.spacer("gap", .Fill, .Fill)
+        if d.children.len() > 3 {
+            look.icon_button(mut v, "prev", p, "chevron-up", "Previous subtasks", .Edit(.Children(-3)))
+            look.icon_button(mut v, "next", p, "chevron-down", "More subtasks", .Edit(.Children(3)))
+        }
+    }
+    for i in start..std.num.min(start + 3, d.children.len()) {
+        let child = d.children[i]
+        v.row_ix(i, ui.Box { h: .Fixed(26.0), gap: 8.0, align: .Center }) { mut v =>
+            look.task_checkbox(mut v, "check", p, child.title, child.completed, child.priority, .Toggle(child.id.clone()))
+            label(mut v, "name", child.title, font(if child.completed { p.muted } else { p.text }, look.UI_PT), width - 94.0)
+        }
+    }
+    v.row("new", ui.Box { h: .Fixed(34.0), align: .Center, gap: 8.0 }) { mut v =>
+        edit_field(mut v, "child", "New subtask", d.child, .Child, p)
+        look.icon_button(mut v, "plus", p, "plus", "Add subtask", .Edit(.AddChild))
+    }
+}
+
+priv fn dates(mut v: ui.View<Msg>, d: Detail, p: look.Palette) {
+    let st = v.style(font(p.side_muted, 13.0, ui.FACE_MEDIUM))
+    v.row("dates", ui.Box { h: .Fixed(32.0), gap: 8.0, align: .Center }) { mut v =>
+        for deadline in [false, true] {
+            let key = if deadline { "deadline" } else { "due" }
+            let name = if deadline { "Deadline" } else { "Due" }
+            let date = if deadline { d.deadline } else { d.due }
+            v.text(key, name, st)
+            let value = if date == "" { "Set date" } else { date.clone() }
+            choice_button(mut v, "$key-value", value, date != "", if deadline { p.accent } else { p.cyan }, p, .Date(.Pick(d.root, deadline)))
+        }
+    }
+}
+
+priv fn repeat_options(mut v: ui.View<Msg>, d: Detail, p: look.Palette) {
+    let selected = if d.repeat is .Some(r) { r.frequency.clone() } else { "never" }
+    v.row("repeat", ui.Box { h: .Fixed(30.0), align: .Center }) { mut v =>
+        for name in ["Never", "Daily", "Weekdays", "Weekly", "Monthly", "Yearly"] {
+            let key = name.lower()
+            choice_button(mut v, key, name, key == selected, p.cyan, p, .Edit(.Frequency(key.clone())))
+        }
+    }
+}
+
+priv fn detail_modal(mut v: ui.View<Msg>, d: Detail, width: f32, p: look.Palette) {
+    look.modal(mut v, "detail", p, 628.0, .Dismiss) { mut v =>
+        let st = v.style(font(p.side_muted, 13.0, ui.FACE_MEDIUM))
+        v.col("form", ui.Box { gap: 8.0, pad: ui.Insets.xy(20.0, 16.0) }) { mut v =>
+            v.row("head", ui.Box { h: .Fixed(28.0), align: .Center }) { mut v =>
+                v.text("heading", "Task details", st)
+                v.spacer("gap", .Fill, .Fill)
+                look.icon_button(mut v, "close", p, "x", "Close details", .Dismiss)
+            }
+            edit_field(mut v, "title", "Title", d.title, .Title, p)
+            v.row("notes", ui.Box { h: .Fixed(34.0), align: .Center, gap: 12.0 }) { mut v =>
+                v.text_box("label", "Description", .Fixed(76.0), .Fixed(34.0), st)
+                edit_field(mut v, "description", "Description", d.description, .Description, p)
+            }
+            dates(mut v, d, p)
+            v.row("group", ui.Box { h: .Fixed(34.0), align: .Center, gap: 12.0 }) { mut v =>
+                v.text_box("label", "Project", .Fixed(76.0), .Fixed(34.0), st)
+                edit_field(mut v, "project", "Project", d.project, .Project, p)
+                for priority in ["P1", "P2", "P3", "P4"] {
+                    choice_button(mut v, priority, priority, d.priority == priority, look.priority_color(p, priority), p, .Edit(.Priority(priority.clone())))
+                }
+            }
+            v.row("tags", ui.Box { h: .Fixed(34.0), align: .Center, gap: 12.0 }) { mut v =>
+                v.text_box("label", "Labels", .Fixed(76.0), .Fixed(34.0), st)
+                edit_field(mut v, "labels", "Labels separated by commas", d.labels, .Labels, p)
+            }
+            v.row("schedule", ui.Box { h: .Fixed(30.0), align: .Center, gap: 12.0 }) { mut v =>
+                v.text_box("label", "Repeat", .Fixed(76.0), .Fixed(30.0), st)
+                repeat_options(mut v, d, p)
+            }
+            if d.original.parent_id == "" { sublist(mut v, d, width, p) }
+            lookup_actions(mut v, d, p)
+        }
+    }
+}
+
+priv fn lookup_actions(mut v: ui.View<Msg>, d: Detail, p: look.Palette) {
+    v.row("actions", ui.Box { h: .Fixed(40.0), align: .Center, gap: 8.0 }) { mut v =>
+        let danger = v.style(font(p.red, 13.0, ui.FACE_MEDIUM))
+        v.button_box("delete", "Delete task", .Hug, .Fixed(30.0), danger, .Edit(.Delete))
+        if d.error != "" { v.text("error", d.error, danger) }
+        v.spacer("gap", .Fill, .Fill)
+        look.text_button(mut v, "cancel", p, "Cancel", .Plain, .Dismiss)
+        look.text_button(mut v, "save", p, "Save", .Primary, .Edit(.Save))
+    }
+}

@@ -1,0 +1,166 @@
+namespace board
+
+pub enum DateMsg {
+    Pick(ui.Id, bool)
+    Schedule(ui.Id, str)
+    Input(ui.FieldChange)
+    Month(i64)
+    Select(str)
+    Enter
+}
+
+priv struct Picker {
+    deadline: bool
+    direct: str
+    field: ui.TextField = ui.TextField {}
+    month: std.time.Date
+    selected: str
+    days: Vec<Day> = []
+}
+
+priv struct Day {
+    key: str
+    label: str
+    current: bool
+}
+
+priv fn month_grid(mut pick: Picker) {
+    pick.days.clear()
+    let offset: i64 = match std.time.weekday(pick.month) {
+        .Mon => 0
+        .Tue => 1
+        .Wed => 2
+        .Thu => 3
+        .Fri => 4
+        .Sat => 5
+        .Sun => 6
+    }
+    for i in 0..42 {
+        let d = std.time.add_days(pick.month, i.to_i64() - offset)
+        pick.days.push(Day { key: std.time.format_date(d), label: "${d.day.to_u64()}", current: d.month == pick.month.month })
+    }
+}
+
+priv fn show_date(mut s: State, root: ui.Id, due: str, today: str, deadline: bool, direct: str, mut out: Vec<Action>) {
+    let date = std.time.parse_date(due) ?? (std.time.parse_date(today) ?? return)
+    let pick = Picker { deadline, direct: direct.clone(), month: std.time.Date { day: 1, ..date }, selected: due.clone() }
+    pick.field.set(due)
+    pick.field.select_all()
+    month_grid(mut pick)
+    s.picker = .Some(move pick)
+    out.push(.Focus(card_id(root, "picker").child("calendar").child("input")))
+}
+
+priv fn pick_value(mut s: State, pick: Picker, date: str, mut out: Vec<Action>) {
+    if pick.direct != "" {
+        out.push(.Change(.Edit(pick.direct.clone(), tasks.Patch { due: .Some(date.clone()) })))
+        return
+    }
+    let .Some(d) = std.mem.replace(mut s.detail, .None) else { return }
+    if pick.deadline { d.deadline = date.clone() } else { d.due = date.clone() }
+    s.detail = .Some(move d)
+}
+
+priv fn change_date(mut s: State, store: tasks.Store, today: str, msg: DateMsg, mut out: Vec<Action>) {
+    if msg is .Pick(root, deadline) {
+        let .Some(d) = s.detail else { return }
+        let date = if deadline { d.deadline.clone() } else { d.due.clone() }
+        show_date(mut s, root, date, today, deadline, "", mut out)
+        return
+    }
+    if msg is .Schedule(root, id) {
+        let i = store.tasks.find_index { t => t.id == id } ?? return
+        show_date(mut s, root, store.tasks[i].due, today, false, id, mut out)
+        return
+    }
+    let .Some(pick) = std.mem.replace(mut s.picker, .None) else { return }
+    match msg {
+        .Input(change) => {
+            let _ = pick.field.apply_change(change)
+            pick.selected = tasks.natural_date(pick.field.value, today)
+            if (try std.time.parse_date(pick.selected)).ok() is .Some(d) {
+                pick.month = std.time.Date { day: 1, ..d }
+                month_grid(mut pick)
+            }
+        }
+        .Month(step) => {
+            pick.month = std.time.add_months(pick.month, step)
+            month_grid(mut pick)
+        }
+        .Select(date) => { pick_value(mut s, pick, date, mut out); return }
+        .Enter => {
+            if pick.selected != "" || pick.field.value.trim() == "" {
+                pick_value(mut s, pick, pick.selected, mut out)
+                return
+            }
+        }
+        _ => ()
+    }
+    s.picker = .Some(move pick)
+}
+
+priv fn grid(mut v: ui.View<Msg>, pick: Picker, today: str, p: look.Palette) {
+    let muted = v.style(font(p.muted, 12.0, ui.FACE_MEDIUM))
+    v.row("week", ui.Box { h: .Fixed(24.0) }) { mut v =>
+        for day in ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"] {
+            v.row(day, ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                v.text("short", day, muted)
+            }
+        }
+    }
+    for i in 0..6 {
+        v.row_ix(i, ui.Box { h: .Fixed(31.0) }) { mut v =>
+            for j in 0..7 {
+                let d = pick.days[i*7+j]
+                let selected = d.key == pick.selected
+                let color = if selected { p.bg } else if d.key == today { p.accent } else if d.current { p.text } else { p.muted }
+                let base = font(color, 13.0, if d.key == today || selected { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR })
+                let st = v.style(ui.Style {
+                    bg: .Some(if selected { p.accent } else { ui.Color.clear() })
+                    radius: look.RADIUS, hover_bg: .Some(if selected { p.accent_hover } else { p.active }), ..base
+                })
+                v.button_box(d.key, d.label, .Fill, .Fill, st, .Date(.Select(d.key.clone())))
+                v.describe_label(d.key)
+                v.describe_radio(selected)
+            }
+        }
+    }
+}
+
+priv fn date_picker(mut v: ui.View<Msg>, pick: Picker, today: str, p: look.Palette) {
+    look.modal(mut v, "picker", p, 350.0, .Dismiss) { mut v =>
+        v.col("calendar", ui.Box { pad: ui.Insets.xy(16.0, 14.0), gap: 4.0 }) { mut v =>
+            let st = v.style(font(p.text, look.UI_PT, ui.FACE_SEMIBOLD))
+            let title = if pick.deadline { "Deadline" } else { "Due date" }
+            v.row("heading", ui.Box { h: .Fixed(28.0), align: .Center }) { mut v =>
+                v.text("title", title, st)
+                v.spacer("gap", .Fill, .Fill)
+                look.icon_button(mut v, "close", p, "x", "Cancel", .Dismiss)
+            }
+            let entry = v.style(look.input_style(p))
+            v.text_field("input", title, pick.field, ui.FieldSpec { style: entry }) { move change =>
+                Msg.Date(.Input(move change))
+            }
+            v.on_key(.Enter, ui.Mods {}, .Date(.Enter))
+            let invalid = pick.selected == "" && pick.field.value.trim() != ""
+            let hint = v.style(font(if invalid { p.red } else { p.side_muted }, 12.0))
+            let preview = if invalid { "Try Friday or YYYY-MM-DD" } else if pick.selected == "" { "Try tomorrow or next Friday" }
+                else { day_title(pick.selected, today) }
+            v.text_box("preview", preview, .Fill, .Fixed(20.0), hint)
+            v.row("nav", ui.Box { h: .Fixed(32.0), align: .Center, gap: 6.0 }) { mut v =>
+                let iso = std.time.format_date(pick.month)
+                v.text("name", "${month(pick.month)} ${iso[..4]}", st)
+                v.spacer("gap", .Fill, .Fill)
+                look.icon_button(mut v, "prev", p, "chevron-left", "Previous month", .Date(.Month(-1)))
+                look.icon_button(mut v, "next", p, "chevron-right", "Next month", .Date(.Month(1)))
+            }
+            grid(mut v, pick, today, p)
+            v.row("actions", ui.Box { h: .Fixed(34.0), align: .Center }) { mut v =>
+                look.text_button(mut v, "today", p, "Today", .Plain, .Date(.Select(today.clone())))
+                look.text_button(mut v, "clear", p, "Clear", .Plain, .Date(.Select("")))
+                v.spacer("gap", .Fill, .Fill)
+                look.text_button(mut v, "apply", p, "Set date", .Primary, .Date(.Enter))
+            }
+        }
+    }
+}
