@@ -1,0 +1,213 @@
+namespace tasks
+
+priv fn fold(text: str) -> str {
+    let output = ""
+    for c in text.lower().chars() {
+        if c >= 0x300 && c <= 0x36f { continue }
+        match c {
+            'á' | 'ã' | 'â' | 'à' => output.push("a")
+            'é' | 'ê' => output.push("e")
+            'í' => output.push("i")
+            'ó' | 'õ' | 'ô' => output.push("o")
+            'ú' => output.push("u")
+            'ç' => output.push("c")
+            _ => output.push_char(c)
+        }
+    }
+    std.text.join(output.split_whitespace(), " ")
+}
+
+priv fn month_name(s: str) -> u64 {
+    match s {
+        "jan" | "january" | "janeiro" => 1
+        "feb" | "february" | "fev" | "fevereiro" => 2
+        "mar" | "march" | "marco" => 3
+        "apr" | "april" | "abr" | "abril" => 4
+        "may" | "mai" | "maio" => 5
+        "jun" | "june" | "junho" => 6
+        "jul" | "july" | "julho" => 7
+        "aug" | "august" | "ago" | "agosto" => 8
+        "sep" | "sept" | "september" | "set" | "setembro" => 9
+        "oct" | "october" | "out" | "outubro" => 10
+        "nov" | "november" | "novembro" => 11
+        "dec" | "december" | "dez" | "dezembro" => 12
+        _ => 0
+    }
+}
+
+priv fn day_name(s: str) -> u64 {
+    let name = s.strip_suffix("-feira") ?? s.clone()
+    match name {
+        "sun" | "sunday" | "domingo" => 0
+        "mon" | "monday" | "segunda" => 1
+        "tue" | "tuesday" | "terca" => 2
+        "wed" | "wednesday" | "quarta" => 3
+        "thu" | "thursday" | "quinta" => 4
+        "fri" | "friday" | "sexta" => 5
+        "sat" | "saturday" | "sabado" => 6
+        _ => 7
+    }
+}
+
+priv fn decimal(text: str, max_len: u64) -> u64 {
+    if text.len() > max_len || !digits(text) { return 0 }
+    std.num.parse_u64(text) ?? 0
+}
+
+priv fn ordinal(s: str) -> u64 {
+    for ending in ["st", "nd", "rd", "th"] {
+        if s.ends_with(ending) { return decimal(s[..s.len()-2], 2) }
+    }
+    0
+}
+
+priv fn pad(n: u64) -> str {
+    if n < 10 { "0$n" } else { "$n" }
+}
+
+priv fn specific(day: u64, month: u64, year: str, d: std.time.Date) -> str {
+    if day == 0 || day > 31 || month == 0 || month > 12 { return "" }
+    let passed = month < d.month.to_u64() || month == d.month.to_u64() && day < d.day.to_u64()
+    let y = if year == "" { "${d.year + (if passed { 1 } else { 0 })}" } else { year.clone() }
+    let date = "$y-${pad(month)}-${pad(day)}"
+    if valid_date(date) { date } else { "" }
+}
+
+priv fn named_date(phrase: str, d: std.time.Date) -> str {
+    let parts = phrase.replace(", ", " ").split(" ")
+    if parts.len() < 2 { return "" }
+    let month_first = month_name(parts[0]) > 0
+    let day = if month_first { parts[1].clone() } else { parts[0].clone() }
+    let numbered_day = std.num.max(ordinal(day), decimal(day, 2))
+    let i: u64 = if !month_first && (parts[1] == "de" || parts[1] == "of") { 2 } else { 1 }
+    if i >= parts.len() { return "" }
+    let month = month_name(if month_first { parts[0] } else { parts[i] })
+    let next = i + 1
+    if next < parts.len() && parts[next] == "de" { next += 1 }
+    if next + 1 < parts.len() { return "" }
+    specific(numbered_day, month, parts.get_cloned(next) ?? "", d)
+}
+
+priv fn relative_date(phrase: str, d: std.time.Date) -> str {
+    let words = phrase.split(" ")
+    if words.len() != 2 { return "" }
+    let n: i64 = match words[0] {
+        "a" | "one" | "um" | "uma" => 1
+        "two" | "dois" | "duas" => 2
+        "three" | "tres" => 3
+        _ => {
+            if words[0].len() > 3 || !digits(words[0]) { return "" }
+            decimal(words[0], 3).to_i64()
+        }
+    }
+    match words[1] {
+        "day" | "days" | "dia" | "dias" => std.time.format_date(std.time.add_days(d, n))
+        "week" | "weeks" | "semana" | "semanas" => std.time.format_date(std.time.add_days(d, n * 7))
+        "month" | "months" | "mes" | "meses" => std.time.format_date(std.time.add_months(d, n))
+        _ => ""
+    }
+}
+
+/// Parse a whole date expression. An empty result means no valid calendar date.
+pub fn natural_date(text: str, today: str) -> str {
+    let .Some(d) = (try std.time.parse_date(today)).ok() else { return "" }
+    let phrase = fold(text)
+    for prefix in ["on ", "by ", "para ", "na ", "no ", "ate "] {
+        if phrase.starts_with(prefix) {
+            phrase = phrase[prefix.len()..].clone()
+            break
+        }
+    }
+    match phrase {
+        "today" | "hoje" => return today.clone()
+        "tomorrow" | "tmr" | "tmrw" | "amanha" => return add_days(today, 1)
+        "day after tomorrow" | "depois de amanha" => return add_days(today, 2)
+        "next week" | "proxima semana" | "semana que vem" => return add_days(today, 7)
+        "next month" | "proximo mes" | "mes que vem" => return std.time.format_date(std.time.add_months(d, 1))
+        "next weekend" | "proximo fim de semana" => return add_days(today, (5 + 7 - weekday(d)).to_i64() % 7 + 1)
+        _ => {}
+    }
+    if valid_date(phrase) { return phrase }
+    for prefix in ["in ", "daqui a ", "em "] {
+        if phrase.starts_with(prefix) { return relative_date(phrase[prefix.len()..], d) }
+    }
+    if phrase.contains("/") {
+        let p = phrase.split("/")
+        if p.len() != 2 && (p.len() != 3 || p[2].len() != 4) { return "" }
+        return specific(decimal(p[0], 2), decimal(p[1], 2), p.get_cloned(2) ?? "", d)
+    }
+    let words = phrase.split(" ")
+    let day = day_name(words[words.len()-1])
+    if day < 7 && words.len() <= 2 {
+        let next = words[0] == "next" || words[0] == "proximo" || words[0] == "proxima"
+        if words.len() > 1 && !next && words[0] != "this" && words[0] != "esta" && words[0] != "este" { return "" }
+        let delta = (day + 7 - weekday(d)) % 7
+        return add_days(today, if next && delta == 0 { 7 } else { delta.to_i64() })
+    }
+    named_date(phrase, d)
+}
+
+priv fn frequency(unit: str) -> str {
+    match unit {
+        "day" | "days" | "dia" | "dias" => "daily"
+        "weekday" | "weekdays" | "dias uteis" | "dia uteis" => "weekdays"
+        "week" | "weeks" | "semana" | "semanas" => "weekly"
+        "month" | "months" | "mes" | "meses" => "monthly"
+        "year" | "years" | "ano" | "anos" => "yearly"
+        _ => ""
+    }
+}
+
+priv fn recurrence(text: str, today: str) -> Option<(Repeat, str)> {
+    let .Some(d) = (try std.time.parse_date(today)).ok() else { return .None }
+    let phrase = fold(text)
+    let by_completion = phrase.starts_with("every! ")
+    let rule = Repeat {}
+    if by_completion { rule.mode = "completedDate" }
+    let rest = ""
+    for prefix in ["every ", "every! ", "each ", "a cada ", "cada ", "todos os ", "todas as "] {
+        if phrase.starts_with(prefix) {
+            rest = phrase[prefix.len()..].clone()
+            break
+        }
+    }
+    if rest == "" { return .None }
+    let first = rest.find(" ") ?? rest.len()
+    let n = decimal(rest[..first], 3)
+    if n > 0 && first < rest.len() {
+        rule.interval = n
+        rule.frequency = frequency(rest[first+1..])
+    } else { rule.frequency = frequency(rest) }
+    let due = today.clone()
+    if rule.frequency != "" {
+        if rule.frequency == "weekdays" && weekday(d) % 6 == 0 {
+            due = add_days(today, if weekday(d) == 6 { 2 } else { 1 })
+        }
+        if !by_completion && (rule.frequency == "monthly" || rule.frequency == "yearly") {
+            rule.day_of_month = d.day.to_u64()
+            if rule.frequency == "yearly" { rule.month = d.month.to_u64() }
+        }
+        return .Some((rule, due))
+    }
+    if by_completion { return .None }
+    let ord = rest.strip_prefix("month on the ") ?? (rest.strip_prefix("month on ") ?? rest.clone())
+    let target = ordinal(ord)
+    if target > 0 && target <= 31 {
+        rule.frequency = "monthly"
+        rule.day_of_month = target
+        due = anchored(d, if d.day.to_u64() > target { 1 } else { 0 }, target)
+        return .Some((rule, due))
+    }
+    rule.frequency = "weekly"
+    let nearest: u64 = 7
+    let list = rest.replace(", and ", ",").replace(" and ", ",").replace(" e ", ",")
+    for item in list.split(",") {
+        let name = item.trim().replace("-feiras", "").replace("-feira", "")
+        let day = day_name(name.strip_suffix("s") ?? name.clone())
+        if day > 6 { return .None }
+        rule.weekdays.push(day)
+        nearest = std.num.min(nearest, (day + 7 - weekday(d)) % 7)
+    }
+    normalize(mut rule)
+    .Some((rule, add_days(today, nearest.to_i64())))
+}

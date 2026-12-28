@@ -1,0 +1,183 @@
+namespace tasks
+
+/// A half-open UTF-8 byte range in the original quick-add string.
+pub struct Span {
+    pub start: u64
+    pub end: u64
+    pub kind: str
+}
+
+pub struct QuickAdd {
+    pub task: Task = Task {}
+    pub ranges: Vec<Span> = []
+}
+
+priv struct Word {
+    priv start: u64
+    priv end: u64
+    priv text: str
+    priv link: bool
+}
+
+// A wikilink can be embedded in another word and can be unfinished while typing.
+priv fn words_of(raw: str) -> Vec<Word> {
+    let words: Vec<Word> = []
+    let i: u64 = 0
+    while i < raw.len() {
+        let c = std.text.decode_char(raw, i)
+        if std.text.is_whitespace(c.c) {
+            i += c.len
+            continue
+        }
+        let start = i
+        let link = false
+        if raw[i..].starts_with("#\"") {
+            if (try raw.find_from("\"", i+2)).ok() is .Some(end) &&
+                (end+1 == raw.len() || std.text.is_whitespace(std.text.decode_char(raw, end+1).c)) {
+                i = end+1
+            }
+        }
+        while i < raw.len() {
+            if raw[i..].starts_with("[[") {
+                link = true
+                let end = raw.find_from("]]", i+2) ?? raw.len()
+                i = std.num.min(end + 2, raw.len())
+            } else {
+                let ch = std.text.decode_char(raw, i)
+                if std.text.is_whitespace(ch.c) { break }
+                i += ch.len
+            }
+        }
+        words.push(Word { start, end: i, text: raw[start..i].clone(), link })
+    }
+    words
+}
+
+priv fn token(mut task: Task, text: str, projects: Vec<str>) -> str {
+    if text.len() < 2 { return "" }
+    if text.starts_with("@") && tag_end(text, 1) == text.len() && !digits(text[1..]) {
+        let name = text[1..].clone().trim_matches("-")
+        if name == "" { return "" }
+        add_label(mut task.labels, name)
+        return "label"
+    }
+    if text.starts_with("#") {
+        let name = if text.starts_with("#\"") && text.ends_with("\"") && text.len() > 3 {
+            text[2..text.len()-1].clone()
+        } else {
+            if text.byte(1) == '#' || text.byte(1) == '"' || std.text.is_ascii_digit(text.byte(1)) { return "" }
+            text[1..].clone()
+        }
+        task.project = project_name(name)
+        for project in projects {
+            if project.eq_fold(name) {
+                task.project = project.clone()
+                break
+            }
+        }
+        return "project"
+    }
+    if text.len() == 2 && (text.starts_with("p") || text.starts_with("P") || text.starts_with("!")) &&
+        text.byte(1) >= '1' && text.byte(1) <= '4' {
+        task.priority = "P${text[1..]}"
+        return "priority"
+    }
+    ""
+}
+
+priv fn phrase(words: Vec<Word>, first: u64, last: u64) -> str {
+    let text = ""
+    for i in first..last {
+        if i > first { text.push(" ") }
+        text.push(words[i].text)
+    }
+    text
+}
+
+/// Do not let a highlight cover a label or project inside a date phrase.
+priv fn highlight(mut ranges: Vec<Span>, words: Vec<Word>, first: u64, last: u64, kind: str) {
+    let start = words[first].start
+    for i in first+1..last {
+        let left = words[i-1].end
+        let right = words[i].start
+        if (ranges.find_index { r => r.start >= left && r.end <= right }).is_some() {
+            ranges.push(Span { start, end: left, kind: kind.clone() })
+            start = right
+        }
+    }
+    ranges.push(Span { start, end: words[last-1].end, kind: kind.clone() })
+}
+
+priv fn deadline_date(text: str, today: str) -> str {
+    let lower = text.lower()
+    for prefix in ["deadline:", "deadline ", "by ", "até ", "ate ", "!"] {
+        if lower.starts_with(prefix) { return natural_date(lower[prefix.len()..], today) }
+    }
+    if text.starts_with("{") && text.ends_with("}") { return natural_date(text[1..text.len()-1], today) }
+    ""
+}
+
+priv fn schedule_suffix(mut result: QuickAdd, words: Vec<Word>, first: u64, last: u64, today: str) -> u64 {
+    for i in first..last {
+        let word = words[i].text.lower()
+        if word == "every" || word == "every!" || word == "each" || word == "cada" ||
+            word == "a" || word == "todos" || word == "todas" {
+            if recurrence(phrase(words, i, last), today) is .Some(pair) {
+                let (rule, due) = pair
+                result.task.repeat = .Some(rule.clone())
+                result.task.due = due.clone()
+                highlight(mut result.ranges, words, i, last, "repeat")
+                return i
+            }
+        }
+    }
+    let from = if last > first + 6 { last - 6 } else { first }
+    for i in from..last {
+        let text = phrase(words, i, last)
+        let due = natural_date(text.strip_prefix("due:") ?? text, today)
+        if due == "" { continue }
+        let prior = words[i-1].text.lower()
+        if prior == "every" || prior == "every!" || prior == "each" || prior == "cada" ||
+            prior == "todas" || prior == "todos" || prior == "last" || prior == "not" ||
+            prior == "other" || prior == "next" || prior == "this" { break }
+        result.task.due = due
+        highlight(mut result.ranges, words, i, last, "due")
+        return i
+    }
+    last
+}
+
+/// Project and label tokens can surround a trailing schedule. Deadlines accept
+/// "by Friday", "deadline:2027-01-02", "!tomorrow" or "{2 Jan}". P1..P4
+/// and !1..!4 select priority. A schedule needs a separate title.
+pub fn quick_add(raw: str, today: str, projects: Vec<str>) -> QuickAdd {
+    let result = QuickAdd {}
+    let words: Vec<Word> = []
+    let first: u64 = 1
+    for word in words_of(raw) {
+        let kind = if word.link { "" } else { token(mut result.task, word.text, projects) }
+        if kind != "" {
+            result.ranges.push(Span { start: word.start, end: word.end, kind })
+        } else {
+            words.push(word.clone())
+            if word.link { first = words.len() }
+        }
+    }
+    let last = words.len()
+    if last > first && !(first == 1 && natural_date(phrase(words, 0, last), today) != "") {
+        let from = if last > first + 7 { last - 7 } else { first }
+        for i in from..last {
+            let date = deadline_date(phrase(words, i, last), today)
+            if date != "" {
+                result.task.deadline = date
+                highlight(mut result.ranges, words, i, last, "deadline")
+                last = i
+                break
+            }
+        }
+        last = schedule_suffix(mut result, words, first, last, today)
+    }
+    result.task.title = phrase(words, 0, last)
+    result.ranges.sort_by { a, b => a.start.cmp(b.start) }
+    result
+}
