@@ -1,3 +1,97 @@
 namespace board
 
 pub const VERSION: u8 = 0
+
+@derive(Eq)
+pub enum Page { Upcoming, Inbox }
+
+pub struct State {
+    pub page: Page = .Upcoming
+    /// Optional space taken up by the host's sidebar and tabs.
+    pub inset_x: f32 = 0.0
+    pub inset_y: f32 = 0.0
+    priv rows: Vec<Row> = []
+    priv height: f32 = 0.0
+    priv offset: f32 = 0.0
+    priv serial: u64 = 0
+    priv pending: Vec<Pending> = []
+}
+
+pub enum Msg {
+    Show(Page)
+    Scroll(f32)
+    Link(str)
+    Toggle(str)
+    Settle(u64)
+    Expire(u64)
+    Undo
+}
+
+pub enum Action {
+    Change(tasks.Change)
+    OpenNote(str)
+    Focus(ui.Id)
+    /// Forward to cmds.after(std.time.millis(ms), wrap(msg)).
+    After(i64, Msg)
+}
+
+pub fn new(store: tasks.Store, today: str) -> State {
+    let s = State {}
+    refresh(mut s, store, today)
+    s
+}
+
+priv struct Pending {
+    id: str
+    token: u64
+    deferred: bool
+    settled: bool = false
+}
+
+priv fn toggle(mut s: State, store: tasks.Store, today: str, id: str, mut out: Vec<Action>) {
+    if (s.pending.find_index { x => x.id == id }) is .Some(i) {
+        undo(mut s, store, today, i, mut out)
+        return
+    }
+    let i = store.tasks.find_index { t => t.id == id } ?? return
+    let t = store.tasks[i]
+    if t.completed { out.push(.Change(.Reopen(id.clone()))); return }
+    s.serial += 1
+    s.pending.push(Pending { token: s.serial, id: id.clone(), deferred: t.repeat.is_some() })
+    out.push(.After(220, .Settle(s.serial)))
+    out.push(.After(4500, .Expire(s.serial)))
+}
+
+priv fn undo(mut s: State, store: tasks.Store, today: str, i: u64, mut out: Vec<Action>) {
+    let entry = s.pending.remove(i) catch { std.NotFound {} => return }
+    if entry.settled && !entry.deferred { out.push(.Change(.Reopen(entry.id))) }
+    refresh(mut s, store, today)
+}
+
+pub fn on(mut s: State, store: tasks.Store, today: str, move msg: Msg, mut out: Vec<Action>) {
+    match move msg {
+        .Show(page) => {
+            s.page = page.clone()
+            s.offset = 0.0
+            refresh(mut s, store, today)
+        }
+        .Scroll(offset) => s.offset = offset
+        .Link(path) => out.push(.OpenNote(path.clone()))
+        .Toggle(id) => toggle(mut s, store, today, id, mut out)
+        .Settle(token) => {
+            let i = s.pending.find_index { x => x.token == token } ?? return
+            if s.pending[i].settled { return }
+            s.pending[i].settled = true
+            if s.pending[i].deferred { refresh(mut s, store, today) }
+            else { out.push(.Change(.Complete(s.pending[i].id.clone()))) }
+        }
+        .Expire(token) => {
+            let i = s.pending.find_index { x => x.token == token } ?? return
+            let entry = s.pending.remove(i) catch { std.NotFound {} => return }
+            if entry.deferred || !entry.settled { out.push(.Change(.Complete(entry.id))) }
+        }
+        .Undo => {
+            if !s.pending.is_empty() { undo(mut s, store, today, s.pending.len() - 1, mut out) }
+        }
+    }
+}

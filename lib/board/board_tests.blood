@@ -1,0 +1,104 @@
+namespace board
+
+priv const TODAY: str = "2026-12-28"
+
+priv struct Model {
+    state: State
+    store: tasks.Store
+    out: Vec<Action> = []
+}
+
+priv fn paint(m: Model, mut v: ui.View<Msg>) {
+    draw(m.state, m.store, TODAY, look.dark(), mut v) { move msg => move msg }
+}
+
+priv fn update(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    let n = m.out.len()
+    on(mut m.state, m.store, TODAY, move msg, mut m.out)
+    for i in n..m.out.len() {
+        if m.out[i] is .Focus(id) { cmds.focus(id) }
+    }
+    cmds
+}
+
+priv struct Harness {
+    w: ui.Scene<Msg>
+    m: Model
+    sh: ui.FakeShell = ui.FakeShell {}
+}
+
+priv fn harness(move store: tasks.Store) -> Harness {
+    let state = new(store, TODAY)
+    let h = Harness { w: ui.Scene.open<Msg>(512, 620.0, 750.0), m: Model { state, store } }
+    h.w.prefer(.Instant)
+    let _ = h.w.step_with(h.m, mut h.sh, ui.OutlineText {}, paint)
+    h
+}
+
+priv fn event(mut h: Harness, move ev: ui.Input) {
+    h.w.input_with(mut h.m, ev, paint, update)
+    let _ = h.w.step_with(h.m, mut h.sh, ui.OutlineText {}, paint)
+}
+
+priv fn click(mut h: Harness, id: ui.Id) needs { std.r#test.Asserts } {
+    let .Some(r) = h.w.rect_of(id) else { assert false; return }
+    let x = r.x + r.w / 2.0
+    let y = r.y + r.h / 2.0
+    event(mut h, .Down { x, y })
+    event(mut h, .Up { x, y })
+}
+
+priv fn page_id() -> ui.Id { ui.key("board").child("page") }
+priv fn column() -> ui.Id { page_id().child("frame").child("column") }
+priv fn list_id() -> ui.Id { column().child("rows") }
+
+priv fn example() -> tasks.Store {
+    tasks.Store {
+        tasks: [
+            tasks.Task { id: "a", title: "Test [[Paper|print]]", due: TODAY.clone(), project: "Studio" },
+            tasks.Task { id: "b", title: "Deliver", due: "2026-12-01" },
+            tasks.Task { id: "c", title: "Reload", parent_id: "a" }
+        ]
+        events: [tasks.Event { title: "Review", date: TODAY.clone(), start: "", end: "", end_date: "", start_time: "09:00", end_time: "10:00", all_day: false, calendar_name: "Work" }]
+    }
+}
+
+test "Upcoming groups overdue first, then events and linked tasks. Inbox excludes subtasks" {
+    let h = harness(example())
+    assert h.m.state.rows[0].title == "Overdue"
+    assert h.m.state.rows[2].date == TODAY
+    assert h.m.state.rows[3].kind is .Event
+    assert h.m.state.rows[4].progress == "0/1"
+    click(mut h, list_id().index(4).child("body").child("content").child("title").index(1))
+    assert h.m.out.len() == 1 && h.m.out[0] is .OpenNote("Paper")
+    click(mut h, column().child("header").child("nav").child("Inbox"))
+    assert h.m.state.rows.len() == 1 && h.m.state.rows[0].ix == 1
+    h.w.close()
+}
+
+test "checkbox can be interrupted before settle and undone afterwards" {
+    let h = harness(example())
+    let check = list_id().index(1).child("body").child("check")
+    click(mut h, check)
+    assert h.m.out.len() == 2 && h.m.out[0] is .After(220, .Settle(1))
+    click(mut h, check)
+    on(mut h.m.state, h.m.store, TODAY, .Settle(1), mut h.m.out)
+    assert h.m.out.len() == 2 && h.m.state.pending.is_empty()
+    click(mut h, check)
+    on(mut h.m.state, h.m.store, TODAY, .Settle(2), mut h.m.out)
+    assert h.m.out[4] is .Change(.Complete("b"))
+    click(mut h, column().child("header").child("title").child("undo"))
+    assert h.m.out[5] is .Change(.Reopen("b"))
+    h.w.close()
+}
+
+test "scene mounts only visible rows while scrolling" {
+    let store = tasks.Store {}
+    for i in 0..1000 { store.tasks.push(tasks.Task { id: "$i", title: "Item $i", due: TODAY.clone() }) }
+    let h = harness(move store)
+    assert h.w.rect_of(list_id().index(500)).is_none()
+    event(mut h, .Wheel { x: 100.0, y: 210.0, dy: 22000.0 })
+    assert h.w.rect_of(list_id().index(501)).is_some()
+    assert h.w.rect_of(list_id().index(1)).is_none()
+    h.w.close()
+}

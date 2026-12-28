@@ -1,0 +1,175 @@
+namespace board
+
+@derive(Copy)
+priv enum Kind { Heading, Event, Task, Empty }
+
+priv struct Piece { text: str, link: str = "" }
+
+priv struct Row {
+    top: f32 = 0.0
+    height: f32
+    kind: Kind
+    title: str = ""
+    date: str = ""
+    ix: u64 = 0
+    parts: Vec<Piece> = []
+    detail: str = ""
+    progress: str = ""
+}
+
+priv fn push(mut s: State, move row: Row) {
+    row.top = s.height
+    s.height += row.height
+    s.rows.push(move row)
+}
+
+priv fn month(d: std.time.Date) -> str {
+    let names = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    names[d.month.to_u64() - 1].clone()
+}
+
+priv fn short_date(value: str) -> str {
+    let .Some(d) = (try std.time.parse_date(value)).ok() else { return value.clone() }
+    "${d.day.to_u64()} ${month(d)}"
+}
+
+priv fn day_title(value: str, today: str) -> str {
+    let .Some(d) = (try std.time.parse_date(value)).ok() else { return value.clone() }
+    let name = if today == value { "Today" } else if tasks.add_days(today, 1) == value { "Tomorrow" }
+        else if tasks.add_days(today, -1) == value { "Yesterday" } else {
+            match std.time.weekday(d) {
+                .Sun => "Sunday"
+                .Mon => "Monday"
+                .Tue => "Tuesday"
+                .Wed => "Wednesday"
+                .Thu => "Thursday"
+                .Fri => "Friday"
+                .Sat => "Saturday"
+            }
+        }
+    "$name  ·  ${short_date(value)}"
+}
+
+priv fn pieces(text: str) -> Vec<Piece> {
+    if !text.contains("[[") { return [Piece { text: text.clone() }] }
+    let line = mark.Line {}
+    let _ = mark.line(text, .Body, mut line)
+    let parts: Vec<Piece> = []
+    for span in line.spans {
+        if span.flags & (mark.SYNTAX | mark.HIDDEN) != 0 { continue }
+        let link = if span.flags & mark.LINK != 0 && span.target != mark.NO_TARGET {
+            line.targets[span.target.to_u64()].clone()
+        } else { "" }
+        parts.push(Piece { text: text[span.start.to_u64()..span.end.to_u64()].clone(), link })
+    }
+    parts
+}
+
+priv struct Index {
+    ids: Map<str, u64> = Map.new()
+    counts: Map<str, u64> = Map.new()
+    done: Map<str, u64> = Map.new()
+    hidden: Set<str> = Set.new()
+}
+
+priv fn index_of(s: State, store: tasks.Store) -> Index {
+    let idx = Index {}
+    for entry in s.pending {
+        if entry.settled && entry.deferred { let _ = idx.hidden.insert(entry.id.clone()) }
+    }
+    for i in 0..store.tasks.len() {
+        let t = store.tasks[i]
+        idx.ids.insert(t.id.clone(), i)
+        if t.parent_id == "" { continue }
+        let count = idx.counts.get(t.parent_id) ?? 0
+        idx.counts.insert(t.parent_id.clone(), count + 1)
+        if t.completed {
+            let done = idx.done.get(t.parent_id) ?? 0
+            idx.done.insert(t.parent_id.clone(), done + 1)
+        }
+    }
+    idx
+}
+
+priv fn task_row(mut s: State, idx: Index, t: tasks.Task, today: str) {
+    if idx.hidden.contains(t.id) { return }
+    let ix = idx.ids.get(t.id) ?? return
+    let count = idx.counts.get(t.id) ?? 0
+    let done = idx.done.get(t.id) ?? 0
+    let progress = if count > 0 { "$done/$count" } else { "" }
+    let date = if t.due == "" || (s.page is .Upcoming && t.due >= today) { "" }
+        else if t.due == today { "Today" } else { short_date(t.due) }
+    let detail = t.description.replace("\n", " ")
+    let meta = date != "" || progress != "" || !t.labels.is_empty() || t.repeat.is_some() || t.deadline != ""
+    let height: f32 = 44.0 + (if meta { 22.0 } else { 0.0 }) + (if detail != "" { 20.0 } else { 0.0 })
+    push(mut s, Row { kind: .Task, height, ix, date, progress, detail, parts: pieces(t.title) })
+}
+
+priv fn heading(mut s: State, title: str, date: str) {
+    push(mut s, Row { kind: .Heading, height: if s.rows.is_empty() { 40.0 } else { 56.0 }, title: title.clone(), date: date.clone() })
+}
+
+priv fn empty_row(mut s: State, label: str) {
+    push(mut s, Row { kind: .Empty, height: 46.0, title: label.clone() })
+}
+
+priv fn upcoming(mut s: State, store: tasks.Store, today: str, idx: Index) {
+    let overdue = tasks.overdue(store, today)
+    if !overdue.is_empty() {
+        heading(mut s, "Overdue", "")
+        for t in overdue { task_row(mut s, idx, t, today) }
+    }
+    let future = tasks.range(store, today, "9999-12-31")
+    let days: Set<str> = Set.new()
+    let _ = days.insert(today.clone())
+    let _ = days.insert(tasks.add_days(today, 1))
+    for t in future { let _ = days.insert(t.due.clone()) }
+    let events: Map<str, Vec<u64>> = Map.new()
+    for i in 0..store.events.len() {
+        let e = store.events[i]
+        let day = std.num.max(today.clone(), e.date.clone())
+        // Bound calendar expansion even for imported open-ended event ranges.
+        for _ in 0..366 {
+            if day == "" || (day != e.date && (!e.all_day || day >= e.end_date)) { break }
+            let _ = days.insert(day.clone())
+            events.push_entry(day.clone(), i)
+            if !e.all_day { break }
+            day = tasks.add_days(day, 1)
+        }
+    }
+    let dates = days.items_view().to_vec()
+    dates.sort()
+    let i: u64 = 0
+    for date in dates {
+        if date == "" { continue }
+        heading(mut s, day_title(date, today), date)
+        let before = s.rows.len()
+        if events.get_view(date) is .Some(list) {
+            for ix in list {
+                let e = store.events[ix]
+                let detail = if e.all_day { "All day" } else if e.end_time == "" { e.start_time.clone() }
+                    else { "${e.start_time}–${e.end_time}" }
+                push(mut s, Row { kind: .Event, height: 36.0, ix, detail })
+            }
+        }
+        while i < future.len() && future[i].due == date {
+            task_row(mut s, idx, future[i], today)
+            i += 1
+        }
+        if before == s.rows.len() { empty_row(mut s, "Nothing scheduled") }
+    }
+}
+
+/// Call after loading a new Store or rolling over to a new day.
+pub fn refresh(mut s: State, store: tasks.Store, today: str) {
+    s.rows.clear()
+    s.height = 0.0
+    let idx = index_of(s, store)
+    match s.page {
+        .Upcoming => upcoming(mut s, store, today, idx)
+        .Inbox => {
+            for t in tasks.inbox(store) { task_row(mut s, idx, t, today) }
+            if s.rows.is_empty() { empty_row(mut s, "Inbox is empty") }
+        }
+    }
+}

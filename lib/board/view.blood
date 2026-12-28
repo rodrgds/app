@@ -1,0 +1,213 @@
+namespace board
+
+priv const HEADER: f32 = 112.0
+
+priv fn font(ink: ui.Color, pt: f32, face: u8 = ui.FACE_REGULAR) -> ui.Style {
+    ui.Style { color: .Some(ink), font: ui.Font.sized(pt, face), text_trim: .Cap }
+}
+
+priv fn fit(mut v: ui.View<Msg>, text: str, face: ui.Font, room: f32) -> str {
+    if v.measure_text(text, face) <= room { return text.clone() }
+    let limit = room - v.measure_text("…", face)
+    let lo: u64 = 0
+    let hi = text.len()
+    while hi > lo + 1 {
+        let mid = lo + (hi - lo) / 2
+        let end = text.floor_char_boundary(mid)
+        if v.measure_text(text[..end], face) <= limit { lo = mid } else { hi = mid }
+    }
+    let end = text.floor_char_boundary(lo)
+    if end > 0 {
+        let prev = std.text.prev_grapheme(text, end)
+        if std.text.next_grapheme(text, prev) > end { end = prev }
+    }
+    "${text[..end]}…"
+}
+
+priv fn label(mut v: ui.View<Msg>, key: str, text: str, style: ui.Style, room: f32) {
+    let st = v.style(style)
+    v.text(key, fit(mut v, text, style.font, room), st)
+}
+
+priv fn title_line(mut v: ui.View<Msg>, row: Row, width: f32, ink: ui.Color, p: look.Palette) {
+    v.row("title", ui.Box { h: .Fixed(22.0), align: .Center }) { mut v =>
+        let room = width
+        for i in 0..row.parts.len() {
+            if room < 9.0 { break }
+            let part = row.parts[i]
+            let style = font(if part.link != "" { p.cyan } else { ink }, look.UI_PT + 1.0)
+            let st = v.style(style)
+            let text = fit(mut v, part.text, style.font, room)
+            v.item_styled(i, text, st)
+            if part.link != "" {
+                v.on_click(.Link(part.link.clone()))
+                v.describe_label("Open ${part.link}")
+            }
+            if text != part.text { break }
+            room -= v.measure_text(text, style.font)
+        }
+    }
+}
+
+priv fn metadata(mut v: ui.View<Msg>, row: Row, t: tasks.Task, today: str, p: look.Palette, width: f32) {
+    let st = v.style(font(p.side_muted, 12.0))
+    let clip = v.style(ui.Style { clip_children: true })
+    v.row("meta", ui.Box { h: .Fixed(22.0), align: .Center, gap: 7.0, style: clip }) { mut v =>
+        let room = width
+        if row.date != "" {
+            let due = v.style(font(if t.due < today && !t.completed { p.red } else { p.side_muted }, 12.0))
+            v.text("due", row.date, due)
+            room -= 56.0
+        }
+        if t.repeat.is_some() {
+            look.icon(mut v, "repeat", "repeat", 13.0, p.cyan)
+            room -= 20.0
+        }
+        if t.deadline != "" {
+            look.icon(mut v, "flag", "flag", 12.0, p.accent)
+            v.text("deadline", short_date(t.deadline), st)
+            room -= 72.0
+        }
+        if row.progress != "" {
+            look.icon(mut v, "list", "list-checks", 14.0, p.muted)
+            v.text("count", row.progress, st)
+            room -= 60.0
+        }
+        for i in 0..t.labels.len() {
+            let text = "@${t.labels[i]}"
+            let w = v.measure_text(text, ui.Font.sized(12.0, ui.FACE_MEDIUM)) + 21.0
+            if w > room - 24.0 {
+                if room > 22.0 { v.text("more", "+${t.labels.len() - i}", st) }
+                break
+            }
+            look.chip(mut v, "tag$i", p, text, .Some(p.purple))
+            room -= w
+        }
+    }
+}
+
+priv fn task(mut v: ui.View<Msg>, s: State, row: Row, t: tasks.Task, width: f32, today: str, p: look.Palette) {
+    let pending = s.pending.any { entry => entry.id == t.id && !entry.settled }
+    let progress = v.spring("done-${t.id}", if pending { 1.0 } else { 0.0 }, motion.SWIFT)
+    let ink = if t.completed { p.muted } else { p.text.mix_srgb(p.muted, progress) }
+    let project = if t.project == "" || width < 360.0 { "" }
+        else { fit(mut v, t.project, ui.Font.sized(12.0, ui.FACE_MEDIUM), std.num.min(135.0, width * 0.24)) }
+    let tag = if project == "" { 0.0 } else { v.measure_text(project, ui.Font.sized(12.0, ui.FACE_MEDIUM)) + 24.0 }
+    let room = width - tag - 48.0
+    let style = v.style(ui.Style { hover_bg: .Some(p.hover), radius: look.RADIUS, clip_children: true })
+    v.row("body", ui.Box { h: .Fill, gap: 10.0, pad: ui.Insets.xy(6.0, 9.0), style }) { mut v =>
+        look.task_checkbox(mut v, "check", p, t.title, pending || t.completed, t.priority, .Toggle(t.id.clone()))
+        v.col("content", ui.Box { h: .Fill }) { mut v =>
+            title_line(mut v, row, room, ink, p)
+            if row.detail != "" {
+                v.row("hint", ui.Box { h: .Fixed(20.0), align: .Center }) { mut v =>
+                    label(mut v, "description", row.detail, font(p.muted, 13.0), room)
+                }
+            }
+            if row.height > 64.0 { metadata(mut v, row, t, today, p, room) }
+        }
+        if project != "" { look.chip(mut v, "project", p, project, .Some(p.cyan)) }
+    }
+    look.divider(mut v, "rule", p)
+}
+
+priv fn render_row(mut v: ui.View<Msg>, s: State, store: tasks.Store, today: str, i: u64, width: f32, p: look.Palette) {
+    let row = s.rows[i]
+    v.col_ix(i, ui.Box { h: .Fixed(row.height) }) { mut v =>
+        match row.kind {
+            .Task => task(mut v, s, row, store.tasks[row.ix], width, today, p)
+            .Heading => {
+                let ink = if row.title == "Overdue" { p.red } else { p.text }
+                let pad = ui.Insets { top: row.height - 40.0, left: 6.0 }
+                v.row("day", ui.Box { h: .Fill, pad, align: .Center }) { mut v =>
+                    label(mut v, "name", row.title, font(ink, look.UI_PT, ui.FACE_SEMIBOLD), width - 50.0)
+                    v.describe_heading()
+                }
+                look.divider(mut v, "rule", p)
+            }
+            .Event => {
+                let e = store.events[row.ix]
+                v.row("event", ui.Box { h: .Fill, align: .Center, gap: 10.0, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
+                    let bar = v.style(ui.Style { bg: .Some(p.blue), radius: 2.0 })
+                    v.rect("bar", ui.Box { w: .Fixed(3.0), h: .Fixed(20.0), style: bar })
+                    let time = v.style(font(p.side_muted, 12.0))
+                    v.text("time", row.detail, time)
+                    label(mut v, "summary", e.title, font(p.text, 13.0, ui.FACE_MEDIUM), width - 140.0)
+                }
+            }
+            .Empty => {
+                v.row("empty", ui.Box { h: .Fill, align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+                    let muted = v.style(font(p.muted, 13.0))
+                    v.text("label", row.title, muted)
+                }
+            }
+        }
+    }
+}
+
+priv fn visible(s: State, offset: f32, room: f32) -> ui.ListAt {
+    if s.rows.is_empty() { return ui.ListAt.none() }
+    let lo: u64 = 0
+    let hi = s.rows.len()
+    while hi - lo > 1 {
+        let mid = lo + (hi - lo) / 2
+        if s.rows[mid].top <= offset { lo = mid } else { hi = mid }
+    }
+    let end = lo + 1
+    while end < s.rows.len() && s.rows[end].top < offset + room { end += 1 }
+    ui.ListAt { first: lo, anchor: lo, end, top: s.rows[lo].top - offset, count: s.rows.len(), sticky: .None }
+}
+
+priv fn header(mut v: ui.View<Msg>, s: State, p: look.Palette) {
+    v.col("header", ui.Box { h: .Fixed(HEADER), pad: ui.Insets { top: 16.0 } }) { mut v =>
+        v.row("nav", ui.Box { h: .Fixed(34.0), align: .Center, gap: 4.0 }) { mut v =>
+            for name in ["Upcoming", "Inbox"] {
+                let page = if name == "Upcoming" { Page.Upcoming } else { Page.Inbox }
+                let current = page == s.page
+                let base = font(if current { p.text } else { p.muted }, 13.0, ui.FACE_MEDIUM)
+                let st = v.style(ui.Style {
+                    hover_bg: .Some(p.hover), bg: .Some(if current { p.active } else { p.bg })
+                    pad: ui.Insets.xy(10.0, 0.0), radius: look.RADIUS, ..base
+                })
+                v.button_box(name, name, .Hug, .Fixed(28.0), st, .Show(page))
+            }
+        }
+        v.row("title", ui.Box { h: .Fill, pad: ui.Insets.xy(6.0, 0.0), gap: 10.0, align: .Center }) { mut v =>
+            let st = v.style(font(p.text, 26.0, ui.FACE_BOLD))
+            v.text("name", if s.page is .Upcoming { "Upcoming" } else { "Inbox" }, st)
+            v.describe_heading()
+            v.spacer("gap", .Fill, .Fill)
+            if !s.pending.is_empty() {
+                look.text_button(mut v, "undo", p, "Undo", .Plain, .Undo)
+                v.key(.Char { ch: 'z' }, ui.Mods { cmd: true }, .Undo)
+            }
+        }
+    }
+}
+
+pub fn draw<M: std.Clone + std.Storable>(s: State, store: tasks.Store, today: str, p: look.Palette, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    v.scope("board", |move msg: Msg| -> M { wrap(move msg) }) { mut v =>
+        let width = std.num.min(look.LINE_WIDTH, v.width() - s.inset_x - 40.0)
+        let room = std.num.max(40.0, v.height() - s.inset_y - HEADER)
+        let limit = std.num.max(0.0, s.height + 24.0 - room)
+        let offset = std.num.clamp(s.offset, 0.0, limit)
+        let at = visible(s, offset, room)
+        let bg = v.style(ui.Style { bg: .Some(p.bg), clip_children: true })
+        v.stack("page", ui.Box { h: .Fill, style: bg }) { mut v =>
+            v.col("frame", ui.Box { h: .Fill, align: .Center, pad: ui.Insets.xy(20.0, 0.0) }) { mut v =>
+                v.col("column", ui.Box { max_w: look.LINE_WIDTH, h: .Fill }) { mut v =>
+                    header(mut v, s, p)
+                    v.list("rows", ui.Box { h: .Fill }, at) { mut v =>
+                        for i in at.first..at.end { render_row(mut v, s, store, today, i, width, p) }
+                    }
+                    v.on_input_masked(ui.InputMask.of(.Wheel)) { move ev =>
+                        match ev.kind {
+                            .Wheel { dy, .. } => .Send(.Scroll(std.num.clamp(offset + dy, 0.0, limit)))
+                            _ => .Pass
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
