@@ -1,0 +1,55 @@
+namespace base
+
+priv fn sample() -> vault.Entry {
+    let f = vault.Entry {
+        path: "Lab/Maps/Cloud.md", folder: "Lab/Maps", name: "Cloud", ext: "md", size: 130,
+        ctime_ms: 1709164800000, mtime_ms: 1709251200000, tags: [], aliases: [], links: [], headings: [], props: []
+    }
+    vault.parse(mut f, "---\nscore: 4\nactive: true\nstart year: 2018\ntags: [Sky/Rain, air]\n---\n[[Stars/Orion|Winter]]")
+    f
+}
+
+priv fn expr(s: str) -> Value fails { Error } {
+    eval(Base { source: "" }, s, sample(), 1709304000000)?
+}
+
+test "operators, precedence, typed values, computed fields and short circuit" {
+    assert expr("10 - 2 * 3 + 5 % 2")? == Value.Num(5.0)
+    assert expr("!missing && false || (score >= 4 && note.active == true)")? is .Bool(true)
+    assert expr("if(note['start year'] == 2018, 'ok', 1 / 0)")? == Value.Text("ok")
+    assert expr("false && 1 / 0")? is .Bool(false)
+    assert expr("missing == null && !isEmpty(false) && !isEmpty(0)")? is .Bool(true)
+    let b = parse("formulas: { a: 'score * 2', b: 'formula.a + 6' }")?
+    assert eval(b, "formula.b / 4", sample(), 0)? == Value.Num(3.5)
+}
+
+test "folder boundary, hierarchical tags, links and file attributes" {
+    assert expr("file.inFolder('Lab') && !file.inFolder('La') && file.inFolder('/Lab/Maps/')")? is .Bool(true)
+    assert expr("file.hasTag('#sky') && file.hasTag('AIR') && !file.hasTag('sk')")? is .Bool(true)
+    assert expr("file.hasLink('[[Orion]]') && file.hasProperty('score') && !file.links.isEmpty()")? is .Bool(true)
+    assert expr("file.size == 130 && file.ext == 'md' && file.path == file.folder + '/' + file.name + '.md'")? is .Bool(true)
+}
+
+test "chained list and unicode string operations" {
+    assert expr("['dog', 'bird', 'dog'].unique().sort().join('/')")? == Value.Text("bird/dog")
+    assert expr("' João '.trim().upper().slice(1, 3)")? == Value.Text("OÃ")
+    assert expr("contains('abc', 'b') && [1,2,3].containsAll(1, 3) && 'a,b'.split(',')[1] == 'b'")? is .Bool(true)
+    assert expr("file.tags.length == 2 && file.name.lower().startsWith('cl')")? is .Bool(true)
+    assert expr("max(1, 3.141, -2).round(2)")? == Value.Num(3.14)
+}
+
+test "date arithmetic and formatting span leap day and respect the supplied clock" {
+    assert expr("(today() - '1d').format('YYYY-MM-DD')")? == Value.Text("2024-02-29")
+    assert expr("file.mtime == today() && file.ctime < now() && now().hour == 14")? is .Bool(true)
+    assert expr("(date('2024-01-31') + '1M').format('D MMM YYYY')")? == Value.Text("29 Feb 2024")
+    assert expr("(today() - file.ctime) / duration('1 day')")? == Value.Num(1.0)
+}
+
+test "unsupported syntax, cycles and bad arity fail explicitly" {
+    assert (try expr("true || unknown()")) is .Err
+    assert (try expr("if(active)")) is .Err
+    assert (try expr("file.bad")) is .Err
+    assert (try expr("x && (")) is .Err
+    let b = parse("formulas: { bad: 'formula.bad' }")?
+    assert (try eval(b, "formula.bad", sample(), 0)) is .Err
+}

@@ -1,0 +1,255 @@
+namespace base
+
+priv fn clean_arg(raw: str, prefix: str) -> str {
+    let s = raw.trim()
+    if s.starts_with(prefix) { s[prefix.len()..].clone() } else { move s }
+}
+
+priv fn folder_path(raw: str) -> str {
+    let s = clean_arg(raw, "/")
+    if s.ends_with("/") { s[0..s.len()-1].clone() } else { move s }
+}
+
+priv fn inside(path: str, folder: str) -> bool {
+    folder.is_empty() || path == folder || (path.starts_with(folder) && path.byte(folder.len()) == '/')
+}
+
+priv fn target(raw: str) -> str {
+    let s = clean_arg(raw, "[[")
+    let end = if s.ends_with("]]") { s.len()-2 } else { s.len() }
+    let alias = std.text.find_byte_in(s, 0, end, '|')
+    let hash = std.text.find_byte_in(s, 0, alias, '#')
+    let path = s[0..hash]
+    std.text.lower(if path.ends_with(".md") { path[0..path.len()-3] } else { path })
+}
+
+priv fn check_file(f: vault.Entry, name: str, args: Vec<Value>) -> bool {
+    if name == "file.hasTag" {
+        for arg in args {
+            let tag = std.text.lower(clean_arg(show(arg), "#"))
+            for actual in f.tags {
+                if !tag.is_empty() && inside(std.text.lower(actual), tag) { return true }
+            }
+        }
+        return false
+    }
+    let key = show(args[0])
+    if name == "file.inFolder" { return inside(f.folder, folder_path(key)) }
+    if name == "file.hasLink" {
+        let path = target(key)
+        for link in f.links {
+            let actual = target(link.target)
+            if actual == path || (!path.contains("/") && actual.ends_with("/$path")) { return true }
+        }
+        return false
+    }
+    for prop in f.props { if prop.name == key { return true } }
+    false
+}
+
+priv fn field_value(f: vault.Entry, key: str) -> Value {
+    match key {
+        "file.name" | "file.basename" => .Text(f.name.clone())
+        "file.fullname" => .Text(f.path[if f.folder.is_empty() { 0 } else { f.folder.len() + 1 }..].clone())
+        "file.path" => .Text(f.path.clone())
+        "file.folder" => .Text(f.folder.clone())
+        "file.ext" => .Text(f.ext.clone())
+        "file.size" => .Num(f.size.to_f64())
+        "file.ctime" => .Date(f.ctime_ms)
+        "file.mtime" => .Date(f.mtime_ms)
+        "file.tags" | "file.aliases" => {
+            let items: Vec<Value> = []
+            if key == "file.tags" {
+                for tag in f.tags { items.push(.Text("#$tag")) }
+            } else {
+                for alias in f.aliases { items.push(.Text(alias.clone())) }
+            }
+            .List(move items)
+        }
+        "file.links" => {
+            let items: Vec<Value> = []
+            for link in f.links { items.push(.Link(link.target.clone())) }
+            .List(move items)
+        }
+        _ => {
+            let name = if key.starts_with("note.") { key[5..] } else { key }
+            for prop in f.props { if prop.name == name { return from_prop(prop.value) } }
+            .Null
+        }
+    }
+}
+
+priv fn position(n: f64, len: u64) -> u64 {
+    let i = if n < 0.0 { n + len.to_f64() } else { n }
+    std.num.clamp(i, 0.0, len.to_f64()).to_u64()
+}
+
+priv fn scalar_at(s: str, count: u64) -> u64 {
+    let i: u64 = 0
+    for _ in 0..count {
+        if i >= s.len() { break }
+        i += std.text.scalar_len(s.byte(i))
+    }
+    i
+}
+
+priv fn slice_value(args: Vec<Value>, index: bool) -> Value fails { Error } {
+    let v = args[0]
+    let n = numeric(args[1])?
+    let len = if v is .List(items) { items.len() } else { std.text.char_count(show(v)) }
+    let start = position(n, len)
+    if index && (start >= len || n < -len.to_f64()) { return .Null }
+    let end = if index { start + 1 } else if args.len() == 3 { std.num.max(start, position(numeric(args[2])?, len)) } else { len }
+    if v is .List(items) {
+        if index { return items[start].clone() }
+        return .List(items.slice(start, end))
+    }
+    let s = show(v)
+    .Text(s[scalar_at(s, start)..scalar_at(s, end)].clone())
+}
+
+priv fn aggregate(name: str, xs: Vec<Value>) -> Value fails { Error } {
+    if xs.is_empty() { return .Null }
+    let n = numeric(xs[0])?
+    for i in 1..xs.len() {
+        let x = numeric(xs[i])?
+        if name == "min" { n = std.num.min(n, x) }
+        else if name == "max" { n = std.num.max(n, x) }
+        else { n += x }
+    }
+    .Num(if name == "average" { n / xs.len().to_f64() } else { n })
+}
+
+priv fn list_call(name: str, xs: Vec<Value>, args: Vec<Value>) -> Value fails { Error } {
+    match name {
+        "join" => .Text(joined(xs, if args.len() == 2 { show(args[1]) } else { ", " }))
+        "first" => xs.get_cloned(0) ?? .Null
+        "last" => xs.get_cloned(xs.len().saturating_sub(1)) ?? .Null
+        "reverse" | "sort" => {
+            let result = xs.clone()
+            if name == "reverse" { result.reverse() } else { result.sort_by { a, b => compare(a, b) } }
+            .List(move result)
+        }
+        "flat" | "unique" => {
+            let result: Vec<Value> = []
+            for x in xs {
+                if name == "flat" && x is .List(nested) {
+                    for item in nested { result.push(item.clone()) }
+                } else if name != "unique" || !result.contains(x) { result.push(x.clone()) }
+            }
+            .List(move result)
+        }
+        _ => fail Error { message: "Unsupported list method '$name()'" }
+    }
+}
+
+priv fn type_name(v: Value) -> str {
+    match v {
+        .Null => "null"
+        .Text => "string"
+        .Date => "date"
+        .Bool => "boolean"
+        .List => "list"
+        .Num => "number"
+        .Duration => "duration"
+        .Link => "link"
+    }
+}
+
+priv fn call(f: vault.Entry, now: i64, name: str, move args: Vec<Value>) -> Value fails { Error } {
+    if name == "today" { return .Date(midnight(now)) }
+    if name == "now" { return .Date(now) }
+    if name == "array" || name == "list" {
+        if name == "list" && args.len() == 1 && args[0] is .List { return args[0].clone() }
+        return .List(move args)
+    }
+    if name.starts_with("file.") { return .Bool(check_file(f, name, args)) }
+    let v = args[0]
+    match name {
+        "isEmpty" => .Bool(empty(v))
+        "isTruthy" => .Bool(truth(v))
+        "isType" => .Bool(type_name(v) == show(args[1]))
+        "string" | "toString" => .Text(show(v))
+        "number" => .Num(numeric(v)?)
+        "link" => .Link(if args.len() == 2 { "${show(v)}|${show(args[1])}" } else { show(v) })
+        "contains" => .Bool(matches(v, args[1]))
+        "containsAny" | "containsAll" => {
+            let all = name == "containsAll"
+            for i in 1..args.len() {
+                if matches(v, args[i]) != all { return .Bool(!all) }
+            }
+            .Bool(all)
+        }
+        "length" => if v is .List(xs) { .Num(xs.len().to_f64()) } else { .Num(std.text.char_count(show(v)).to_f64()) }
+        "slice" | "index" => slice_value(args, name == "index")?
+        "lower" => .Text(std.text.lower(show(v)))
+        "upper" => .Text(std.text.upper(show(v)))
+        "trim" => .Text(show(v).trim())
+        "title" => {
+            let words: Vec<str> = []
+            for word in show(v).split(" ") {
+                let i = scalar_at(word, 1)
+                words.push("${std.text.upper(word[0..i])}${word[i..]}")
+            }
+            .Text(std.text.join(words, " "))
+        }
+        "startsWith" => .Bool(show(v).starts_with(show(args[1])))
+        "endsWith" => .Bool(show(v).ends_with(show(args[1])))
+        "replace" => {
+            let pattern = show(args[1])
+            if pattern.is_empty() { fail Error { message: "Expected a nonempty replacement pattern" } }
+            .Text(show(v).replace(pattern, show(args[2])))
+        }
+        "split" => {
+            let xs: Vec<Value> = []
+            let sep = show(args[1])
+            let text = show(v)
+            if sep.is_empty() {
+                let i: u64 = 0
+                while i < text.len() {
+                    let end = i + std.text.scalar_len(text.byte(i))
+                    xs.push(.Text(text[i..end].clone()))
+                    i = end
+                }
+            } else {
+                for x in text.split(sep) { xs.push(.Text(x.clone())) }
+            }
+            .List(move xs)
+        }
+        "date" => if v is .Date(ms) { .Date(midnight(ms)) } else { .Date(date_ms(v)?) }
+        "duration" => {
+            let d = interval(v)?
+            if d.months != 0 { fail Error { message: "Add calendar months directly to a date" } }
+            .Duration(d.ms)
+        }
+        "format" => .Text(format_date(date_ms(v)?, show(args[1]))?)
+        "year" | "month" | "day" | "hour" | "minute" | "second" => {
+            let dt = civil(date_ms(v)?)
+            .Num(match name {
+                "year" => dt.date.year.to_f64()
+                "month" => dt.date.month.to_u64().to_f64()
+                "day" => dt.date.day.to_u64().to_f64()
+                "hour" => dt.time.hour.to_u64().to_f64()
+                "minute" => dt.time.minute.to_u64().to_f64()
+                _ => dt.time.second.to_u64().to_f64()
+            })
+        }
+        "abs" => .Num(numeric(v)?.abs())
+        "floor" => .Num(numeric(v)?.floor())
+        "ceil" => .Num(numeric(v)?.ceil())
+        "round" => {
+            let digits: f64 = if args.len() == 1 { 0.0 } else { numeric(args[1])? }
+            let scale = std.f64.pow(10.0, std.num.clamp(digits, -15.0, 15.0))
+            .Num((numeric(v)? * scale).round() / scale)
+        }
+        "max" | "min" | "sum" | "average" => {
+            if args.len() == 1 && v is .List(xs) { return aggregate(name, xs)? }
+            aggregate(name, args)?
+        }
+        _ => {
+            if v is .Null { return .Null }
+            if v is .List(xs) { return list_call(name, xs, args)? }
+            fail Error { message: "Expected a list for '$name()'" }
+        }
+    }
+}

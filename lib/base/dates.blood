@@ -1,0 +1,110 @@
+namespace base
+
+priv const DAY_MS: i64 = 86400000
+priv const MAX_MS: i64 = 9223372036854
+
+priv fn civil(ms: i64) -> std.time.DateTime {
+    std.time.utc(std.time.Timestamp { ns: std.num.clamp(ms, -MAX_MS, MAX_MS) * 1000000 })
+}
+
+priv fn midnight(ms: i64) -> i64 { std.time.days_from_civil(civil(ms).date) * DAY_MS }
+
+priv fn date_ms(v: Value) -> i64 fails { Error } {
+    if v is .Date(ms) { return ms }
+    if v is .Num(n) && n.abs() <= MAX_MS.to_f64() { return n.to_i64() }
+    if v is .Text(s) {
+        if s.len() == 10 {
+            let d = std.time.parse_date(s) catch { _ => fail Error { message: "Invalid date" } }
+            let ms = std.time.days_from_civil(d) * DAY_MS
+            if ms >= -MAX_MS && ms <= MAX_MS { return ms }
+        }
+        let stamp = std.time.parse_rfc3339(s) catch { _ => fail Error { message: "Expected an ISO date" } }
+        return stamp.ns / 1000000
+    }
+    fail Error { message: "Expected a date" }
+}
+
+@derive(Copy)
+priv struct Interval { months: i64 = 0, ms: f64 = 0.0 }
+
+priv fn interval(v: Value) -> Interval fails { Error } {
+    if v is .Num(n) | .Duration(n) { return Interval { ms: n } }
+    let s = show(v).trim()
+    let i: u64 = 0
+    while i < s.len() && (digit(s.byte(i)) || s.byte(i) == '.' || s.byte(i) == '-' || s.byte(i) == '+') { i += 1 }
+    let n = std.num.parse_f64(s[0..i]) catch { _ => fail Error { message: "Expected a duration like '7d'" } }
+    let unit = s[i..].trim()
+    let scale: f64 = match unit {
+        "ms" | "millisecond" | "milliseconds" => 1.0
+        "s" | "second" | "seconds" => 1000.0
+        "m" | "minute" | "minutes" => 60000.0
+        "h" | "hour" | "hours" => 3600000.0
+        "d" | "day" | "days" => 86400000.0
+        "w" | "week" | "weeks" => 604800000.0
+        "M" | "month" | "months" | "y" | "year" | "years" => {
+            if n.abs() > 10000.0 || n.trunc() != n { fail Error { message: "Invalid calendar duration" } }
+            return Interval { months: n.to_i64() * if unit.starts_with("y") { 12 } else { 1 } }
+        }
+        _ => fail Error { message: "Unsupported duration unit '$unit'" }
+    }
+    Interval { ms: n * scale }
+}
+
+priv fn shift_date(ms: i64, v: Value, subtract: bool) -> Value fails { Error } {
+    let delta = interval(v)?
+    let sign: i64 = if subtract { -1 } else { 1 }
+    let shifted = if delta.months != 0 {
+        let d = std.time.add_months(civil(ms).date, sign * delta.months)
+        (std.time.days_from_civil(d) * DAY_MS + (ms - midnight(ms))).to_f64()
+    } else { ms.to_f64() + sign.to_f64() * delta.ms }
+    if !shifted.is_finite() || shifted.abs() > MAX_MS.to_f64() { fail Error { message: "Date outside supported range" } }
+    .Date(shifted.to_i64())
+}
+
+priv fn format_date(ms: i64, pattern: str) -> str fails { Error } {
+    let dt = civil(ms)
+    let out = ""
+    let i: u64 = 0
+    while i < pattern.len() {
+        let rest = pattern[i..]
+        if rest.starts_with("[") {
+            let end = rest.find("]") catch { _ => fail Error { message: "Unclosed date literal" } }
+            out.push(rest[1..end])
+            i += end + 1
+            continue
+        }
+        let found = for token in ["YYYY","MMMM","dddd","MMM","ddd","YY","MM","DD","HH","mm","ss","M","D","H","m","s"] {
+            if !rest.starts_with(token) { continue }
+            let part = match token {
+                "YYYY" => "%Y"
+                "YY" => "%y"
+                "MMMM" => "%B"
+                "MMM" => "%b"
+                "MM" => "%m"
+                "dddd" => "%A"
+                "ddd" => "%a"
+                "DD" => "%d"
+                "HH" => "%H"
+                "mm" => "%M"
+                "ss" => "%S"
+                "M" => "${dt.date.month.to_u64()}"
+                "D" => "${dt.date.day.to_u64()}"
+                "H" => "${dt.time.hour.to_u64()}"
+                "m" => "${dt.time.minute.to_u64()}"
+                _ => "${dt.time.second.to_u64()}"
+            }
+            std.time.push_civil(mut out, dt, part)
+            i += token.len()
+            break true
+        } else { false }
+        if !found {
+            if letter(pattern.byte(i)) && pattern.byte(i) < 128 && pattern.byte(i) != 'T' {
+                fail Error { message: "Unsupported date format '$pattern'" }
+            }
+            let end = std.text.next_grapheme(pattern, i)
+            out.push(pattern[i..end])
+            i = end
+        }
+    }
+    out
+}

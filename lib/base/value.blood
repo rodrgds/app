@@ -1,0 +1,138 @@
+namespace base
+
+@derive(Eq)
+pub enum Value {
+    Null
+    Bool(bool)
+    Num(f64)
+    Text(str)
+    Link(str)
+    Date(i64)
+    Duration(f64)
+    List(Vec<Value>)
+}
+
+priv fn from_prop(v: vault.Value) -> Value {
+    match v {
+        .Null => .Null
+        .Bool(b) => .Bool(b)
+        .Num(n) => .Num(n)
+        .Text(s) => {
+            if s.starts_with("[[") && s.ends_with("]]") { return .Link(s[2..s.len()-2].clone()) }
+            .Text(s.clone())
+        }
+        .List(xs) => {
+            let items: Vec<Value> = []
+            for x in xs { items.push(from_prop(x)) }
+            .List(move items)
+        }
+    }
+}
+
+priv fn number_text(n: f64) -> str {
+    if n.abs() < 9.0e18 && n == n.trunc() { return "${n.to_i64()}" }
+    "$n"
+}
+
+priv fn joined(xs: Vec<Value>, sep: str) -> str {
+    let parts: Vec<str> = []
+    for item in xs { parts.push(show(item)) }
+    std.text.join(parts, sep)
+}
+
+pub fn show(v: Value) -> str {
+    match v {
+        .Null => ""
+        .Bool(b) => if b { "true" } else { "false" }
+        .Num(n) | .Duration(n) => number_text(n)
+        .Text(s) | .Link(s) => s.clone()
+        .Date(ms) => std.time.format_date(civil(ms).date)
+        .List(xs) => joined(xs, ", ")
+    }
+}
+
+priv fn empty(v: Value) -> bool {
+    match v {
+        .Null => true
+        .Text(s) | .Link(s) => s.is_empty()
+        .List(xs) => xs.is_empty()
+        _ => false
+    }
+}
+
+priv fn truth(v: Value) -> bool {
+    match v {
+        .Bool(b) => b
+        .Num(n) | .Duration(n) => n != 0.0
+        _ => !empty(v)
+    }
+}
+
+priv fn numeric(v: Value) -> f64 fails { Error } {
+    match v {
+        .Num(n) | .Duration(n) => n
+        .Bool(b) => if b { 1.0 } else { 0.0 }
+        .Date(ms) => ms.to_f64()
+        .Text(s) => std.num.parse_f64(s) catch { _ => fail Error { message: "Expected a number" } }
+        _ => fail Error { message: "Expected a number" }
+    }
+}
+
+priv fn cmp_number(a: f64, b: f64) -> Ordering {
+    if a < b { .Less } else if a > b { .Greater } else { .Equal }
+}
+
+priv fn compare(a: Value, b: Value) -> Ordering {
+    if a is .Null { return if b is .Null { .Equal } else { .Greater } }
+    if b is .Null { return .Less }
+    if a is .Num(x) && b is .Num(y) { return cmp_number(x, y) }
+    if a is .Date(x) && b is .Date(y) { return cmp_number(x.to_f64(), y.to_f64()) }
+    if a is .Duration(x) && b is .Duration(y) { return cmp_number(x, y) }
+    if a is .Text(x) && b is .Text(y) { return std.text.cmp(x, y) }
+    if a is .Link(x) && b is .Link(y) { return std.text.cmp(x, y) }
+    std.text.cmp(show(a), show(b))
+}
+
+priv fn matches(v: Value, x: Value) -> bool {
+    if v is .List(items) { return items.contains(x) }
+    if v is .Null { return false }
+    show(v).contains(show(x))
+}
+
+priv fn binary(op: str, a: Value, b: Value) -> Value fails { Error } {
+    if op == "==" || op == "!=" {
+        let equal = if a is .Date || b is .Date { (date_ms(a) ?? return .Bool(op == "!=")) == (date_ms(b) ?? return .Bool(op == "!=")) }
+                    else { a == b }
+        return .Bool(if op == "==" { equal } else { !equal })
+    }
+    if op == "<" || op == ">" || op == "<=" || op == ">=" {
+        if a is .Null || b is .Null { return .Bool(false) }
+        let order = if a is .Date || b is .Date { cmp_number(date_ms(a)?.to_f64(), date_ms(b)?.to_f64()) }
+                    else { compare(a, b) }
+        return .Bool(match op {
+            "<" => order is .Less
+            ">" => order is .Greater
+            "<=" => !(order is .Greater)
+            _ => !(order is .Less)
+        })
+    }
+    if (op == "+" || op == "-") && a is .Date(ms) {
+        if b is .Date(end) && op == "-" { return .Duration(ms.to_f64() - end.to_f64()) }
+        return shift_date(ms, b, op == "-")?
+    }
+    if op == "+" && (a is .Text | .Link || b is .Text | .Link) { return .Text("${show(a)}${show(b)}") }
+    if a is .Null || b is .Null { return .Null }
+    let x = numeric(a)?
+    let y = numeric(b)?
+    if y == 0.0 && (op == "/" || op == "%") { fail Error { message: "Division by zero" } }
+    let n = match op {
+        "+" => x + y
+        "-" => x - y
+        "*" => x * y
+        "/" => x / y
+        "%" => x - (x / y).trunc() * y
+        _ => fail Error { message: "Unsupported operator '$op'" }
+    }
+    if !n.is_finite() { fail Error { message: "Number outside supported range" } }
+    if a is .Duration && !(b is .Duration && op == "/") { .Duration(n) } else { .Num(n) }
+}
