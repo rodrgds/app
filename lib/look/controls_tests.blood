@@ -1,0 +1,72 @@
+namespace look
+
+@derive(Copy)
+priv enum Event { Open, Close, Toggle }
+
+@derive(Copy)
+priv struct Sample { open: bool = false, done: bool = false }
+
+priv fn draw_sample(s: Sample, mut v: ui.View<Event>) {
+    let p = dark()
+    v.stack("root", ui.Box.fill()) { mut v =>
+        v.col("side", ui.Box.fill()) { mut v =>
+            nav_row(mut v, "item", p, "book-open", "Notes", 2, true, .Open)
+            task_checkbox(mut v, "done", p, "Read notes", s.done, "P1", .Toggle)
+        }
+        if s.open {
+            modal(mut v, "modal", p, 400.0, .Close) { mut v =>
+                text_button(mut v, "button", p, "Save", .Primary, .Toggle)
+            }
+        }
+    }
+}
+
+priv fn handle_sample(mut s: Sample, move msg: Event, move cmds: ui.Cmds<Event>) -> ui.Cmds<Event> {
+    match msg {
+        .Open => s.open = true
+        .Close => s.open = false
+        .Toggle => s.done = !s.done
+    }
+    cmds
+}
+
+priv fn click(mut w: ui.Scene<Event>, mut s: Sample, x: f32, y: f32) {
+    w.input_with(mut s, .Down { x, y }, draw_sample, handle_sample)
+    w.input_with(mut s, .Up { x, y }, draw_sample, handle_sample)
+}
+
+test "indent stays clickable and the modal isolates underlying controls until dismissal" {
+    let w = ui.Scene.open<Event>(64, 640.0, 400.0)
+    w.prefer(.Instant)
+    let sh = ui.Window.headless(.Dark)
+    let text = ui.OutlineText {}
+    let s = Sample {}
+    let _ = w.step_with(s, mut sh, text, draw_sample)
+    let item = ui.key("root").child("side").child("item")
+    assert w.rect_of(item) == .Some(ui.Rect.new(0.0, 0.0, 640.0, 32.0))
+    click(mut w, mut s, 4.0, 16.0)
+    assert s.open
+    let _ = w.step_with(s, mut sh, text, draw_sample)
+    let card = ui.key("root").child("modal").child("frame").child("card")
+    let rect = w.rect_of(card) ?? ui.Rect.zero()
+    assert rect.w == 400.0 && rect.x == 120.0 && rect.y > 0.0 && rect.y < 100.0
+    click(mut w, mut s, rect.x + rect.w - 8.0, rect.y + 8.0)
+    assert s.open
+    click(mut w, mut s, 12.0, 44.0)
+    assert !s.open && !s.done
+    let _ = w.step_with(s, mut sh, text, draw_sample)
+    click(mut w, mut s, 12.0, 44.0)
+    assert s.done
+}
+
+test "a narrow modal preserves its gutters and Escape closes it" {
+    let w = ui.Scene.open<Event>(64, 320.0, 480.0)
+    let sh = ui.Window.headless(.Light)
+    let s = Sample { open: true }
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_sample)
+    let card = ui.key("root").child("modal").child("frame").child("card")
+    let rect = w.rect_of(card) ?? ui.Rect.zero()
+    assert rect.x == 16.0 && rect.w == 288.0
+    w.input_with(mut s, .Key { key: .Escape }, draw_sample, handle_sample)
+    assert !s.open
+}

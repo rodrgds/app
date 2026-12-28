@@ -1,0 +1,29 @@
+namespace look
+
+test "all Lucide paths fit a canvas at sidebar and display sizes without allocating" {
+    let c = ui.canvas.Ctx.new(ui.Rect.new(0.0, 0.0, 48.0, 48.0), 0)
+    let ink = dark().text
+    for name in ICON_NAMES {
+        for size in [16.0f32, 48.0f32] {
+            c.begin()
+            let before = std.perf.heap_allocs()
+            lucide(mut c, name, size / 24.0, ui.canvas.StrokeStyle { width: size / 12.0, ink, caps: ui.CAP_ROUND })
+            assert std.perf.heap_allocs() == before
+            assert c.len() > 0 && c.dropped() == 0
+        }
+    }
+}
+
+test "unknown icon uses the text document and check keeps both strokes" {
+    let c = ui.canvas.Ctx.new(ui.Rect.new(0.0, 0.0, 24.0, 24.0), 0)
+    let st = ui.canvas.StrokeStyle.plain(light().text)
+    lucide(mut c, "check", 1.0, st)
+    assert c.len() == 2
+    c.begin()
+    lucide(mut c, "file-text", 1.0, st)
+    let count = c.len()
+    assert count > 2
+    c.begin()
+    lucide(mut c, "unknown", 1.0, st)
+    assert c.len() == count
+}

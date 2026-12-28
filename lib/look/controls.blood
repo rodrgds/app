@@ -27,7 +27,7 @@ pub fn nav_row<M>(mut v: ui.View<M>, key: str, p: Palette, name: str, label: str
     v.row(key, ui.Box { h: .Fixed(ROW_HEIGHT), gap: 8.0, pad, align: .Center, style: st }) { mut v =>
         icon(mut v, "icon", name, ICON_PT, if active { p.accent } else { p.side_muted })
         let face = if active { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }
-        let text = v.style(ui.Style { color: .Some(p.text), font: ui.Font.sized(UI_PT, face) })
+        let text = v.style(ui.Style { color: .Some(p.text), font: ui.Font.sized(UI_PT, face), text_trim: .Cap })
         v.text_box("label", label, .Fill, .Fixed(ROW_HEIGHT), text)
     }
     v.on_click(move msg)
@@ -38,6 +38,7 @@ pub fn section_label<M>(mut v: ui.View<M>, key: str, p: Palette, label: str) {
     let st = v.style(ui.Style {
         color: .Some(p.side_muted)
         font: ui.Font.sized(12.0, ui.FACE_SEMIBOLD)
+        text_trim: .Cap
         pad: ui.Insets.xy(8.0, 0.0)
     })
     v.text_box(key, label, .Hug, .Fixed(ROW_HEIGHT), st)
@@ -70,6 +71,7 @@ pub fn text_button<M>(mut v: ui.View<M>, key: str, p: Palette, label: str, kind:
     let st = v.style(ui.Style {
         color: .Some(if kind is .Primary { p.bg } else { p.text })
         font: ui.Font.sized(UI_PT, ui.FACE_MEDIUM)
+        text_trim: .Cap
         pad: ui.Insets.xy(12.0, 0.0)
         ..base
     })
@@ -81,12 +83,13 @@ pub fn chip<M>(mut v: ui.View<M>, key: str, p: Palette, label: str, tint: Option
     let ink = tint ?? p.side_muted
     let st = v.style(ui.Style {
         bg: .Some(if tint.is_some() { p.bg.mix_srgb(ink, 0.12) } else { p.raised })
-        color: .Some(ink)
         radius: 5.0
         pad: ui.Insets.xy(7.0, 0.0)
-        font: ui.Font.sized(12.0, ui.FACE_MEDIUM)
     })
-    v.text_box(key, label, .Hug, .Fixed(22.0), st)
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(22.0), align: .Center, style: st }) { mut v =>
+        let text = v.style(ui.Style { color: .Some(ink), font: ui.Font.sized(12.0, ui.FACE_MEDIUM) })
+        v.text("text", label, text)
+    }
 }
 
 pub fn shortcut<M>(mut v: ui.View<M>, key: str, p: Palette, keys: str) {
