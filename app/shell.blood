@@ -5,6 +5,9 @@ pub enum Msg {
     Side(side.Msg)
     Edit(edit.Msg)
     Board(board.Msg)
+    Find(find.Msg)
+    /// Nothing happened, but pending focus should be given.
+    Settle
     Run(Command)
     PickTab(u64)
     CloseTab(u64)
@@ -32,7 +35,16 @@ pub fn shell(s: State, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
 pub fn draw(s: State, mut v: ui.View<Msg>) {
     let p = s.palette()
     let root = v.style(ui.Style { bg: .Some(p.bg) })
-    v.row("root", ui.Box { h: .Fill, style: root }) { mut v =>
+    v.stack("window", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
+        page(s, p, mut v)
+        find.draw(s.find, p, mut v) { move m => Msg.Find(move m) }
+    }
+    for c in commands() { v.key(c.key, c.mods, .Run(c.cmd)) }
+    for i in 0..9 { v.key(.Char { ch: '1' + i.to_u32() }, ui.Mods { cmd: true }, .PickTab(i)) }
+}
+
+fn page(s: State, p: look.Palette, mut v: ui.View<Msg>) {
+    v.row("root", ui.Box.fill()) { mut v =>
         side.draw(s.side, p, mut v) { move m => Msg.Side(move m) }
         v.col("main", ui.Box.fill()) { mut v =>
             tabs(s, p, mut v)
@@ -52,8 +64,6 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             }
         }
     }
-    for c in commands() { v.key(c.key, c.mods, .Run(c.cmd)) }
-    for i in 0..9 { v.key(.Char { ch: '1' + i.to_u32() }, ui.Mods { cmd: true }, .PickTab(i)) }
 }
 
 fn tabs(s: State, p: look.Palette, mut v: ui.View<Msg>) {
@@ -123,6 +133,18 @@ fn blank(heading: str, hint: str, p: look.Palette, mut v: ui.View<Msg>) {
 
 pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
     needs { std.sys.Fs, std.sys.Clock, std.sys.Process, ui.WindowHost } {
+    let searching = !(s.find.mode is .Closed)
+    handle(mut s, move msg, mut cmds)
+    if !(s.find.mode is .Closed) {
+        if !searching { cmds.focus(find.field_id(ui.key("window"))) }
+    } else if s.refocus || searching {
+        s.refocus = false
+        if s.current() is .Some { cmds.focus(ui.key("window").child("root").child("main").child("editor")) }
+    }
+}
+
+fn handle(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, ui.WindowHost } {
     match move msg {
         .Side(m) => {
             let width = s.page_width()
@@ -155,6 +177,19 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
                 }
             }
         }
+        .Find(m) => {
+            let out: Vec<find.Action> = []
+            find.on(mut s.find, s.index, move m, mut out)
+            for a in out {
+                match a {
+                    .OpenNote { path, line, new_tab } => s.show_line(path, line, new_tab)
+                    .Create(name) => s.open_or_create("notes/${name.trim()}.md")
+                    .Run(i) => run(mut s, commands()[i].cmd)
+                    .Close => {}
+                }
+            }
+        }
+        .Settle => {}
         .Run(cmd) => run(mut s, cmd)
         .PickTab(i) => s.pick_tab(i)
         .CloseTab(i) => s.close_tab(i)

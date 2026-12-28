@@ -7,6 +7,8 @@ pub const TASKS: str = "Planner.planner"
 
 @derive(Copy, Eq)
 pub enum Command {
+    Switch
+    Palette
     Tasks
     Today
     NewNote
@@ -25,6 +27,8 @@ pub fn commands() -> Vec<Entry> {
     let cmd = ui.Mods { cmd: true }
     let shift = ui.Mods { cmd: true, shift: true }
     [
+        Entry { cmd: .Switch, name: "Go to note", key: .Char { ch: 'p' }, mods: cmd }
+        Entry { cmd: .Palette, name: "Run a command", key: .Char { ch: 'p' }, mods: shift }
         Entry { cmd: .Tasks, name: "Open tasks", key: .Char { ch: 't' }, mods: shift }
         Entry { cmd: .Today, name: "Open today's note", key: .Char { ch: 'd' }, mods: cmd }
         Entry { cmd: .NewNote, name: "New note", key: .Char { ch: 'n' }, mods: cmd }
@@ -40,6 +44,12 @@ pub fn commands() -> Vec<Entry> {
 
 pub fn run(mut s: State, cmd: Command) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
     match cmd {
+        .Switch => find.quick(mut s.find, s.index, s.recent.view_of())
+        .Palette => {
+            let list: Vec<find.Command> = []
+            for e in commands() { list.push(find.Command { index: list.len(), title: e.name.clone(), shortcut: keys(e) }) }
+            find.palette(mut s.find, s.index, list.view_of())
+        }
         .Tasks => s.show(.View(TASKS), false)
         .Today => s.open_or_create("daily/${s.side.calendar.today}.md")
         .NewNote => new_note(mut s, "inbox")
@@ -51,6 +61,13 @@ pub fn run(mut s: State, cmd: Command) needs { std.sys.Fs, std.sys.Clock, ui.Win
         .ToggleTheme => s.dark = !s.dark
         .Save => { let _ = s.save_all() }
     }
+}
+
+/// A shortcut as macOS writes it, like ⇧⌘P.
+fn keys(e: Entry) -> str {
+    let out = if e.mods.shift { "⇧⌘" } else { "⌘" }
+    if e.key is .Char { ch } { out.push_char(std.text.Char(if ch >= 'a' && ch <= 'z' { ch - 32 } else { ch })) }
+    out
 }
 
 /// Which page shows a file.

@@ -1,0 +1,61 @@
+/// The whole window, driven by input events without a screen.
+namespace app
+
+/// Messages are queued by the scene and handled outside it, where files can be reached.
+struct Rig { s: State, queue: Vec<Msg> = [], w: ui.Scene<Msg>, sh: ui.FakeShell = ui.FakeShell {} }
+
+fn paint(s: State, mut v: ui.View<Msg>) { draw(s, mut v) }
+
+fn rig(move s: State) -> Rig {
+    let r = Rig { s: move s, w: ui.Scene.open<Msg>(256, 1000.0, 700.0) }
+    let _ = r.w.step_with(r.s, mut r.sh, ui.OutlineText {}, paint)
+    r
+}
+
+fn send(mut r: Rig, ev: ui.Input) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, ui.WindowHost } {
+    let got: Vec<Msg> = []
+    let s = r.s
+    r.w.input_with(mut got, ev, { _g, mut v => draw(s, mut v) }, { mut g, move m, move cmds => g.push(move m); move cmds })
+    let cmds = ui.Cmds.new<Msg>()
+    for m in got { on(mut r.s, m.clone(), mut cmds) }
+    let focus: Option<ui.Id> = .None
+    r.w.invalidate()
+    cmds.drain { move e => if move e is .Focus { key } { focus = .Some(key) } }
+    let _ = r.w.step_with(r.s, mut r.sh, ui.OutlineText {}, paint)
+    if focus is .Some(id) { send(mut r, .Focus { id }) }
+}
+
+fn key(mut r: Rig, ch: u32, shift: bool = false) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, ui.WindowHost } {
+    send(mut r, .Key { key: .Char { ch }, mods: ui.Mods { cmd: true, shift } })
+}
+
+test "a new note takes typing without a click, and Cmd+S saves it" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let t = std.r#test.TempDir.with_prefix("rgo-app")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let r = rig(fixture(t.path())?)
+        key(mut r, 'n')
+        assert r.s.tabs[r.s.at].page == Page.Note("inbox/Untitled.md")
+        send(mut r, .Commit { text: "Olá" })
+        send(mut r, .Key { key: .Enter })
+        send(mut r, .Commit { text: "- [ ] x" })
+        send(mut r, .Key { key: .Enter })
+        assert r.s.notes[0].e.doc.text() == "Olá\n- [ ] x\n- [ ] "
+        key(mut r, 's')
+        assert vault.read(r.s.root, "inbox/Untitled.md")?.text == "Olá\n- [ ] x\n- [ ] "
+    }
+}
+
+test "Cmd+P finds a note, opens it and gives the keyboard back" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let t = std.r#test.TempDir.with_prefix("rgo-app")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let r = rig(fixture(t.path())?)
+        key(mut r, 'p')
+        send(mut r, .Commit { text: "b" })
+        send(mut r, .Key { key: .Enter })
+        assert r.s.tabs[r.s.at].page == Page.Note("notes/B.md")
+        send(mut r, .Commit { text: "!" })
+        assert r.s.notes[0].e.doc.text() == "!old\n"
+    }
+}

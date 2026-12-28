@@ -43,6 +43,11 @@ pub struct State {
     pub last_image: u32 = 0
     /// Read when the Tasks page first opens, then kept in step with the files.
     pub planner: Option<Planner> = .None
+    pub find: find.State
+    /// Notes in the order they were last shown, newest first.
+    pub recent: Vec<str> = []
+    /// The keyboard should go back to the page once this message is handled.
+    pub refocus: bool = false
 }
 
 pub const BAR: f32 = 38.0
@@ -180,6 +185,14 @@ pub fn State.show(mut s: State, move page: Page, new_tab: bool) needs { std.sys.
     s.arrive()
 }
 
+/// Show a file, scrolled to a line when one was asked for.
+pub fn State.show_line(mut s: State, path: str, line: u64, new_tab: bool) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
+    s.show(page_for(path), new_tab)
+    if line == 0 || s.host == 0 { return }
+    let .Some(i) = s.current() else { return }
+    provide { edit.Metrics.Host(s.host) } { s.notes[i].e.scroll_to_line(line) }
+}
+
 /// The current tab changed.
 fn State.arrive(mut s: State) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
     s.side.active = match s.tabs[s.at].page { .Note(p) => p.clone(), .View(p) => p.clone(), .Empty => "" }
@@ -187,6 +200,12 @@ fn State.arrive(mut s: State) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost }
         s.side.calendar.selected = .Some(d)
         s.side.calendar.anchor = d
     } else { s.side.calendar.selected = .None }
+    s.refocus = true
+    if s.tabs[s.at].page is .Note(path) {
+        s.recent.retain { r => r != path }
+        s.recent.insert(0, path.clone()) ?? return
+        s.recent.truncate(50)
+    }
     for i in 0..s.notes.len() { s.notes[i].e.focused = false }
     if s.current() is .Some(i) { s.notes[i].e.focused = true; s.notes[i].e.blink = true }
     s.prune()
