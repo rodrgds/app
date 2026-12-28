@@ -1,3 +1,29 @@
 namespace side
 
 pub const VERSION: u8 = 0
+
+pub struct State {
+    pub width: f32 = 278.0
+    pub collapsed: bool = false
+    pub active: str = ""
+    pub calendar: Calendar
+    pub rows: Vec<Row> = []
+    priv config: Config
+    priv tree: Map<str, Vec<Child>> = Map.new()
+    priv folders: Set<str> = Set.new()
+    priv expanded: Set<str> = Set.new()
+    priv views: Map<str, str> = Map.new()
+}
+
+pub fn new(index: vault.Index, move config: Config, today: std.time.Date) -> State {
+    let s = State { config, calendar: Calendar { today, anchor: today } }
+    s.views.insert("Planner.planner", "Tasks")
+    for path in s.config.expanded_folders { let _ = s.expanded.insert(path.clone()) }
+    set_index(mut s, index)
+    s
+}
+
+pub fn register_view(mut s: State, path: str, name: str) {
+    s.views.insert(path.clone(), name.clone())
+    rebuild(mut s)
+}

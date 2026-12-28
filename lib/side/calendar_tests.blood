@@ -1,0 +1,19 @@
+namespace side
+
+test "week 53 spans New Year before the first Monday of 2027" {
+    let mon = std.time.Date { year: 2026, month: 12, day: 28 }
+    let c = Calendar { today: mon, anchor: std.time.add_days(mon, 4) }
+    assert start(c) == mon
+    assert weeks(c) == 2
+    assert iso_week(std.time.add_days(mon, -1)) == 52
+    for i in 0..7 { assert iso_week(std.time.add_days(mon, i.to_i64())) == 53 }
+    assert iso_week(std.time.add_days(mon, 7)) == 1
+    page(mut c, 1)
+    assert std.time.format_date(start(c)) == "2027-01-11"
+    c.expanded = true
+    assert weeks(c) == 5
+    assert start(c) == mon
+    page(mut c, -1)
+    assert std.time.format_date(start(c)) == "2026-11-30"
+    assert weeks(c) == 5
+}

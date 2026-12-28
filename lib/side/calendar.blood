@@ -1,0 +1,51 @@
+namespace side
+
+pub struct Calendar {
+    pub today: std.time.Date
+    pub anchor: std.time.Date
+    pub selected: Option<std.time.Date> = .None
+    pub days: Set<std.time.Date> = Set.new()
+    pub expanded: bool = false
+}
+
+priv fn monday_offset(d: std.time.Date) -> i64 {
+    match std.time.weekday(d) {
+        .Mon => 0
+        .Tue => 1
+        .Wed => 2
+        .Thu => 3
+        .Fri => 4
+        .Sat => 5
+        .Sun => 6
+    }
+}
+
+/// The Thursday of each ISO week belongs to its ISO year.
+pub fn iso_week(d: std.time.Date) -> u64 {
+    let thu = std.time.add_days(d, 3 - monday_offset(d))
+    let jan = std.time.Date { year: thu.year, month: 1, day: 1 }
+    1 + (std.time.days_from_civil(thu) - std.time.days_from_civil(jan)).to_u64() / 7
+}
+
+priv fn first(d: std.time.Date) -> std.time.Date {
+    std.time.Date { day: 1, ..d }
+}
+
+priv fn start(c: Calendar) -> std.time.Date {
+    let d = if c.expanded { first(c.anchor) } else { c.anchor }
+    std.time.add_days(d, -monday_offset(d))
+}
+
+priv fn weeks(c: Calendar) -> u64 {
+    if !c.expanded { return 2 }
+    let count = std.time.days_in_month(c.anchor.year, c.anchor.month)
+    (monday_offset(first(c.anchor)).to_u64() + count.to_u64() + 6) / 7
+}
+
+priv fn page(mut c: Calendar, step: i64) {
+    c.anchor = if c.expanded {
+        std.time.add_months(first(c.anchor), step)
+    } else {
+        std.time.add_days(c.anchor, step * 14)
+    }
+}

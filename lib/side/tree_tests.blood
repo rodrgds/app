@@ -1,0 +1,64 @@
+namespace side
+
+priv fn file(path: str) -> vault.Entry {
+    vault.Entry {
+        path: path.clone(), name: basename(path, true), folder: std.path.parent(path) ?? ""
+        ext: std.path.extension(path) ?? "", size: 0, mtime_ms: 0, ctime_ms: 0
+        props: [], tags: [], aliases: [], links: [], headings: []
+    }
+}
+
+priv fn sample() -> State fails { std.json.Bad } {
+    let config = parse("""
+        {"modules":{"navigation":{
+          "sections":[
+            {"id":"f","name":"Favorites","items":["Planner.planner","Inbox.base","Inbox.base",""]},
+            {"id":"p","name":"Personal","items":["Notes"]},
+            {"id":"s","name":"Site","items":["Posts"],"collapsed":true}
+          ],
+          "expandedFolders":["Notes","Notes/Zoo"],
+          "itemLabels":{"Notes":"My notes"},
+          "itemIcons":{"Inbox.base":"book-open"},
+          "hiddenPatterns":["*.tmp", "Notes/?x.*"]
+        },"unrelated":{}}}
+        """)?
+    let index = vault.Index {
+        root: "", folders: ["Notes","Notes/Zoo","Posts"],
+        entries: [
+            file("Notes/10.md"), file("Notes/2.md"), file("Notes/Zoo/entry.md")
+            file("Notes/àx.md"), file("Notes/no.TMP"), file("Posts/post.md")
+        ]
+    }
+    new(index, move config, std.time.Date { year: 2026, month: 12, day: 28 })
+}
+
+test "pins retain order, folders sort first and nested rows respect globs" {
+    let s = sample()?
+    assert s.rows.len() == 10
+    assert s.rows[1].target == .View("Tasks")
+    assert s.rows[2].target == .Base
+    assert s.rows[2].icon == "book-open"
+    assert s.rows[4].label == "My notes"
+    assert s.rows[5].target == .Folder
+    assert s.rows[6].depth == 2 && s.rows[6].label == "entry"
+    assert s.rows[7].label == "2" && s.rows[8].label == "10"
+    assert !s.rows[9].expanded
+    toggle(mut s, 4)
+    assert s.rows.len() == 6
+    toggle(mut s, 4)
+    assert s.rows[6].path == "Notes/Zoo/entry.md"
+    toggle(mut s, 3)
+    assert s.rows.len() == 5
+    toggle(mut s, 4)
+    assert s.rows[5].path == "Posts"
+}
+
+test "config defaults, extension settings and registered views" {
+    let s = sample()?
+    let config = parse(r#"{"modules":{"navigation":{"hideExtensions":false,"sections":[{"name":"Tools","items":["A.md","Plan"]}]}}}"#)?
+    set_config(mut s, move config)
+    assert s.rows[1].label == "A.md"
+    register_view(mut s, "Plan", "Goals")
+    assert s.rows[2].target == .View("Goals")
+    assert (try parse("{}")).is_err()
+}
