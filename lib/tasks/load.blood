@@ -1,0 +1,201 @@
+namespace tasks
+
+priv const INDEX: str = "_setup/tasks.json"
+priv const INBOX: str = "inbox/Tasks.md"
+priv const SETTINGS: str = ".obsidian/plugins/belki-today/data.json"
+priv const EVENTS: str = "_setup/Calendar/events.json"
+
+priv struct Row {
+    priv task: Task
+    priv raw: str
+    priv pinned: bool
+    priv placeholder: bool
+}
+
+priv struct Snapshot {
+    priv notes: Map<str, str> = Map.new()
+    priv index: Map<str, std.json.Value> = Map.new()
+    priv meta: Map<str, std.json.Value> = Map.new()
+    priv slots: Map<str, std.json.Value> = Map.new()
+    priv rows: Map<str, Row> = Map.new()
+    priv store: Store = Store {}
+}
+
+priv fn valid_date(date: str) -> bool {
+    date.len() == 10 && (try std.time.parse_date(date)).is_ok()
+}
+
+priv fn path_for(due: str) -> str {
+    if due == "" { INBOX } else { "daily/$due.md" }
+}
+
+priv fn project_name(raw: str) -> str {
+    let name = raw.trim()
+    let i: u64 = 0
+    while i < name.len() && name.byte(i) == '>' { i += 1 }
+    let project = name[i..].trim()
+    if project.lower() == "inbox" { "" } else { project }
+}
+
+priv fn field(v: std.json.Value, key: str) -> str {
+    if v.get_view(key) is .Some(x) { return x.as_str() ?? "" }
+    ""
+}
+
+priv fn number(v: std.json.Value, key: str, fallback: u64) -> u64 {
+    if v.get_view(key) is .Some(x) { return x.as_u64() ?? fallback }
+    fallback
+}
+
+priv fn strings(v: std.json.Value, key: str) -> Vec<str> {
+    if v.get_view(key) is .Some(x) { return std.json.decode<Vec<str>>(x.encode()) ?? [] }
+    []
+}
+
+priv fn object(text: str) -> Map<str, std.json.Value> fails { Error } {
+    std.json.decode<Map<str, std.json.Value>>(text) catch { _ => fail .Invalid(INDEX) }
+}
+
+priv fn read_index(mut s: Snapshot, text: str) fails { Error } {
+    let empty = r#"{"version":1,"byId":{},"slots":{}}"#
+    s.index = object(if text.trim() == "" { empty } else { text })?
+    if (s.index.get("version") ?? .Null).as_u64() != .Some(1) { fail .Invalid(INDEX) }
+    s.meta = object((s.index.get("byId") ?? .Null).encode())?
+    s.slots = object((s.index.get("slots") ?? .Null).encode())?
+}
+
+priv fn read_repeat(v: std.json.Value) -> Repeat {
+    let days = std.json.decode<Vec<u64>>((v.get("weekdays") ?? .Null).encode()) ?? []
+    if days.is_empty() && number(v, "weekday", 7) < 7 { days.push(number(v, "weekday", 7)) }
+    let mode = field(v, "mode")
+    let ends = field(v, "ends")
+    Repeat {
+        frequency: field(v, "frequency"), interval: std.num.max(1, number(v, "interval", 1)),
+        mode: if mode == "" { "scheduledDate" } else { mode },
+        weekdays: days, day_of_month: number(v, "dayOfMonth", 0), month: number(v, "month", 0),
+        ends: if ends == "" { "never" } else { ends.clone() },
+        ends_date: field(v, "endsDate"), ends_count: number(v, "endsCount", if ends == "afterOccurrences" { 1 } else { 0 })
+    }
+}
+
+priv fn merge_meta(mut task: Task, v: std.json.Value) {
+    if field(v, "created") != "" { task.created = field(v, "created") }
+    if field(v, "priority") != "" { task.priority = field(v, "priority") }
+    task.order = number(v, "order", task.order)
+    task.project = project_name(field(v, "project"))
+    task.deadline = field(v, "deadline")
+    task.description = field(v, "description")
+    task.parent_id = field(v, "parentId")
+    task.attachments = strings(v, "attachments")
+    task.completed_occurrences = strings(v, "completedOccurrences")
+    if task.completed && field(v, "completedDate") != "" { task.completed_date = field(v, "completedDate") }
+    if v.get_view("repeat") is .Some(r) && r.is_object() { task.repeat = .Some(read_repeat(r)) }
+    if v.get_view("dayOrder") is .Some(day) && field(day, "date") == task.due {
+        task.day_rank = number(day, "rank", 0)
+    }
+}
+
+priv fn scan_note(mut s: Snapshot, path: str, text: str, due: str, today: str) {
+    let scan = Scan {}
+    let lines = text.split("\n")
+    for i in 0..lines.len() {
+        let raw = lines[i].strip_suffix("\r") ?? lines[i].clone()
+        if !visible(mut scan, raw, i, false) { continue }
+        let .Some(task) = parse_line(raw) else { continue }
+        if task.completed && task.id.starts_with("setup-done-") { continue }
+        let pinned = task.id != ""
+        if !pinned { task.id = line_key(path, task.title) }
+        if s.rows.contains(task.id) {
+            let base = line_key(path, raw)
+            task.id = base.clone()
+            let n: u64 = 1
+            while s.rows.contains(task.id) {
+                task.id = "$base-$n"
+                n += 1
+            }
+        }
+        task.created = if due == "" { today.clone() } else { due.clone() }
+        task.due = due.clone()
+        task.line = i
+        task.source_path = path.clone()
+        task.order = s.rows.len()
+        if task.completed { task.completed_date = task.created.clone() }
+        if s.meta.get_view(task.id) is .Some(meta) { merge_meta(mut task, meta) }
+        let placeholder = !pinned && !task.completed && task.labels.is_empty() && s.slots.contains(task.id)
+        if !placeholder { s.store.tasks.push(task.clone()) }
+        let id = task.id.clone()
+        s.rows.insert(move id, Row { task, raw, pinned, placeholder })
+    }
+}
+
+priv fn read_file(root: str, path: str) -> Option<str> needs { std.sys.Fs } fails { Error } {
+    let full = std.path.join(root, path)
+    if !(std.sys.Fs.exists(full) catch { _ => fail .Io(path.clone()) }) { return .None }
+    let text = std.sys.Fs.read_text(full) catch { _ => fail .Io(path.clone()) }
+    .Some(text)
+}
+
+priv fn names(root: str, folder: str) -> Vec<str> needs { std.sys.Fs } fails { Error } {
+    let full = std.path.join(root, folder)
+    if !(std.sys.Fs.exists(full) catch { _ => fail .Io(folder.clone()) }) { return [] }
+    let entries = std.sys.Fs.list(full) catch { _ => fail .Io(folder.clone()) }
+    let files: Vec<str> = []
+    for entry in entries {
+        if entry.kind is .File && entry.name.ends_with(".md") {
+            files.push(entry.name.strip_suffix(".md") ?? "")
+        }
+    }
+    files.sort()
+    files
+}
+
+priv fn read_settings(mut s: Store, raw: str) {
+    let data = std.json.Value.parse(raw) ?? .Null
+    let v = data.get("settings") ?? data
+    s.projects = strings(v, "projectRegistry")
+    s.labels = strings(v, "labelRegistry")
+    s.archived_projects = strings(v, "archivedProjects")
+    s.project_colors = std.json.decode<Map<str, str>>((v.get("projectColors") ?? .Null).encode()) ?? Map.new()
+    s.project_icons = std.json.decode<Map<str, str>>((v.get("projectIcons") ?? .Null).encode()) ?? Map.new()
+    s.label_colors = std.json.decode<Map<str, str>>((v.get("labelColors") ?? .Null).encode()) ?? Map.new()
+    if field(v, "sortMode") != "" { s.sort_mode = field(v, "sortMode") }
+    for task in s.tasks {
+        if task.project != "" && !s.projects.contains(task.project) { s.projects.push(task.project.clone()) }
+        for label in task.labels { add_label(mut s.labels, label) }
+    }
+}
+
+priv fn snapshot(root: str, today: str) -> Snapshot needs { std.sys.Fs } fails { Error } {
+    if !valid_date(today) { fail .Invalid(today.clone()) }
+    let s = Snapshot {}
+    let index = read_file(root, INDEX)?
+    read_index(mut s, index.clone() ?? "")?
+    if index is .Some(raw) { s.notes.insert(INDEX.clone(), raw.clone()) }
+    let days = names(root, "daily")?
+    days.push("")
+    for due in days {
+        if due != "" && !valid_date(due) { continue }
+        let path = path_for(due)
+        if read_file(root, path)? is .Some(text) {
+            scan_note(mut s, path, text, due, today)
+            s.notes.insert(move path, text.clone())
+        }
+    }
+    read_settings(mut s.store, read_file(root, SETTINGS)? ?? "")
+    s
+}
+
+priv fn valid_quarter(q: str) -> bool {
+    q.len() == 7 && q.byte(4) == '-' && q.byte(5) == 'Q' && q.byte(6) >= '1' && q.byte(6) <= '4' && digits(q[0..4])
+}
+
+pub fn load(root: str, today: str) -> Store needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    let s = snapshot(root, today)?
+    for q in names(root, "quarters")? {
+        if !valid_quarter(q) { continue }
+        let path = "quarters/$q.md"
+        if read_file(root, path)? is .Some(raw) { read_goals(mut s.store, path, raw) }
+    }
+    if read_file(root, EVENTS)? is .Some(raw) { s.store.events = calendar(raw) ?? [] }
+    s.store
+}

@@ -1,3 +1,186 @@
+/// Public data uses local YYYY-MM-DD dates and "" for absent strings.
+/// Line numbers and byte offsets are zero-based. Day ranks start at one.
 namespace tasks
 
 pub const VERSION: u8 = 0
+
+pub enum Error {
+    Io(str)
+    Invalid(str)
+    Changed(str)
+    Missing(str)
+    Rollback(str)
+}
+
+@derive(Eq)
+pub struct Repeat {
+    pub frequency: str = "daily"
+    pub interval: u64 = 1
+    pub mode: str = "scheduledDate"
+    /// Sunday = 0. Multi-day weeks begin on Monday.
+    pub weekdays: Vec<u64> = []
+    pub day_of_month: u64 = 0
+    pub month: u64 = 0
+    pub ends: str = "never"
+    pub ends_date: str = ""
+    pub ends_count: u64 = 0
+}
+
+@derive(Eq)
+pub struct Task {
+    pub id: str = ""
+    pub title: str = ""
+    pub completed: bool = false
+    pub completed_date: str = ""
+    pub created: str = ""
+    pub due: str = ""
+    pub deadline: str = ""
+    pub project: str = ""
+    pub priority: str = "P4"
+    pub description: str = ""
+    pub labels: Vec<str> = []
+    pub attachments: Vec<str> = []
+    pub repeat: Option<Repeat> = .None
+    pub completed_occurrences: Vec<str> = []
+    pub parent_id: str = ""
+    pub order: u64 = 0
+    pub day_rank: u64 = 0
+    pub source_path: str = ""
+    pub line: u64 = 0
+}
+
+pub struct Goal {
+    pub quarter: str
+    pub text: str
+    pub done: bool
+    pub source_path: str
+    pub line: u64
+}
+
+pub struct Event {
+    pub title: str
+    pub start: str
+    pub end: str
+    pub all_day: bool
+    pub date: str
+    pub end_date: str
+    pub start_time: str
+    pub end_time: str
+    pub calendar_name: str
+    pub calendar_color: str = ""
+    pub join_url: str = ""
+    pub google_ref: str = ""
+}
+
+pub struct Store {
+    pub tasks: Vec<Task> = []
+    pub goals: Vec<Goal> = []
+    pub events: Vec<Event> = []
+    pub projects: Vec<str> = []
+    pub labels: Vec<str> = []
+    pub archived_projects: Vec<str> = []
+    pub project_colors: Map<str, str> = Map.new()
+    pub project_icons: Map<str, str> = Map.new()
+    pub label_colors: Map<str, str> = Map.new()
+    pub sort_mode: str = "smart"
+}
+
+priv fn optional_date(a: str, b: str) -> Ordering {
+    a.is_empty().cmp(b.is_empty()).then(a.cmp(b))
+}
+
+priv fn priority(value: str) -> u64 {
+    match value {
+        "P1" => 1
+        "P2" => 2
+        "P3" => 3
+        _ => 4
+    }
+}
+
+priv fn display(project: str) -> str {
+    if project == "" { "Inbox" } else { project.clone() }
+}
+
+priv fn compare(a: Task, b: Task, mode: str) -> Ordering {
+    let order = a.order.cmp(b.order)
+    let due = optional_date(a.due, b.due)
+    let deadline = optional_date(a.deadline, b.deadline)
+    let ranked = priority(a.priority).cmp(priority(b.priority)).then(deadline).then(due)
+    let smart = ranked.then(optional_date(a.created, b.created)).then(order)
+    match mode {
+        "due" => due.then(order)
+        "deadline" => deadline.then(order)
+        "created" => optional_date(b.created, a.created).then(order)
+        "priority" => ranked.then(order)
+        "project" => display(a.project).lower().cmp(display(b.project).lower()).then(smart)
+        "alphabetical" => a.title.lower().cmp(b.title.lower()).then(order)
+        _ => smart
+    }
+}
+
+priv fn sorted(s: Store, move rows: Vec<Task>) -> Vec<Task> {
+    rows.sort_by { a, b => compare(a, b, s.sort_mode) }
+    rows
+}
+
+priv fn active(s: Store, t: Task) -> bool {
+    !t.completed && t.parent_id == "" && !s.archived_projects.contains(t.project)
+}
+
+pub fn overdue(s: Store, today: str) -> Vec<Task> {
+    sorted(s, s.tasks.filter { t => active(s, t) && t.due != "" && t.due < today })
+}
+
+/// Inclusive, sorted by day, then explicit day rank, then the board sort mode.
+pub fn range(s: Store, first: str, last: str) -> Vec<Task> {
+    let rows = s.tasks.filter { t => active(s, t) && t.due != "" && t.due >= first && t.due <= last }
+    rows.sort_by { a, b =>
+        let rank = (a.day_rank == 0).cmp(b.day_rank == 0).then(a.day_rank.cmp(b.day_rank))
+        a.due.cmp(b.due).then(rank).then(compare(a, b, s.sort_mode))
+    }
+    rows
+}
+
+pub fn by_day(s: Store, date: str) -> Vec<Task> { range(s, date, date) }
+
+pub fn by_project(s: Store, project: str) -> Vec<Task> {
+    sorted(s, s.tasks.filter { t => active(s, t) && t.project == project })
+}
+
+pub fn inbox(s: Store) -> Vec<Task> { by_project(s, "") }
+
+pub fn completed(s: Store) -> Vec<Task> {
+    sorted(s, s.tasks.filter { t => t.completed && !s.archived_projects.contains(t.project) })
+}
+
+pub fn completed_on(s: Store, date: str) -> Vec<Task> {
+    let rows = s.tasks.filter { t => date != "" && (t.completed_date == date || t.completed_occurrences.contains(date)) }
+    rows.sort_by { a, b => a.order.cmp(b.order) }
+    rows
+}
+
+pub fn subtasks(s: Store, id: str) -> Vec<Task> {
+    let rows = s.tasks.filter { t => id != "" && t.parent_id == id }
+    rows.sort_by { a, b => a.order.cmp(b.order) }
+    rows
+}
+
+pub fn search(s: Store, text: str) -> Vec<Task> {
+    let query = text.trim().lower()
+    if query == "" { return [] }
+    sorted(s, s.tasks.filter { t =>
+        let parts: Vec<str> = [t.title.clone(), t.description.clone(), display(t.project), std.text.join(t.labels, " ")]
+        std.text.join(parts.filter { x => x != "" }, " ").lower().contains(query)
+    })
+}
+
+pub fn events_on(s: Store, date: str) -> Vec<Event> {
+    s.events.filter { e =>
+        e.date == date || (e.all_day && date > e.date && date < e.end_date)
+    }
+}
+
+pub fn goals_for(s: Store, quarter: str) -> Vec<Goal> {
+    s.goals.filter { g => g.quarter == quarter }
+}

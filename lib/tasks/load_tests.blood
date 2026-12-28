@@ -1,0 +1,54 @@
+namespace tasks
+
+test "daily notes supply the date, title, labels and check state" {
+    let s = Snapshot {}
+    let raw = "---\ntags: [personal]\n- [ ] hidden\n---\n# Day\n~~~md\n- [ ] Example\n~~~\n<!--\n- [x] hidden\n-->\n- [ ] Finish [[A #B|C]] #study/math #Study/math ^a\n  - [ ] detail\n- [x] Log ^setup-done-y-1\n* [X] Fix #123 [spec #no](target) `#literal` #ação"
+    scan_note(mut s, "daily/2026-12-27.md", raw, "2026-12-27", "2026-12-28")
+    let rows = s.store.tasks
+    assert rows.len() == 2
+    assert rows[0].title == "Finish [[A #B|C]]"
+    assert rows[0].id == "a"
+    assert rows[0].labels.len() == 1 && rows[0].labels[0] == "study/math"
+    assert rows[1].title == "Fix #123 [spec #no](target) `#literal`"
+    assert rows[1].labels[0] == "ação"
+    assert rows[1].completed_date == "2026-12-27"
+}
+
+test "merge settings and metadata, honor day ranks and archived projects" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("tinta-tasks")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let root = temp.path()
+        for dir in ["daily", "inbox", "_setup", ".obsidian/plugins/belki-today", "quarters"] {
+            std.sys.Fs.make_dir_all("$root/$dir")?
+        }
+        std.sys.write_text("$root/daily/2026-12-27.md", "- [ ] A ^a\n- [ ] B ^b\n- [ ] C ^c\n- [x] D ^d\n- [ ] E ^e")?
+        std.sys.write_text("$root/inbox/Tasks.md", "- [ ] F #abc")?
+        std.sys.write_text("$root/quarters/2026-Q4.md", "---\r\n- [ ] hide\r\n---\r\n~~~md\r\n- [ ] hide\r\n~~~\r\n  * [X] Goal\r\n")?
+        std.sys.write_text("$root/$INDEX", r#"{"version":1,"slots":{},"byId":{"a":{"priority":"P1","project":"Work","description":"Draft"},"b":{"dayOrder":{"date":"2026-12-27","rank":1},"completedOccurrences":["2026-12-26"]},"c":{"parentId":"a"},"e":{"project":"Old"}}}"#)?
+        std.sys.write_text("$root/$SETTINGS", r#"{"settings":{"projectRegistry":["Work"],"archivedProjects":["Old"],"projectIcons":{"Work":"star"}}}"#)?
+        let s = load(root, "2026-12-28")?
+        assert s.tasks.len() == 6
+        assert s.projects[0] == "Work" && s.project_icons.get("Work")? == "star"
+        assert s.goals.len() == 1 && s.goals[0].done && s.goals[0].quarter == "2026-Q4"
+        assert subtasks(s, "a")[0].id == "c"
+        assert completed(s)[0].id == "d"
+        assert completed_on(s, "2026-12-26")[0].id == "b"
+        assert overdue(s, "2026-12-28").len() == 2
+        assert by_day(s, "2026-12-27")[0].id == "b"
+        assert by_project(s, "Work")[0].id == "a"
+        assert search(s, "dRAfT")[0].id == "a"
+        assert inbox(s).len() == 2
+    }
+}
+
+test "all day events span dates up to the exclusive end and only safe call links survive" {
+    provide { std.sys.Host } {
+        let events = calendar(r#"{"version":1,"day":"2026-12-27","events":[{"calendarName":"A","title":"Break","start":"2026-12-27","end":"2026-12-29","allDay":true,"joinUrl":"https://meet.google.com/abc-defg-hij?token=x"}]}"#)?
+        let s = Store { events }
+        assert events_on(s, "2026-12-28")[0].join_url == "https://meet.google.com/abc-defg-hij"
+        assert events_on(s, "2026-12-29").is_empty()
+        assert meeting_link("https://zoom.us@evil.example/j/123456") == ""
+        assert meeting_link("https://zoom.us/redirect") == ""
+    }
+}

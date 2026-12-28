@@ -1,0 +1,83 @@
+namespace tasks
+
+priv fn allowed(s: str, extra: str) -> bool {
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c > 127 || !std.text.is_ascii_alnum(c) && !extra.contains(s[i..i+1]) { return false }
+    }
+    s != ""
+}
+
+/// Synced calendar URLs can come from untrusted invites. Keep only direct call routes.
+priv fn meeting_link(url: str) -> str {
+    if !url.starts_with("https://") || url.len() > 4096 || url.contains("\\") { return "" }
+    for c in url.chars() { if c <= 32 { return "" } }
+    let base = url[8..].clone().split("?")[0].split("#")[0]
+    let path = (base.strip_suffix("/") ?? base).split("/")
+    if path.len() < 2 { return "" }
+    let host = path[0].lower()
+    if host == "meet.google.com" && path.len() == 2 {
+        let p = path[1].split("-")
+        if p.len() != 3 || p[0].len() != 3 || p[1].len() != 4 || p[2].len() != 3 { return "" }
+        let code = std.text.join(p, "")
+        for i in 0..code.len() { if !std.text.is_ascii_alpha(code.byte(i)) { return "" } }
+        return "https://$base"
+    }
+    let h = host.split(".")
+    if (h.len() == 2 || h.len() == 3 && allowed(h[0], "-")) &&
+        h[h.len()-2] == "zoom" && (host.ends_with(".us") || host.ends_with(".com")) && path.len() == 3 {
+        if path[1] == "j" && digits(path[2]) && path[2].len() >= 6 && path[2].len() <= 15 { return url.clone() }
+        if path[1] == "my" && allowed(path[2], "_.-") && path[2] != "." && path[2] != ".." { return url.clone() }
+    }
+    if host == "teams.microsoft.com" || host == "teams.live.com" {
+        if path.len() == 3 && path[1] == "meet" && digits(path[2]) { return url.clone() }
+        if path.len() == 5 && path[1] == "l" && path[2] == "meetup-join" && path[3] != "" && path[4] != "" &&
+            !base.contains("/.") && !base.lower().contains("%2e") { return url.clone() }
+    }
+    ""
+}
+
+priv fn stamp(text: str, all_day: bool) -> (str, str) needs { std.sys.Clock } fails { Error } {
+    if all_day && valid_date(text) { return (text.clone(), "") }
+    if all_day || !text.ends_with("Z") { fail .Invalid(EVENTS) }
+    let time = std.time.parse_rfc3339(text) catch { _ => fail .Invalid(EVENTS) }
+    let local = std.time.local(time) catch { _ => fail .Io(EVENTS) }
+    (std.time.format_date(local.date), std.time.format_civil(local, "%H:%M"))
+}
+
+priv fn calendar(raw: str) -> Vec<Event> needs { std.sys.Clock } fails { Error } {
+    if raw.len() > 2000000 { fail .Invalid(EVENTS) }
+    let data = std.json.Value.parse(raw) catch { _ => fail .Invalid(EVENTS) }
+    let rows = data.get("events") ?? .Null
+    if number(data, "version", 0) != 1 || !valid_date(field(data, "day")) || !rows.is_array() || rows.len() > 10000 {
+        fail .Invalid(EVENTS)
+    }
+    let events: Vec<Event> = []
+    let calendars: Vec<str> = []
+    for i in 0..rows.len() {
+        let .Some(row) = rows.at_view(i) else { fail .Invalid(EVENTS) }
+        let start = field(row, "start")
+        let end = field(row, "end")
+        let title = field(row, "title")
+        let calendar_name = field(row, "calendarName")
+        let .Some(all_day) = (row.get("allDay") ?? .Null).as_bool() else { fail .Invalid(EVENTS) }
+        if title.trim() == "" || !(row.get("calendarName") ?? .Null).is_str() { fail .Invalid(EVENTS) }
+        let (date, start_time) = stamp(start, all_day)?
+        let (end_date, end_time) = if end == "" { ("", "") } else { stamp(end, all_day)? }
+        let code = field(row, "googleRef")
+        if !calendars.contains(calendar_name) { calendars.push(calendar_name.clone()) }
+        events.push(Event {
+            title, start, end, all_day, date, end_date, start_time, end_time, calendar_name,
+            join_url: meeting_link(field(row, "joinUrl")),
+            google_ref: if code.len() >= 4 && code.len() <= 1500 && allowed(code, "+/_-") { code } else { "" }
+        })
+    }
+    calendars.sort()
+    let colors = ["#6992e7", "#dd9251", "#46ac96", "#b487dd", "#d06a92"]
+    for e in mut events {
+        let i = calendars.find_index { name => name == e.calendar_name } ?? 0
+        e.calendar_color = colors[i % 5].clone()
+    }
+    events.sort_by { a, b => a.date.cmp(b.date).then(a.start_time.cmp(b.start_time)).then(a.title.cmp(b.title)) }
+    events
+}
