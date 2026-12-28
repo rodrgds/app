@@ -68,8 +68,12 @@ priv fn load() -> side.State needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fa
     s
 }
 
-/// Run via the app's host grant with tools/pkg side run app.side_demo.main.
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, ui.WindowHost } {
-    let s = load() catch { _ => return 1 }
+/// Run via the app's host grant with tools/pkg app run app.side_demo.main.
+pub fn show() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, ui.WindowHost } {
+    let s = load() catch {
+        std.sys.IoError { .. } => { std.sys.Stdio.eprintln("Could not read the fixture vault."); return 1 }
+        std.Malformed { .. } => { std.sys.Stdio.eprintln("Invalid UTF-8 in the fixture."); return 1 }
+        std.json.Bad { .. } => { std.sys.Stdio.eprintln("Invalid navigation settings."); return 1 }
+    }
     ui.app.run("rgo-app Sidebar", 460.0, 900.0, move s, draw, on)
 }

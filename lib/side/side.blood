@@ -20,10 +20,10 @@ pub struct State {
 }
 
 pub fn new(index: vault.Index, move config: Config, today: std.time.Date) -> State {
-    let s = State { config, calendar: Calendar { today, anchor: today } }
-    s.views.insert("Planner.planner", "Tasks")
-    for path in s.config.expanded_folders { let _ = s.expanded.insert(path.clone()) }
+    let s = State { config: Config {}, calendar: Calendar { today, anchor: today } }
+    register_view(mut s, "Planner.planner", "Tasks")
     set_index(mut s, index)
+    set_config(mut s, move config)
     s
 }
 
