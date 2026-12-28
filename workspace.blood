@@ -1,7 +1,4 @@
 Workspace {
     members: ["app", "lib/*"]
     toolchain: "0.0.26"
-    grants: [
-        Grant { via: ["watch", "walk"], caps: [.Env, .Fs], allow_ffi: true }
-    ]
 }
