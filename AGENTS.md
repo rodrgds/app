@@ -64,7 +64,7 @@ The Blood checkout for reading source, READMEs and tests is `~/.cache/tinta/bloo
 tools/pkg NAME check        # one package, isolated from unfinished work in the others
 tools/pkg NAME lint
 tools/pkg NAME test
-tools/pkg NAME run NAME.demo.main
+tools/pkg app run app.NAME_demo.main
 blood check && blood test   # everything, before finishing
 blood build app.main -o build/rgo-app
 ```
