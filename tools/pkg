@@ -5,7 +5,7 @@
 #
 # A syntax error anywhere in a Blood workspace blocks every package. This builds a throwaway
 # workspace in build/pkg/NAME from the working copy of lib/NAME (or app) plus the committed version of
-# every other package. Edit the real files in lib/, never the generated ones.
+# every other package. WITH="vault side" also takes the working copy of those. Edit the real files in lib/, never the generated ones.
 set -eu
 name=$1
 verb=$2
@@ -16,6 +16,7 @@ if [ "$name" = app ]; then dir=app; else dir="lib/$name"; fi
 mkdir -p "$box/next"
 git -C "$root" archive HEAD workspace.blood package.lock assets app lib | tar -x -C "$box/next"
 rsync -a --delete "$root/$dir/" "$box/next/$dir/"
+for extra in ${WITH:-}; do rsync -a --delete "$root/lib/$extra/" "$box/next/lib/$extra/"; done
 mkdir -p "$box/ws"
 # Checksums keep timestamps stable, so blood's cache stays warm between runs. The lock file
 # is kept because it can differ from the committed one while a dependency is being added, until
