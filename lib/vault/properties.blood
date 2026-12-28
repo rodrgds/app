@@ -1,6 +1,7 @@
 namespace vault
 
 /// An ambiguous or malformed header is never rewritten.
+@derive(Copy)
 pub struct InvalidFrontmatter {}
 
 priv fn yaml_value(value: Value) -> str fails { InvalidFrontmatter } {

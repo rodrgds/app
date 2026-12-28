@@ -80,6 +80,21 @@ pub fn resolve(index: Index, source: str, target: str) -> Option<str> {
         if target.contains("#") && lookup(index, source).is_some() { return .Some(source.clone()) }
         return .None
     }
+    resolve_key(index, source, key)
+}
+
+/// Resolve a parsed destination with its original link syntax.
+pub fn resolve_link(index: Index, source: str, link: Link) -> Option<str> {
+    if link.target.is_empty() {
+        if !link.heading.is_empty() { return .Some(source.clone()) }
+        return .None
+    }
+    if link.target.starts_with("/") { return .None }
+    if link.markdown { return resolve_key(index, source, folded("./${link.target}")) }
+    resolve_key(index, source, folded(link.target))
+}
+
+priv fn resolve_key(index: Index, source: str, key: str) -> Option<str> {
     if key.starts_with("/") || key.contains(":") { return .None }
     if index.candidates.is_empty() {
         let ids: Vec<u64> = []
@@ -96,7 +111,7 @@ pub fn backlinks(index: Index, path: str) -> Vec<str> {
     for file in index.entries {
         if file.path == path { continue }
         for link in file.links {
-            if resolve(index, file.path, link.target) is .Some(to) && to == path {
+            if resolve_link(index, file.path, link) is .Some(to) && to == path {
                 result.push(file.path.clone())
                 break
             }

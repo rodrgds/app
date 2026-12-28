@@ -48,3 +48,17 @@ test "rename rewrites only resolved destination bytes, including moving folders 
         assert read(root, "Index.md")?.text.contains("[[Other]]")
     }
 }
+
+test "moving the linking note keeps Markdown destinations relative even with one matching filename" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("tinta")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let root = t.path()
+        let _ = create(root, "docs/n.md", "[pic](pic.png) [[pic.png]] [ref](sub/Other.md)")?
+        let _ = create(root, "docs/pic.png", "")?
+        let _ = create(root, "docs/sub/Other.md", "")?
+        let _ = create(root, "sub/Other.md", "")?
+        rename(root, "docs/n.md", "n.md")?
+        assert read(root, "n.md")?.text == "[pic](docs/pic.png) [[pic.png]] [ref](docs/sub/Other.md)"
+    }
+}

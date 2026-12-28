@@ -32,14 +32,15 @@ priv fn markdown_path(path: str, angle: bool) -> str {
 // the same spelling style (bare, relative, qualified, explicit extension).
 priv struct MoveTarget { old: str, dest: str }
 
-priv fn rewritten(after: Index, source: str, target: str, change: MoveTarget,
-    markdown: bool, angle: bool) -> str {
+priv fn rewritten(after: Index, source: str, link: Link, change: MoveTarget, angle: bool) -> str {
+    let target = link.target
+    let markdown = link.markdown
     let old = change.old
     let dest = change.dest
     let with_ext = std.text.lower(target).ends_with(".md")
     let explicit = target.starts_with("./") || target.starts_with("../")
     let path = if with_ext { dest.clone() } else { note_path(dest) }
-    let unchanged = resolve(after, source, target) == Option.Some(dest.clone())
+    let unchanged = resolve_link(after, source, link) == Option.Some(dest.clone())
     let changed_case = old != dest && folded(old) == folded(dest)
     if unchanged && (!changed_case || folded(leaf(note_path(target))) != folded(leaf(note_path(old)))) { return "" }
     if explicit || markdown {
@@ -71,13 +72,13 @@ priv fn plan_move(before: Index, after: Index, from: str, to: str) -> Vec<Change
         let text = ""
         for i in 0..spans.len() {
             let span = spans[i]
-            let target = parsed.links[i].target
-            if target == "" { continue }
-            let .Some(old) = resolve(before, file.path, target) else { continue }
+            let link: view Link = parsed.links[i]
+            if link.target == "" { continue }
+            let .Some(old) = resolve_link(before, file.path, link) else { continue }
             let dest = moved_path(old, from, to)
             if dest == old && source == file.path { continue }
             let angle = span.start > 0 && doc.text.byte(span.start - 1) == '<'
-            let replacement = rewritten(after, source, target, MoveTarget { old: old.clone(), dest: dest.clone() }, span.markdown, angle)
+            let replacement = rewritten(after, source, link, MoveTarget { old: old.clone(), dest: dest.clone() }, angle)
             if replacement == "" || replacement == doc.text[span.start..span.end] { continue }
             text.push(doc.text[cursor..span.start])
             text.push(replacement)

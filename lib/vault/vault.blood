@@ -17,7 +17,11 @@ pub struct Prop { pub name: str, pub value: vault.Value }
 
 /// One wikilink, embed or relative Markdown link. `target` has no alias and no `#heading`.
 @derive(Eq)
-pub struct Link { pub target: str, pub heading: str, pub embed: bool, pub line: u64 }
+pub struct Link {
+    pub target: str, pub heading: str, pub embed: bool, pub line: u64
+    /// Markdown paths are relative to the containing file.
+    pub markdown: bool = false
+}
 
 @derive(Eq)
 pub struct Heading { pub level: u8, pub text: str, pub line: u64 }

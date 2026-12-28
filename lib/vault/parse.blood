@@ -3,7 +3,7 @@ namespace vault
 // Keep the exact destination bytes separate from decoded Link values. Renaming
 // can then splice just the path, leaving delimiters, labels and fragments alone.
 @derive(Copy)
-priv struct Destination { start: u64, end: u64, markdown: bool }
+priv struct Destination { start: u64, end: u64 }
 
 priv fn decoded(s: str) -> str {
     let out = ""
@@ -39,8 +39,8 @@ priv fn add_link(mut item: Entry, mut spans: Vec<Destination>, s: str, from: u64
     let size = raw.len()
     let target: str = if markdown { decoded(raw) } else { move raw }
     let heading = if hash < to { s[hash + 1..to].trim() } else { "" }
-    item.links.push(Link { target: move target, heading: move heading, embed, line })
-    spans.push(Destination { start, end: start + size, markdown })
+    item.links.push(Link { target: move target, heading: move heading, embed, line, markdown })
+    spans.push(Destination { start, end: start + size })
 }
 
 priv fn markdown_link(mut item: Entry, mut spans: Vec<Destination>, s: str, at: u64,
