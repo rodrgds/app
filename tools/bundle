@@ -1,0 +1,35 @@
+#!/bin/sh
+# Build a release of rgo-app and wrap it as build/rgo-app.app. `tools/bundle install` also copies it
+# to ~/Applications.
+set -eu
+root=$(cd "$(dirname "$0")/.." && pwd)
+cd "$root"
+tools/pkg app build app.main --release
+app="$root/build/rgo-app.app/Contents"
+rm -rf "$root/build/rgo-app.app"
+mkdir -p "$app/MacOS" "$app/Resources"
+cp build/pkg/app/ws/out/app.main "$app/MacOS/rgo-app"
+cp assets/fonts/*.ttf "$app/Resources/"
+[ -f assets/icon.icns ] && cp assets/icon.icns "$app/Resources/icon.icns"
+cat > "$app/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleName</key><string>rgo-app</string>
+<key>CFBundleDisplayName</key><string>rgo-app</string>
+<key>CFBundleIdentifier</key><string>pt.rgo.app</string>
+<key>CFBundleExecutable</key><string>rgo-app</string>
+<key>CFBundleIconFile</key><string>icon</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleShortVersionString</key><string>0.1.0</string>
+<key>CFBundleVersion</key><string>$(git rev-list --count HEAD)</string>
+<key>LSMinimumSystemVersion</key><string>14.0</string>
+<key>NSHighResolutionCapable</key><true/>
+<key>ATSApplicationFontsPath</key><string>.</string>
+</dict></plist>
+PLIST
+codesign --force --sign - "$root/build/rgo-app.app"
+if [ "${1:-}" = install ]; then
+    mkdir -p ~/Applications
+    rsync -a --delete "$root/build/rgo-app.app" ~/Applications/
+fi

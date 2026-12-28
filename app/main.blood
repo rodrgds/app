@@ -55,8 +55,9 @@ pub fn main() -> u8 {
             }
             if frames > 2 && s.next_picture() { r.invalidate_all(); r.wake_now() }
             if !shot.is_empty() {
-                if frames < 20 { r.wake_now() }
                 if frames == 20 { r.with_window(ui.app.MAIN) { mut w => let _ = w.screenshot(shot) } }
+                if frames >= 24 { r.request_quit() }
+                r.wake_now()
             }
         }
         let _ = s.save_all()
