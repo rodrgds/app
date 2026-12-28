@@ -59,6 +59,7 @@ pub fn main() -> u8 {
                 let _ = r.send(mut s, ui.app.MAIN, .Settle, { mut s, move m, mut cmds => on(mut s, move m, mut cmds) })
                 r.wake_now()
             }
+            if s.find.pending { let _ = find.more(mut s.find, s.index); r.invalidate_all(); r.wake_now() }
             if frames > 2 && s.next_picture() { r.invalidate_all(); r.wake_now() }
             if frames == 4 {
                 for e in commands() {

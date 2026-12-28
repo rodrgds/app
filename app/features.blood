@@ -9,6 +9,7 @@ pub const TASKS: str = "Planner.planner"
 pub enum Command {
     Switch
     Palette
+    Search
     Tasks
     Today
     NewNote
@@ -29,6 +30,7 @@ pub fn commands() -> Vec<Entry> {
     [
         Entry { cmd: .Switch, name: "Go to note", key: .Char { ch: 'p' }, mods: cmd }
         Entry { cmd: .Palette, name: "Run a command", key: .Char { ch: 'p' }, mods: shift }
+        Entry { cmd: .Search, name: "Search everywhere", key: .Char { ch: 'f' }, mods: shift }
         Entry { cmd: .Tasks, name: "Open tasks", key: .Char { ch: 't' }, mods: shift }
         Entry { cmd: .Today, name: "Open today's note", key: .Char { ch: 'd' }, mods: cmd }
         Entry { cmd: .NewNote, name: "New note", key: .Char { ch: 'n' }, mods: cmd }
@@ -45,6 +47,7 @@ pub fn commands() -> Vec<Entry> {
 pub fn run(mut s: State, cmd: Command) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
     match cmd {
         .Switch => find.quick(mut s.find, s.index, s.recent.view_of())
+        .Search => { s.load_search(); find.search(mut s.find, s.index) }
         .Palette => {
             let list: Vec<find.Command> = []
             let all = commands()

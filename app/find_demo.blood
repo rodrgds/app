@@ -1,0 +1,136 @@
+/// Read-only fixture demo. Run with tools/pkg app run app.find_demo.main --release
+/// and optionally append -- bench, or -- shots /absolute/output/prefix.
+namespace app.find_demo
+
+priv struct Demo {
+    picker: find.State
+    index: vault.Index
+    commands: Vec<find.Command> = []
+    notice: str = "⌘P   Notes       ⇧⌘P   Commands       ⇧⌘F   Search"
+}
+
+pub enum Msg { Find(find.Msg), Open(find.Mode, str) }
+
+priv fn benchmark(mut d: Demo) needs { std.sys.Clock, std.sys.Stdio } {
+    find.search(mut d.picker, d.index)
+    let queries = ["a", "de", "the", "no", "not", "note", "note -x", "path:daily", "a de", "\"a b\"", "xyz123"]
+    let times: Vec<u64> = []
+    let batch: u64 = 0
+    for _i in 0..15 {
+        for q in queries {
+            let start = std.sys.Clock.now()
+            find.query(mut d.picker, d.index, q)
+            let previous = std.sys.Clock.now()
+            batch = std.num.max(batch, previous - start)
+            while d.picker.pending {
+                let _ = find.more(mut d.picker, d.index)
+                let end = std.sys.Clock.now()
+                batch = std.num.max(batch, end - previous)
+                previous = end
+            }
+            times.push(previous - start)
+        }
+    }
+    times.sort()
+    let n = times.len()
+    std.sys.Stdio.eprintln("$n searches in us, median ${times[n / 2] / 1000}, p95 ${times[n * 95 / 100] / 1000}, max ${times[n - 1] / 1000}, slowest batch ${batch / 1000}")
+}
+
+priv fn paint(d: Demo, mut v: ui.View<Msg>) {
+    let p = look.dark()
+    let bg = v.style(ui.Style { bg: .Some(p.bg) })
+    v.stack("window", ui.Box { h: .Fill, style: bg }) { mut v =>
+        v.col("page", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            look.section_label(mut v, "notice", p, d.notice)
+        }
+        let both = ui.Mods { cmd: true, shift: true }
+        v.key(.Char { ch: 'p' }, ui.Mods { cmd: true }, .Open(.Quick, ""))
+        v.key(.Char { ch: 'p' }, both, .Open(.Palette, ""))
+        v.key(.Char { ch: 'f' }, both, .Open(.Search, ""))
+        find.draw(d.picker, p, mut v) { move msg => .Find(move msg) }
+    }
+}
+
+priv fn update(mut d: Demo, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    match move msg {
+        .Open(mode, q) => {
+            match mode {
+                .Quick => find.quick(mut d.picker, d.index)
+                .Palette => find.palette(mut d.picker, d.index, d.commands.view_of())
+                .Search => find.search(mut d.picker, d.index)
+                _ => return
+            }
+            if !q.is_empty() { find.query(mut d.picker, d.index, q) }
+            cmds.focus(find.field_id(ui.key("window")))
+        }
+        .Find(m) => {
+            let out: Vec<find.Action> = []
+            find.on(mut d.picker, d.index, move m, mut out)
+            for a in out {
+                match a {
+                    .OpenNote { path, line, .. } => d.notice = "$path   ·   Line ${line + 1}"
+                    .Run(i) => d.notice = d.commands[i].title.clone()
+                    .Create(name) => d.notice = "Create $name (preview only)"
+                    .Close => {}
+                }
+            }
+        }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost, std.sys.Host } {
+        let home = std.sys.Env.var("HOME") ?? "."
+        let args = std.os.args()
+        let shots = args.len() > 1 && args[0] == "shots"
+        let index = vault.open("$home/.cache/tinta/fixture-vault") catch { _ => return 1 }
+        let d = Demo { picker: find.new(), index: move index }
+        let notes: u64 = 0
+        let bytes: u64 = 0
+        let allocated: u64 = 0
+        for e in d.index.entries {
+            if e.ext != "md" { continue }
+            let doc = vault.read(d.index.root, e.path) catch { _ => return 2 }
+            let before = std.perf.heap_bytes()
+            find.put(mut d.picker, e.path, doc.text)
+            allocated += std.perf.heap_bytes() - before
+            notes += 1
+            bytes += doc.text.len()
+        }
+        if !args.is_empty() && args[0] == "bench" {
+            std.sys.Stdio.eprintln("$notes notes, $bytes bytes, $allocated cumulative bytes allocated in put")
+            benchmark(mut d)
+            return 0
+        }
+        for e in app.commands() {
+            let label = if e.mods.shift { "⇧⌘" } else { "⌘" }
+            if e.key is .Char { ch } { label.push_char(std.text.upper_char(std.text.Char(ch))) }
+            d.commands.push(find.Command { index: d.commands.len(), title: e.name.clone(), shortcut: move label })
+        }
+        let r = ui.app.Runner.open<ui.app.Main, Msg>()
+        defer r.close()
+        r.set_fonts(look.faces())
+        let frames: u64 = 0
+        while r.next(mut d, { _d, mut sh => sh.window(ui.app.MAIN, "Find", 1120.0, 760.0) },
+            { _id, d, mut v => paint(d, mut v) }, update) {
+            frames += 1
+            if frames == 1 { let _ = r.send(mut d, ui.app.MAIN, .Open(.Quick, if shots { "a" } else { "" }), update) }
+            if d.picker.pending {
+                let _ = find.more(mut d.picker, d.index)
+                r.invalidate_all()
+                r.wake_now()
+            }
+            if shots {
+                if frames == 16 { let _ = r.send(mut d, ui.app.MAIN, .Open(.Palette, "n"), update) }
+                if frames == 32 { let _ = r.send(mut d, ui.app.MAIN, .Open(.Search, "de"), update) }
+                if frames == 14 || frames == 30 || frames == 52 {
+                    let path = "${args[1]}-$frames.png"
+                    r.with_window(ui.app.MAIN) { mut w => let _ = w.screenshot(path) }
+                }
+                if frames >= 54 { r.request_quit() }
+                r.wake_now()
+            }
+        }
+        0
+    }
+}

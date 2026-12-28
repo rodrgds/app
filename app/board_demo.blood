@@ -1,0 +1,114 @@
+/// tools/pkg app run app.board_demo.main [-- 620 /tmp/board-shots]
+/// A throwaway vault with invented notes. The demo uses the real task writer.
+namespace app.board_demo
+
+priv const TODAY: str = "2026-12-28"
+
+priv struct Demo { root: str, store: tasks.Store, board: board.State, width: f32 }
+
+priv fn seed(root: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for dir in ["daily", "inbox", "_setup/Calendar", "quarters", ".obsidian/plugins/belki-today"] {
+        std.sys.Fs.make_dir_all("$root/$dir")?
+    }
+    std.sys.write_text("$root/daily/2026-12-27.md", "- [ ] Send the print proofs ^proofs\n- [x] Pick up negatives ^film\n")?
+    std.sys.write_text("$root/daily/2026-12-28.md", "- [ ] Select photos for [[Winter walks]] #editing ^photos\n- [ ] Pack the film camera #outdoors ^pack\n- [ ] Water the plants ^water\n- [x] Reserve the studio ^book\n")?
+    std.sys.write_text("$root/daily/2026-12-29.md", "- [ ] Finish the first draft of Low tide #writing ^draft\n- [ ] Plan a coastal walk along the dunes, check the weather and confirm the last train back to the city with everyone in the group ^walk\n")?
+    std.sys.write_text("$root/inbox/Tasks.md", "- [ ] Return the library books ^books\n- [ ] Find a frame for the map #home ^frame\n- [ ] Print a contact sheet ^print\n- [ ] Mark the final selection ^final\n")?
+    std.sys.write_text("$root/quarters/2026-Q4.md", "- [x] Walk the western coastal trail\n- [x] Set up a home darkroom\n- [ ] Publish a photo essay\n- [ ] Finish the watercolour course\n")?
+    std.sys.write_text("$root/_setup/tasks.json", r#"{"version":1,"slots":{},"byId":{
+        "photos":{"priority":"P1","project":"Studio","description":"Pick five frames for the photo essay. Start with the one of the lighthouse.","deadline":"2027-01-03"},
+        "pack":{"priority":"P3","project":"Field trips"},
+        "water":{"repeat":{"frequency":"weekly","interval":1,"mode":"scheduledDate","ends":"never"}},
+        "draft":{"project":"Studio","priority":"P2"},
+        "walk":{"project":"Field trips"},
+        "proofs":{"project":"Studio","priority":"P2"},
+        "print":{"parentId":"photos"},
+        "final":{"parentId":"photos"},
+        "film":{"project":"Studio"},
+        "book":{"project":"Studio"}
+    }}"#)?
+    std.sys.write_text("$root/_setup/Calendar/events.json", r#"{"version":1,"day":"2026-12-28","events":[
+        {"title":"Editorial review","calendarName":"Studio","start":"2026-12-28T10:00:00Z","end":"2026-12-28T10:30:00Z","allDay":false},
+        {"title":"Winter break","calendarName":"School","start":"2026-12-29","end":"2026-12-30","allDay":true}
+    ]}"#)?
+    std.sys.write_text("$root/.obsidian/plugins/belki-today/data.json", r#"{"settings":{"projectRegistry":["Studio","Field trips","Learning"],"projectIcons":{"Studio":"pen-tool","Field trips":"camera","Learning":"graduation-cap"}}}"#)?
+}
+
+priv fn handle(mut d: Demo, move msg: board.Msg, mut cmds: ui.Cmds<board.Msg>) needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
+    let out: Vec<board.Action> = []
+    board.on(mut d.board, d.store, TODAY, move msg, mut out)
+    for act in out {
+        match act {
+            .Focus(id) => cmds.focus(id)
+            .After(ms, next) => cmds.after(std.time.millis(ms), next.clone())
+            .OpenNote(note) => std.sys.Stdio.eprintln("Linked note: $note")
+            .Change(change) => {
+                tasks.apply(d.root, TODAY, change) catch { _ => std.sys.Stdio.eprintln("Demo edit failed") }
+                d.store = tasks.load(d.root, TODAY) catch { _ => { std.sys.Stdio.eprintln("Demo reload failed"); return } }
+                board.refresh(mut d.board, d.store, TODAY)
+            }
+        }
+    }
+}
+
+priv fn pose(mut d: Demo, name: str) {
+    d.board = board.new(d.store, TODAY)
+    let out: Vec<board.Action> = []
+    let root = ui.key("board").child("page")
+    let msg = match name {
+        "inbox" => board.Msg.Show(.Inbox)
+        "projects" => board.Msg.Show(.Projects)
+        "studio" => board.Msg.Show(.Project("Studio"))
+        "completed" => board.Msg.Show(.Completed)
+        "goals" | "empty" => board.Msg.Show(.Goals)
+        "inline" | "quick" => board.Msg.Add(root, name == "quick", "")
+        "detail" | "date" => board.Msg.Open(root, "photos")
+        _ => board.Msg.Show(.Upcoming)
+    }
+    board.on(mut d.board, d.store, TODAY, move msg, mut out)
+    if name == "empty" { board.on(mut d.board, d.store, TODAY, .Quarter(1), mut out) }
+    if name == "date" { board.on(mut d.board, d.store, TODAY, .Date(.Pick(root, true)), mut out) }
+    if name == "quick" || name == "inline" {
+        let text = if name == "quick" { "Review the contact sheets tomorrow #Studio @editing p2" } else { "Choose a cover tomorrow #St" }
+        board.on(mut d.board, d.store, TODAY, .Draft(ui.FieldChange { operation: .Type, selection: ui.TextField {}.selection, text }), mut out)
+    }
+}
+
+priv fn run() -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError, tasks.Error } {
+    let args = std.os.args()
+    let temp = std.r#test.TempDir.with_prefix("tinta-board")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let root = temp.path()
+    seed(root)?
+    let store = tasks.load(root, TODAY)?
+    let state = board.new(store, TODAY)
+    let width: f32 = if !args.is_empty() && args[0] == "620" { 620.0 } else { 1000.0 }
+    let d = Demo { root: root.clone(), board: state, store, width }
+    let r = ui.app.Runner.open<ui.app.Main, board.Msg>()
+    defer r.close()
+    r.set_fonts(look.faces())
+    let frames: u64 = 0
+    let shots = ["upcoming", "inbox", "projects", "studio", "completed", "goals", "empty", "inline", "quick", "detail", "date"]
+    while r.next(mut d, { d, mut sh => sh.window(ui.app.MAIN, "Tinta · Tasks", d.width, 760.0) },
+        { _id, d, mut v => board.draw(d.board, d.store, TODAY, look.dark(), mut v) { move msg => move msg } },
+        { mut d, move m, mut cmds => handle(mut d, move m, mut cmds) }) {
+        if args.len() < 2 { continue }
+        frames += 1
+        if frames % 12 == 0 {
+            let at = frames / 12 - 1
+            if at >= shots.len() { break }
+            let path = "${args[1]}-${args[0]}-${shots[at]}.png"
+            r.with_window(ui.app.MAIN) { mut w => let _ = w.screenshot(path) }
+            if at + 1 == shots.len() { r.request_quit() }
+            else { pose(mut d, shots[at+1]); r.invalidate_all() }
+        }
+        r.wake_now()
+    }
+    0
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost, std.sys.Host } {
+        run() catch { _ => { std.sys.Stdio.eprintln("Could not load the sample tasks"); 1 } }
+    }
+}
