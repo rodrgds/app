@@ -1,0 +1,65 @@
+namespace vault.native
+
+/// A single root, owned by the app's run loop. Keep this linear handle outside
+/// any UI model that needs to be cloneable.
+pub linear struct Watcher {
+    priv root: str
+    priv backend: watch.Watch
+}
+
+pub fn Watcher.open(root: str) -> Watcher needs { std.sys.Fs } fails { vault.Error } {
+    let st = std.sys.Fs.lstat(root) catch { e => fail .Io(e) }
+    if !(st.kind is .Dir) { fail .InvalidPath }
+    let absolute = std.sys.Fs.resolve(root) catch { e => fail .Io(e) }
+    let cfg = watch.Config { ignore: [".*"], coalesce_ms: 35, gitignore: false }
+    let backend = watch.Watch.open(move cfg) catch { e => fail .Io(e) }
+    errdefer watch.Watch.close(move backend)
+    if backend.attach(absolute).is_none() { fail .Io(std.sys.io(.Invalid, absolute)) }
+    Watcher { root: move absolute, backend: move backend }
+}
+
+pub fn Watcher.close(move w: Watcher) needs { std.sys.Fs } {
+    let Watcher { root: _, backend } = move w
+    watch.Watch.close(move backend)
+}
+
+priv fn event_path(root: str, absolute: str) -> str {
+    if root == "/" && absolute.starts_with("/") { return absolute[1..].clone() }
+    if absolute.starts_with(root) && absolute.len() > root.len() && absolute.byte(root.len()) == '/' {
+        return absolute[root.len() + 1..].clone()
+    }
+    // Darwin reports the real case and Unicode spelling of the attached root.
+    let i: u64 = 1
+    for j in 0..root.len() {
+        if root.byte(j) != '/' { continue }
+        if i >= absolute.len() { return "" }
+        i = std.text.find_byte_in(absolute, i, absolute.len(), '/') + 1
+    }
+    if i > absolute.len() { return "" }
+    absolute[i..].clone()
+}
+
+/// Drain one coalesced batch with zero wait. No sleep, helper thread or
+/// blocking next_batch is involved. A lost batch requests a full rescan.
+pub fn Watcher.poll(mut w: Watcher) -> Vec<str>
+    needs { std.os.Libc, std.sys.Fs, std.sys.Clock } fails { vault.Error } {
+    receive(mut w, 0)?
+}
+
+priv fn receive(mut w: Watcher, wait_ms: u64) -> Vec<str>
+    needs { std.os.Libc, std.sys.Fs, std.sys.Clock } fails { vault.Error } {
+    let events: Vec<watch.Event> = []
+    let lost: Vec<watch.Overflow> = []
+    let _ = w.backend.next_batch(mut events, wait_ms) catch { e => fail .Io(e) }
+    let paths: Vec<str> = []
+    if w.backend.take_overflow(mut lost) > 0 {
+        let _ = w.backend.rescan()
+        paths.push("")
+    }
+    for e in events {
+        let path = event_path(w.root, e.path)
+        if path == "" { continue }
+        if !path.starts_with(".") && !path.contains("/.") && !paths.contains(path) { paths.push(move path) }
+    }
+    paths
+}
