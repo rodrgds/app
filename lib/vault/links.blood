@@ -1,0 +1,107 @@
+namespace vault
+
+priv fn link_index(mut index: Index) {
+    let table: Map<str, Vec<u64>> = Map.new()
+    for i in 0..index.entries.len() {
+        let file: view Entry = index.entries[i]
+        table.push_entry(folded(leaf(file.path)), i)
+        if file.ext == "md" { table.push_entry(folded(file.name), i) }
+        for alias in file.aliases { table.push_entry(folded(alias), i) }
+    }
+    index.candidates = move table
+}
+
+priv fn target_text(raw: str) -> str {
+    let s = raw.trim()
+    let start: u64 = if s.starts_with("![[") { 3 } else if s.starts_with("[[") { 2 } else { 0 }
+    let end = if start > 0 && s.ends_with("]]") { s.len() - 2 } else { s.len() }
+    if start >= end { return "" }
+    let bar = std.text.find_byte_in(s, start, end, '|')
+    let hash = std.text.find_byte_in(s, start, bar, '#')
+    s[start..hash].trim()
+}
+
+priv fn note_path(path: str) -> str {
+    if path.len() > 3 && std.text.lower(std.path.extension(path) ?? "") == "md" {
+        return path[0..path.len() - 3].clone()
+    }
+    path.clone()
+}
+
+priv fn segments(path: str) -> u64 {
+    if path == "" || path == "." { return 0 }
+    let n: u64 = 1
+    for i in 0..path.len() { if path.byte(i) == '/' { n += 1 } }
+    n
+}
+
+// An explicit ./ or ../ must resolve from the source. Otherwise prefer an
+// exact qualified path, then the closest matching suffix, then an alias.
+priv fn pick(index: Index, source: str, target: str, ids: [u64]) -> Option<str> {
+    let base = folded(parent(source))
+    let local = std.path.normalize(child(base, target))
+    let explicit = target.starts_with("./") || target.starts_with("../")
+    if explicit && !valid(local) { return .None }
+    let suffix = "/$target"
+    let qualified = target.contains("/")
+    let rank: u64 = std.u64.MAX
+    let best: Option<str> = .None
+    for i in ids {
+        if i >= index.entries.len() { continue }
+        let file: view Entry = index.entries[i]
+        let full = folded(file.path)
+        let short = note_path(full)
+        let score: u64 = 0
+        if qualified && !explicit && (target == full || target == short) { score = 0 }
+        else if local == full || local == short { score = 1 }
+        else if explicit { continue }
+        else if target == full || target == short || full.ends_with(suffix) || short.ends_with(suffix) {
+            score = 2
+        } else {
+            let alias = false
+            for name in file.aliases { if folded(name) == target { alias = true; break } }
+            if !alias { continue }
+            score = 3
+        }
+        let distance = segments(std.path.relative(base, folded(file.folder)))
+        let priority = score * 1000000000 + distance * 100000 + segments(full)
+        if priority < rank {
+            rank = priority
+            best = .Some(file.path.clone())
+        }
+    }
+    best
+}
+
+/// Accept a Link.target or complete wikilink. A fragment-only link stays in
+/// the source note. A leading slash is never a filesystem lookup.
+pub fn resolve(index: Index, source: str, target: str) -> Option<str> {
+    let key = folded(target_text(target))
+    if key == "" {
+        if target.contains("#") && lookup(index, source).is_some() { return .Some(source.clone()) }
+        return .None
+    }
+    if key.starts_with("/") || key.contains(":") { return .None }
+    if index.candidates.is_empty() {
+        let ids: Vec<u64> = []
+        for i in 0..index.entries.len() { ids.push(i) }
+        return pick(index, source, key, ids)
+    }
+    let .Some(ids) = index.candidates.get_view(leaf(key)) else { return .None }
+    pick(index, source, key, ids.view_of())
+}
+
+/// Source paths, sorted and unique even if one note links several times.
+pub fn backlinks(index: Index, path: str) -> Vec<str> {
+    let result: Vec<str> = []
+    for file in index.entries {
+        if file.path == path { continue }
+        for link in file.links {
+            if resolve(index, file.path, link.target) is .Some(to) && to == path {
+                result.push(file.path.clone())
+                break
+            }
+        }
+    }
+    result
+}

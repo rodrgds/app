@@ -49,4 +49,6 @@ pub struct Index {
     pub entries: Vec<vault.Entry>
     /// Every folder path, sorted, without the root.
     pub folders: Vec<str>
+    /// Leaf and alias candidates. Positions refer to the current sorted entries.
+    pub candidates: Map<str, Vec<u64>> = Map.new()
 }

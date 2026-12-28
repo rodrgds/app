@@ -1,0 +1,54 @@
+namespace vault
+
+priv fn unicode_row(rows: [u64], shift: u64, cp: u32) -> u64 {
+    let lo: u64 = 0
+    let hi = rows.len()
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        let key = rows[mid] >> shift
+        if key == cp.to_u64() { return rows[mid] }
+        if key < cp.to_u64() { lo = mid + 1 } else { hi = mid }
+    }
+    0
+}
+
+@derive(Copy)
+priv struct Scalar { c: u32, order: u8 }
+
+priv fn decompose(mut out: Vec<Scalar>, cp: u32) {
+    if cp >= 44032 && cp < 55204 {
+        let n = cp - 44032
+        out.push(Scalar { c: 4352 + n / 588, order: 0 })
+        out.push(Scalar { c: 4449 + (n % 588) / 28, order: 0 })
+        if n % 28 != 0 { out.push(Scalar { c: 4519 + n % 28, order: 0 }) }
+        return
+    }
+    if cp >= 192 {
+        let row = unicode_row(DECOMPOSITIONS, 42, cp)
+        if row != 0 {
+            decompose(mut out, ((row >> 21) & 2097151).to_u32())
+            let second = (row & 2097151).to_u32()
+            if second != 0 { decompose(mut out, second) }
+            return
+        }
+    }
+    let order: u8 = if cp < 768 { 0 } else { (unicode_row(CLASSES, 8, cp) & 255).to_u8() }
+    let i = out.len()
+    out.push(Scalar { c: cp, order })
+    while order != 0 && i > 0 && out[i - 1].order > order {
+        out.swap(i - 1, i)
+        i -= 1
+    }
+}
+
+// Compare canonical decompositions. Filesystem spellings always stay intact.
+priv fn folded(s: str) -> str {
+    if std.text.is_ascii(s) { return std.text.lower(s) }
+    let chars: Vec<Scalar> = []
+    for c in s.chars() { decompose(mut chars, c) }
+    let result = ""
+    for scalar in chars {
+        result.push_char(std.text.fold_char(std.text.Char(scalar.c)))
+    }
+    result
+}

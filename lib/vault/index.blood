@@ -71,6 +71,7 @@ priv fn fill(root: str, mut item: Entry) needs { std.sys.Fs } fails { Error } {
 
 pub fn parse_all(mut index: Index) needs { std.sys.Fs } fails { Error } {
     for item in mut index.entries { fill(index.root, mut item)? }
+    link_index(mut index)
 }
 
 pub fn open(root: str) -> Index needs { std.sys.Fs } fails { Error } {

@@ -1,0 +1,29 @@
+namespace vault
+
+test "resolve relative, shortest and qualified paths, aliases and canonically equivalent titles" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("tinta")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let root = t.path()
+        std.sys.Fs.make_dir_all("$root/a/sub")?
+        std.sys.Fs.create_dir("$root/b")?
+        std.sys.write_text("$root/a/sub/N.md", "")?
+        std.sys.write_text("$root/b/N.md", "")?
+        std.sys.write_text("$root/a/From.md", "[[N]] [[N#top]] [[Ação]]")?
+        std.sys.write_text("$root/Ação.md", "---\naliases: [Teste]\n---")?
+        let index = open(root)?
+        assert resolve(index, "", "N") == Option.Some("b/N.md")
+        assert resolve(index, "a/From.md", "[[n]]") == Option.Some("a/sub/N.md")
+        assert resolve(index, "a/From.md", "b/n") == Option.Some("b/N.md")
+        assert resolve(index, "a/From.md", "[[../b/n.md|Here]]") == Option.Some("b/N.md")
+        assert resolve(index, "a/From.md", "./N") is .None
+        assert resolve(index, "", "AC\u{327}A\u{303}O") == Option.Some("Ação.md")
+        assert resolve(index, "", "teste") == Option.Some("Ação.md")
+        assert resolve(index, "", "../Ação") is .None
+        assert resolve(index, "", "/Ação") is .None
+        let paths = backlinks(index, "a/sub/N.md")
+        assert paths.len() == 1 && paths[0] == "a/From.md"
+        assert folded("각") == folded("각")
+        assert folded("a\u{301}\u{327}") == folded("á\u{327}")
+    }
+}
