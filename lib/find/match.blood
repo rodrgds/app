@@ -80,6 +80,7 @@ priv fn fuzzy_hit(mut m: fuzzy.Matcher, query: str, text: str) -> Option<Hit> {
 
 priv struct Row {
     path: str = ""
+    command: u64 = 0
     title: str
     detail: str = ""
     marks: Vec<Span> = []
@@ -93,6 +94,7 @@ priv fn order(a: Row, b: Row) -> Ordering {
     if a.score != b.score { return b.score.cmp(a.score) }
     if a.recent != b.recent { return b.recent.cmp(a.recent) }
     if a.modified != b.modified { return b.modified.cmp(a.modified) }
+    if a.path == b.path { return a.command.cmp(b.command) }
     a.path.cmp(b.path)
 }
 

@@ -94,3 +94,21 @@ test "Scene creates a new note even with no matches" {
     event(mut h, .Key { key: .Enter, mods: ui.Mods { shift: true } })
     assert h.m.out.contains(.Create("Fresh page"))
 }
+
+test "Scene runs the caller's command index and remembers it across opens" {
+    let m = Model { s: new(), index: sample() }
+    let cmds = [Command { index: 4, title: "Back" }, Command { index: 82, title: "Open today's note", shortcut: "⌘D" }]
+    palette(mut m.s, m.index, cmds)
+    let h = harness(move m)
+    defer h.w.close()
+    event(mut h, .Commit { text: "otn" })
+    assert h.m.s.rows.len() == 1
+    event(mut h, .Key { key: .Enter })
+    assert h.m.out.contains(.Run(82))
+    palette(mut h.m.s, h.m.index, cmds)
+    assert h.m.s.rows[0].command == 82
+    assert h.m.s.rows[0].detail == "⌘D"
+    remember(mut h.m.s, 4)
+    palette(mut h.m.s, h.m.index, cmds)
+    assert h.m.s.rows[0].command == 4
+}

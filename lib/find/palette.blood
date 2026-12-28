@@ -1,0 +1,29 @@
+namespace find
+
+pub struct Command { pub index: u64, pub title: str, pub shortcut: str = "" }
+
+/// Call for commands invoked outside the palette too, e.g. via a shortcut.
+pub fn remember(mut s: State, index: u64) {
+    s.sequence += 1
+    s.used.insert(index, s.sequence)
+}
+
+pub fn palette(mut s: State, index: vault.Index, commands: [Command]) {
+    s.mode = .Palette
+    s.field = ui.TextField {}
+    s.commands.clear()
+    for c in commands { s.commands.push(c.clone()) }
+    refresh(mut s, index)
+}
+
+priv fn command_rows(mut s: State, query: str) {
+    let m = fuzzy.Matcher.new(.Sensitive)
+    for c in s.commands {
+        let .Some(hit) = fuzzy_hit(mut m, query, c.title) else { continue }
+        s.rows.push(Row {
+            command: c.index, title: c.title.clone(), detail: c.shortcut.clone()
+            recent: s.used.get(c.index) ?? 0, marks: hit.marks.clone(), score: hit.score
+        })
+    }
+    s.rows.sort_by(order)
+}

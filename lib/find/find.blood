@@ -3,12 +3,15 @@ namespace find
 pub const VERSION: u8 = 0
 
 @derive(Copy, Eq)
-pub enum Mode { Closed, Quick }
+pub enum Mode { Closed, Quick, Palette }
 
 pub struct State {
     pub mode: Mode = .Closed
     priv field: ui.TextField = ui.TextField {}
     priv rows: Vec<Row> = []
+    priv commands: Vec<Command> = []
+    priv used: Map<u64, u64> = Map.new()
+    priv sequence: u64 = 0
     priv recent: Map<str, u64> = Map.new()
     priv selected: u64 = 0
     priv top: u64 = 0
@@ -32,6 +35,7 @@ pub enum Msg {
 pub enum Action {
     OpenNote { path: str, line: u64, new_tab: bool }
     Create(str)
+    Run(u64)
     Close
 }
 
@@ -44,6 +48,7 @@ priv fn refresh(mut s: State, index: vault.Index) {
     match s.mode {
         .Closed => {}
         .Quick => notes(mut s, index, q.text)
+        .Palette => command_rows(mut s, q.text)
     }
 }
 
@@ -81,7 +86,13 @@ priv fn navigate(mut s: State, key: ui.KeyIn, page: u64) {
 
 priv fn choose(mut s: State, i: u64, tab: bool, mut out: Vec<Action>) {
     if i >= s.rows.len() { return }
-    out.push(.OpenNote { path: s.rows[i].path.clone(), line: 0, new_tab: tab })
+    if s.mode == .Palette {
+        let id = s.rows[i].command
+        remember(mut s, id)
+        out.push(.Run(id))
+    } else {
+        out.push(.OpenNote { path: s.rows[i].path.clone(), line: 0, new_tab: tab })
+    }
     s.mode = .Closed
 }
 
@@ -112,7 +123,7 @@ pub fn on(mut s: State, index: vault.Index, move msg: Msg, mut out: Vec<Action>)
         .Choose(tab) => { let i = s.selected; choose(mut s, i, tab, mut out) }
         .Create => {
             let name = s.field.value.trim()
-            if !name.is_empty() { s.mode = .Closed; out.push(.Create(move name)) }
+            if s.mode == .Quick && !name.is_empty() { s.mode = .Closed; out.push(.Create(move name)) }
         }
     }
 }

@@ -26,7 +26,7 @@ priv fn row_view(s: State, i: u64, width: f32, p: look.Palette, mut v: ui.View<M
     let selected = s.selected == i
     let st = v.style(ui.Style { bg: .Some(if selected { p.active } else { ui.Color.clear() }), radius: look.RADIUS })
     v.row_ix(i, ui.Box { h: .Fixed(look.ROW_HEIGHT), gap: 9.0, pad: ui.Insets.xy(10.0, 0.0), align: .Center, style: st }) { mut v =>
-        let icon = if s.field.value.is_empty() && row.recent > 0 { "clock" } else { "file-text" }
+        let icon = if s.mode == .Palette { "command" } else if s.field.value.is_empty() && row.recent > 0 { "clock" } else { "file-text" }
         look.icon(mut v, "icon", icon, look.ICON_PT, if selected { p.accent } else { p.muted })
         marked(mut v, "title", row.title, row.marks, p.text, look.UI_PT, p)
         if !row.detail.is_empty() {
@@ -55,9 +55,9 @@ priv fn keys(mut v: ui.View<Msg>, page: u64) {
 
 priv fn header(s: State, page: u64, p: look.Palette, mut v: ui.View<Msg>) {
     v.row("header", ui.Box { h: .Fixed(54.0), gap: 9.0, pad: ui.Insets { left: 17.0, right: 12.0 }, align: .Center }) { mut v =>
-        look.icon(mut v, "icon", "search", 18.0, p.side_muted)
+        look.icon(mut v, "icon", if s.mode == .Palette { "command" } else { "search" }, 18.0, p.side_muted)
         let st = v.style(ui.Style { bg: .Some(p.raised), caret_ink: .Some(p.accent), color: .Some(p.text), font: ui.Font.sized(16.0, ui.FACE_REGULAR) })
-        v.text_field("query", "Find a note", s.field, ui.FieldSpec { h: .Fixed(36.0), style: st }) { move change => .Change(move change) }
+        v.text_field("query", if s.mode == .Palette { "Run a command" } else { "Find a note" }, s.field, ui.FieldSpec { h: .Fixed(36.0), style: st }) { move change => .Change(move change) }
         keys(mut v, page)
         look.icon_button(mut v, "close", p, "x", "Close", .Dismiss)
     }
@@ -67,7 +67,7 @@ priv fn results(s: State, page: u64, width: f32, p: look.Palette, mut v: ui.View
     let start = std.num.min(s.top, s.rows.len().saturating_sub(page))
     v.col("results", ui.Box { pad: ui.Insets.all(7.0) }) { mut v =>
         if s.rows.is_empty() {
-            look.section_label(mut v, "empty", p, "No matching notes")
+            look.section_label(mut v, "empty", p, if s.mode == .Palette { "No matching commands" } else { "No matching notes" })
         }
         for i in start..std.num.min(start + page, s.rows.len()) { row_view(s, i, width, p, mut v) }
     }
@@ -91,9 +91,14 @@ pub fn draw<M: std.Clone + std.Storable>(s: State, p: look.Palette, mut v: ui.Vi
             results(s, page, width, p, mut v)
             look.divider(mut v, "line", p)
             v.row("hints", ui.Box { h: .Fixed(36.0), pad: ui.Insets.xy(17.0, 0.0), align: .Center, gap: 18.0 }) { mut v =>
-                look.shortcut(mut v, "open", p, "↵  Open")
-                if width > 350.0 { look.shortcut(mut v, "tab", p, "⌘↵  New tab") }
-                look.shortcut(mut v, "create", p, "⇧↵  Create")
+                if s.mode == .Palette {
+                    look.shortcut(mut v, "run", p, "↵  Run")
+                    look.shortcut(mut v, "move", p, "↑↓  Navigate")
+                } else {
+                    look.shortcut(mut v, "open", p, "↵  Open")
+                    if width > 350.0 { look.shortcut(mut v, "tab", p, "⌘↵  New tab") }
+                    look.shortcut(mut v, "create", p, "⇧↵  Create")
+                }
             }
         }
     }
