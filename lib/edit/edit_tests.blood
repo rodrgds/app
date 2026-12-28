@@ -1,0 +1,163 @@
+namespace edit
+
+fn press_all(mut s: edit.State, keys: Vec<ui.KeyIn>) needs { edit.Metrics } {
+    let out: Vec<edit.Action> = []
+    for k in keys { edit.on(mut s, .Key { key: k, mods: ui.Mods {} }, mut out) }
+}
+
+fn keyed(mut s: edit.State, key: ui.KeyIn, mods: ui.Mods) -> Vec<edit.Action> needs { edit.Metrics } {
+    let out: Vec<edit.Action> = []
+    edit.on(mut s, .Key { key, mods }, mut out)
+    out
+}
+
+fn typed(mut s: edit.State, t: str) needs { edit.Metrics } {
+    let out: Vec<edit.Action> = []
+    edit.on(mut s, .Text(t.clone()), mut out)
+}
+
+fn at(text: str, line: u64, col: u64) -> edit.State {
+    let s = edit.State.open(text, "")
+    s.focused = true
+    s.caret = edit.Pos { line, col }
+    s.anchor = s.caret
+    s
+}
+
+test "text survives untouched, whatever its endings" {
+    for t in ["", "\n", "a", "a\n", "a\r\nb\r\n", "a\r\nb\nc", "\n\n", "é\r\n\t- x  \n", "a\rb"] {
+        assert edit.Doc.new(t).text() == t
+    }
+}
+
+test "typing, undo and redo" {
+    provide { edit.Metrics.Fixed } {
+        let s = at("one\ntwo", 1, 3)
+        typed(mut s, "x")
+        typed(mut s, "y")
+        assert s.doc.text() == "one\ntwoxy"
+        let _ = keyed(mut s, .Char { ch: 'z' }, ui.Mods { cmd: true })
+        assert s.doc.text() == "one\ntwo"
+        assert s.caret == edit.Pos { line: 1, col: 3 }
+        let _ = keyed(mut s, .Char { ch: 'z' }, ui.Mods { cmd: true, shift: true })
+        assert s.doc.text() == "one\ntwoxy"
+    }
+}
+
+test "new lines keep the file's own ending" {
+    provide { edit.Metrics.Fixed } {
+        let s = at("one\r\ntwo\r\n", 0, 3)
+        press_all(mut s, [.Enter])
+        typed(mut s, "x")
+        assert s.doc.text() == "one\r\nx\r\ntwo\r\n"
+    }
+}
+
+test "enter continues lists and ends them" {
+    provide { edit.Metrics.Fixed } {
+        let s = at("\t- [x] done", 0, 11)
+        press_all(mut s, [.Enter])
+        assert s.doc.text() == "\t- [x] done\n\t- [ ] "
+        press_all(mut s, [.Enter])
+        assert s.doc.text() == "\t- [x] done\n"
+        let n = at("9. nine", 0, 7)
+        press_all(mut n, [.Enter])
+        assert n.doc.text() == "9. nine\n10. "
+    }
+}
+
+test "backspace at the start of an item removes its marker" {
+    provide { edit.Metrics.Fixed } {
+        let s = at("- item", 0, 2)
+        press_all(mut s, [.Backspace])
+        assert s.doc.text() == "item"
+    }
+}
+
+test "backspace joins lines and removes whole characters" {
+    provide { edit.Metrics.Fixed } {
+        let s = at("maçã\nb", 1, 0)
+        press_all(mut s, [.Backspace])
+        assert s.doc.text() == "maçãb"
+        press_all(mut s, [.Backspace])
+        assert s.doc.text() == "maçb"
+    }
+}
+
+test "bold wraps the word and unwraps it" {
+    provide { edit.Metrics.Fixed } {
+        let s = at("one two", 0, 5)
+        let _ = keyed(mut s, .Char { ch: 'b' }, ui.Mods { cmd: true })
+        assert s.doc.text() == "one **two**"
+        let _ = keyed(mut s, .Char { ch: 'b' }, ui.Mods { cmd: true })
+        assert s.doc.text() == "one two"
+    }
+}
+
+test "replacing a large selection" {
+    provide { edit.Metrics.Fixed } {
+        let t = ""
+        for i in 0..50 { t.push("line ${i}\n") }
+        let s = at(t, 0, 0)
+        s.anchor = edit.Pos { line: 2, col: 0 }
+        s.caret = edit.Pos { line: 48, col: 0 }
+        typed(mut s, "x")
+        assert s.doc.text() == "line 0\nline 1\nxline 48\nline 49\n"
+        let _ = keyed(mut s, .Char { ch: 'z' }, ui.Mods { cmd: true })
+        assert s.doc.text() == t
+    }
+}
+
+test "down and up walk wrapped rows and come back" {
+    provide { edit.Metrics.Fixed } {
+        // Ten points a character at 20 pt, so 60 characters fit in 600.
+        let s = at("aaaaaaaaa aaaaaaaaa aaaaaaaaa aaaaaaaaa aaaaaaaaa aaaaaaaaa bbbbbbbbb\nc", 0, 5)
+        s.text_pt = 20.0
+        s.settle(600.0, 400.0)
+        press_all(mut s, [.Down])
+        assert s.caret == edit.Pos { line: 0, col: 65 }
+        press_all(mut s, [.Down])
+        assert s.caret == edit.Pos { line: 1, col: 1 }
+        press_all(mut s, [.Up, .Up])
+        assert s.caret == edit.Pos { line: 0, col: 5 }
+    }
+}
+
+test "clicking a checkbox toggles it and keeps the block id" {
+    provide { edit.Metrics.Fixed } {
+        let s = edit.State.open("- [ ] Climb ^task-1", "")
+        s.settle(600.0, 400.0)
+        let out: Vec<edit.Action> = []
+        edit.on(mut s, .Down { x: 10.0, y: PAD_TOP + 8.0, clicks: 1, shift: false, cmd: false }, mut out)
+        assert s.doc.text() == "- [x] Climb ^task-1"
+    }
+}
+
+test "link suggestions follow the caret" {
+    provide { edit.Metrics.Fixed } {
+        let s = at("see [[Ice", 0, 9)
+        assert s.query() == .Some(edit.Query { kind: '[', text: "Ice", from: edit.Pos { line: 0, col: 6 } })
+        s.accept(edit.Pos { line: 0, col: 6 }, "Iceland]]")
+        assert s.doc.text() == "see [[Iceland]]"
+        assert s.query() == .None
+    }
+}
+
+test "random edits undo back to the start" (seed: u64, mut tape: std.Tape) {
+    provide { edit.Metrics.Fixed } {
+        let start = "# Title\r\n\n- one\n- two ç\n```\ncode\n```\nend"
+        let s = edit.State.open(start, "")
+        let bits = ["a", "\n", "- ", "```", "é", "**", "\n\n", ""]
+        for _ in 0..40 {
+            s.anchor = s.doc.clamp(edit.Pos { line: tape.pick(12), col: tape.pick(9) })
+            s.caret = s.doc.clamp(edit.Pos { line: tape.pick(12), col: tape.pick(9) })
+            s.insert(bits[tape.pick(bits.len())])
+            s.settle(300.0, 200.0)
+        }
+        let kept = s.doc.text()
+        while s.doc.travel(true).is_some() {}
+        assert s.doc.text() == start
+        while s.doc.travel(false).is_some() {}
+        assert s.doc.text() == kept
+    }
+}

@@ -178,7 +178,7 @@ fn State.lay(mut s: edit.State, i: u64) needs { edit.Metrics } {
                 }
             }
             .TableRule => o.h = 9.0
-            .FrontmatterRule => o.h = 10.0
+            .FrontmatterRule => o.h = if i == 0 { 2.0 } else { 22.0 }
             _ => {}
         }
     }

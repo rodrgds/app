@@ -33,7 +33,7 @@ pub struct State {
 @derive(Copy, Eq)
 enum Drag { None, Chars, Words { a: edit.Pos, b: edit.Pos }, Lines { line: u64 } }
 
-pub const TITLE_H: f32 = 78.0
+pub const TITLE_H: f32 = 66.0
 /// Space above the first line and below the last.
 pub const PAD_TOP: f32 = 28.0
 
@@ -215,11 +215,12 @@ fn State.vertical(mut s: edit.State, down: bool, extend: bool, rows: u64) needs 
     s.goal = .Some(x)
 }
 
-/// Replace the selection.
+/// Replace the selection. New lines take the file's own ending.
 pub fn State.insert(mut s: edit.State, text: str) {
     let (a, b) = s.selection()
     if a != b { s.doc.seal() }
-    s.caret = s.doc.replace(a, b, text, s.caret)
+    let plain = text.replace("\r\n", "\n")
+    s.caret = s.doc.replace(a, b, if s.doc.eol == .CrLf { plain.replace("\n", "\r\n") } else { plain }, s.caret)
     s.anchor = s.caret
     s.goal = .None
     s.blink = true
