@@ -4,7 +4,7 @@
 #   tools/pkg NAME check | lint | test [ARGS] | lock | build ENTRY [ARGS] | run ENTRY [ARGS]
 #
 # A syntax error anywhere in a Blood workspace blocks every package. This builds a throwaway
-# workspace in build/pkg/NAME from the working copy of lib/NAME plus the committed version of
+# workspace in build/pkg/NAME from the working copy of lib/NAME (or app) plus the committed version of
 # every other package. Edit the real files in lib/, never the generated ones.
 set -eu
 name=$1
@@ -12,9 +12,10 @@ verb=$2
 shift 2
 root=$(cd "$(dirname "$0")/.." && pwd)
 box="$root/build/pkg/$name"
+if [ "$name" = app ]; then dir=app; else dir="lib/$name"; fi
 mkdir -p "$box/next"
 git -C "$root" archive HEAD workspace.blood package.lock assets app lib | tar -x -C "$box/next"
-rsync -a --delete "$root/lib/$name/" "$box/next/lib/$name/"
+rsync -a --delete "$root/$dir/" "$box/next/$dir/"
 mkdir -p "$box/ws"
 # Checksums keep timestamps stable, so blood's cache stays warm between runs. The lock file
 # is kept because it can differ from the committed one while a dependency is being added.
@@ -24,7 +25,7 @@ rm -r "$box/next"
 cd "$box/ws"
 db="$box/db"
 case $verb in
-    check | lint) exec blood --db "$db" --all-errors "$verb" "lib/$name" "$@" ;;
+    check | lint) exec blood --db "$db" --all-errors "$verb" "$dir" "$@" ;;
     test) exec blood --db "$db" test "$name" "$@" ;;
     lock) exec blood pkg lock "$@" ;;
     build) entry=$1; shift; mkdir -p out; exec blood --db "$db" build "$entry" -o "out/$entry" "$@" ;;

@@ -1,0 +1,210 @@
+/// Turns lines into rows of positioned characters. Only lines near the viewport are laid out.
+namespace edit
+
+/// Host text measurement, so layout works outside `draw` and in tests.
+pub service Metrics {
+    /// The x of each byte offset in `at`, for `text` shaped as one run.
+    fn offsets(text: str, size: f32, face: u8, at: Vec<u64>, mut out: Vec<f32>)
+}
+
+pub layer Metrics.Host(host: u64): Metrics needs { ui.WindowHost } {
+    fn offsets(text: str, size: f32, face: u8, at: Vec<u64>, mut out: Vec<f32>) {
+        out.clear()
+        for _ in at { out.push(0.0) }
+        let bytes = std.bytes.of_str(text)
+        let _ = ui.WindowHost.field_offsets(host, bytes.view_of(), size, face.to_u64(), at.view_of(), mut out.view_of_mut())
+    }
+}
+
+/// Every character is half its size wide.
+pub layer Metrics.Fixed: Metrics {
+    fn offsets(text: str, size: f32, _face: u8, at: Vec<u64>, mut out: Vec<f32>) {
+        out.clear()
+        for b in at {
+            let n: u64 = 0
+            for i in 0..b { if i < text.len() && text.is_char_boundary(i) { n += 1 } }
+            out.push(n.to_f32() * size * 0.5)
+        }
+    }
+}
+
+/// One character on screen: its byte offset, left edge and row.
+@derive(Copy)
+struct Cell { at: u32, row: u32, x: f32, w: f32 }
+
+/// A run of one style, possibly wrapped over rows.
+@derive(Copy)
+struct Seg { start: u32, end: u32, flags: u16, target: u16, face: u8, size: f32 }
+
+struct Laid {
+    /// 0 when stale, else the width and caret state it was made for.
+    key: u32 = 0
+    cells: Vec<edit.Cell> = []
+    segs: Vec<edit.Seg> = []
+    targets: Vec<str> = []
+    kind: str = ""
+    block: mark.Block = .Blank
+    depth: u8 = 0
+    /// First byte that is shown and editable: after a list marker or quote mark.
+    from: u32 = 0
+    marker: u32 = 0
+    rows: u32 = 1
+    left: f32 = 0.0
+    top: f32 = 0.0
+    row_h: f32 = 0.0
+    size: f32 = 0.0
+    h: f32 = 0.0
+}
+
+const LIST_STEP: f32 = 26.0
+const MONO_PT: f32 = 14.0
+
+fn heading_scale(level: u8) -> f32 { if level == 1 { 1.7 } else if level == 2 { 1.35 } else if level == 3 { 1.15 } else { 1.0 } }
+
+fn face_of(flags: u16) -> u8 {
+    if (flags & mark.CODE) != 0 { look.MONO }
+    else if (flags & mark.BOLD) != 0 { look.SERIF_BOLD }
+    else if (flags & mark.ITALIC) != 0 { look.SERIF_ITALIC }
+    else { look.SERIF }
+}
+
+fn is_image(t: str) -> bool {
+    let l = mark.lower(t)
+    l.ends_with(".png") || l.ends_with(".jpg") || l.ends_with(".jpeg") || l.ends_with(".webp") || l.ends_with(".gif")
+}
+
+/// Markers of lists and quotes are drawn as shapes and never as text.
+fn drawn_marker(b: mark.Block) -> bool { b is .Bullet || b is .Task { .. } || b is .Ordered || b is .Quote }
+
+/// Lay out one line unless that is already done.
+fn State.lay(mut s: edit.State, i: u64) needs { edit.Metrics } {
+    let active = s.focused && i >= std.num.min(s.anchor.line, s.caret.line) && i <= std.num.max(s.anchor.line, s.caret.line)
+    let key = (s.width.to_u64() * 2 + (if active { 1 } else { 0 }) + 2).to_u32()
+    if s.doc.lines[i].laid.key == key { return }
+    let _ = mark.line(s.doc.lines[i].text, s.doc.lines[i].state, mut s.doc.scratch)
+    let o = std.mem.replace(mut s.doc.lines[i].laid, edit.Laid {})
+    o.key = key
+    o.cells.clear()
+    o.segs.clear()
+    o.block = s.doc.scratch.block
+    o.depth = s.doc.scratch.depth
+    o.marker = s.doc.scratch.marker_start
+    o.kind = s.doc.scratch.kind.clone()
+    o.targets = s.doc.scratch.targets.clone()
+    o.from = if drawn_marker(o.block) { s.doc.scratch.marker_end } else { 0 }
+    o.size = s.text_pt
+    o.top = 0.0
+    let line_h: f32 = look.LINE_HEIGHT
+    let bottom: f32 = 0.0
+    let mono = false
+    let show = active
+    let left: f32 = 0.0
+    let right: f32 = 0.0
+    match o.block {
+        .Heading { level } => {
+            o.size = s.text_pt * heading_scale(level)
+            line_h = 1.3
+            o.top = if i == 0 { 0.0 } else { s.text_pt * 0.9 }
+            bottom = s.text_pt * 0.25
+        }
+        .Bullet | .Ordered | .Task { .. } => left = LIST_STEP * (o.depth.to_f32() + 1.0)
+        .Quote | .Callout => { left = 20.0 * o.depth.to_f32(); right = 12.0 }
+        .Fence | .Code => { mono = true; left = 16.0; right = 16.0; o.size = MONO_PT; line_h = 1.6 }
+        .Frontmatter | .FrontmatterRule => { o.size = look.UI_PT; line_h = 1.75 }
+        .TableRow { .. } | .TableRule => { mono = true; o.size = MONO_PT; line_h = 1.75 }
+        _ => {}
+    }
+    o.left = left
+    o.row_h = std.f32.round(o.size * line_h)
+    let room = std.num.max(s.width - left - right, 60.0)
+
+    let x: f32 = 0.0
+    let row: u32 = 0
+    let row_start: u64 = 0
+    let gap: u64 = 0
+    let n = s.doc.lines[i].text.len()
+    // A fence shows its language and nothing else until the caret is there.
+    let hide = mark.SYNTAX | mark.HIDDEN
+    let whole = o.block is .Rule || o.block is .Embed || o.block is .FrontmatterRule || o.block is .TableRule || o.block is .Fence
+    for sp in s.doc.scratch.spans {
+        let a = std.num.max(sp.start, o.from)
+        if a >= sp.end { continue }
+        if !show && ((sp.flags & hide) != 0 || (whole && !(o.block is .TableRule))) { continue }
+        let face = if mono { look.MONO } else if o.block is .Frontmatter || o.block is .FrontmatterRule { ui.FACE_REGULAR } else { face_of(sp.flags) }
+        let size = if !mono && (sp.flags & mark.CODE) != 0 { o.size * 0.86 } else { o.size }
+        o.segs.push(edit.Seg { start: a, end: sp.end, flags: sp.flags, target: sp.target, face, size })
+        s.ats.clear()
+        for b in a.to_u64()..sp.end.to_u64() { if s.doc.lines[i].text.is_char_boundary(b) { s.ats.push(b - a.to_u64()) } }
+        s.ats.push((sp.end - a).to_u64())
+        let part = s.doc.lines[i].text[a.to_u64()..sp.end.to_u64()].clone()
+        edit.Metrics.offsets(part, size, face, s.ats, mut s.xs)
+        let shift: f32 = 0.0
+        for k in 0..s.ats.len() - 1 {
+            let at = a + s.ats[k].to_u32()
+            let c = s.doc.lines[i].text.byte(at.to_u64())
+            let cx = x + s.xs[k] - shift
+            let edge = x + s.xs[k + 1] - shift
+            o.cells.push(edit.Cell { at, row, x: cx, w: edge - cx })
+            if c == ' ' || c == '\t' {
+                gap = o.cells.len()
+            } else if edge > room && o.cells.len() - 1 > row_start {
+                // Break after the last space, or inside a word that is longer than the row.
+                let cut = if gap > row_start { gap } else { o.cells.len() - 1 }
+                let back = o.cells[cut].x
+                row += 1
+                for m in cut..o.cells.len() {
+                    o.cells[m].x = o.cells[m].x - back
+                    o.cells[m].row = row
+                }
+                shift += back
+                row_start = cut
+                gap = cut
+            }
+            if (c == '-' || c == '/') && o.cells.len() > row_start + 1 { gap = o.cells.len() }
+        }
+        x = x + s.xs[s.ats.len() - 1] - shift
+    }
+    o.cells.push(edit.Cell { at: n.to_u32(), row, x, w: 0.0 })
+    o.rows = row + 1
+    o.h = o.top + o.row_h * o.rows.to_f32() + bottom
+    if !show {
+        match o.block {
+            .Embed => if o.targets.len() > 0 && is_image(o.targets[0]) {
+                if s.image(o.targets[0]) is .Some(im) {
+                    let w = std.num.min(im.w, s.width)
+                    o.h = im.h * (w / im.w) + 16.0
+                } else {
+                    s.wanted.push(o.targets[0].clone())
+                }
+            }
+            .TableRule => o.h = 9.0
+            .FrontmatterRule => o.h = 10.0
+            _ => {}
+        }
+    }
+    s.doc.lines[i].laid = move o
+}
+
+/// The cell nearest to a byte: the first at or after it.
+fn Laid.cell(o: edit.Laid, col: u64) -> edit.Cell {
+    let lo: u64 = 0
+    let hi = o.cells.len() - 1
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if o.cells[mid].at.to_u64() < col { lo = mid + 1 } else { hi = mid }
+    }
+    o.cells[lo]
+}
+
+/// The byte closest to `x` on `row`.
+fn Laid.byte_at(o: edit.Laid, row: u32, x: f32) -> u64 {
+    let best: u64 = o.cells.len() - 1
+    let far: f32 = 1000000.0
+    for i in 0..o.cells.len() {
+        if o.cells[i].row != row { continue }
+        let d = std.f32.abs(o.cells[i].x - x)
+        if d <= far { far = d; best = i }
+    }
+    // Past the end of a wrapped row, stay on it rather than jumping to the next.
+    o.cells[best].at.to_u64()
+}

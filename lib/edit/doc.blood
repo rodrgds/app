@@ -1,0 +1,267 @@
+/// The document: lines of text with their exact endings, edits and undo. No layout here.
+namespace edit
+
+/// A place in the text. `col` is a byte offset in the line, always on a character boundary.
+@derive(Copy, Eq, Ord, Show)
+pub struct Pos { pub line: u64 = 0, pub col: u64 = 0 }
+
+@derive(Copy, Eq, Show)
+pub enum Eol { None, Lf, CrLf }
+
+pub struct Ln {
+    pub text: str
+    pub eol: edit.Eol = .None
+    /// Markdown state before this line.
+    state: mark.State = .Body
+    laid: edit.Laid = edit.Laid {}
+}
+
+/// One reversible replacement.
+struct Step {
+    at: edit.Pos
+    removed: str
+    inserted: str
+    before: edit.Pos
+    after: edit.Pos
+    /// Steps with the same group undo together.
+    group: u64
+}
+
+pub struct Doc {
+    pub lines: Vec<edit.Ln>
+    /// Goes up with every change to the text.
+    pub rev: u64 = 0
+    eol: edit.Eol = .Lf
+    undo: Vec<edit.Step> = []
+    redo: Vec<edit.Step> = []
+    group: u64 = 1
+    scratch: mark.Line = mark.Line {}
+}
+
+pub fn Doc.new(text: str) -> edit.Doc {
+    let d = edit.Doc { lines: split(text) }
+    for l in d.lines { if l.eol != .None { d.eol = l.eol; break } }
+    d.restate(0, d.lines.len())
+    move d
+}
+
+fn split(text: str) -> Vec<edit.Ln> {
+    let out: Vec<edit.Ln> = []
+    let start: u64 = 0
+    let n = text.len()
+    for i in 0..n {
+        if text.byte(i) == '\n' {
+            let crlf = i > start && text.byte(i - 1) == '\r'
+            let end = if crlf { i - 1 } else { i }
+            out.push(edit.Ln { text: text[start..end].clone(), eol: if crlf { .CrLf } else { .Lf } })
+            start = i + 1
+        }
+    }
+    out.push(edit.Ln { text: text[start..n].clone() })
+    move out
+}
+
+fn push_eol(mut o: str, e: edit.Eol) {
+    match e { .None => {}, .Lf => o.push("\n"), .CrLf => o.push("\r\n") }
+}
+
+/// The exact text, byte for byte.
+pub fn Doc.text(d: edit.Doc) -> str {
+    let o = ""
+    for l in d.lines {
+        o.push(l.text)
+        push_eol(mut o, l.eol)
+    }
+    o
+}
+
+pub fn Doc.end(d: edit.Doc) -> edit.Pos {
+    let l = d.lines.len() - 1
+    edit.Pos { line: l, col: d.lines[l].text.len() }
+}
+
+/// The nearest valid position.
+pub fn Doc.clamp(d: edit.Doc, p: edit.Pos) -> edit.Pos {
+    let line = std.num.min(p.line, d.lines.len() - 1)
+    let len = d.lines[line].text.len()
+    edit.Pos { line, col: d.lines[line].text.floor_char_boundary(std.num.min(p.col, len)) }
+}
+
+pub fn Doc.slice(d: edit.Doc, a: edit.Pos, b: edit.Pos) -> str {
+    if a.line == b.line { return d.lines[a.line].text[a.col..b.col].clone() }
+    let first = d.lines[a.line].text.len()
+    let o = d.lines[a.line].text[a.col..first].clone()
+    push_eol(mut o, d.lines[a.line].eol)
+    for i in a.line + 1..b.line {
+        o.push(d.lines[i].text)
+        push_eol(mut o, d.lines[i].eol)
+    }
+    o.push(d.lines[b.line].text[0..b.col])
+    o
+}
+
+/// Recompute Markdown state from `from` until it settles, at least through `through`.
+fn Doc.restate(mut d: edit.Doc, from: u64, through: u64) {
+    let i = from
+    if i == 0 { d.lines[0].state = .Start }
+    while i + 1 < d.lines.len() {
+        let next = mark.line(d.lines[i].text, d.lines[i].state, mut d.scratch)
+        let same = d.lines[i + 1].state == next
+        if !same {
+            d.lines[i + 1].state = next
+            d.lines[i + 1].laid.key = 0
+        }
+        i += 1
+        if same && i > through { break }
+    }
+}
+
+/// Swap `a..b` for `text` and return the end of what was inserted.
+fn Doc.swap(mut d: edit.Doc, a: edit.Pos, b: edit.Pos, text: str) -> edit.Pos {
+    let tail_len = d.lines[b.line].text.len()
+    let tail = d.lines[b.line].text[b.col..tail_len].clone()
+    let last_eol = d.lines[b.line].eol
+    let fresh = split(text)
+    let count = fresh.len()
+    let head = d.lines[a.line].text[0..a.col].clone()
+    head.push(fresh[0].text)
+    fresh[0].text = move head
+    let end = edit.Pos { line: a.line + count - 1, col: fresh[count - 1].text.len() }
+    fresh[count - 1].text.push(tail)
+    fresh[count - 1].eol = last_eol
+    for i in 0..count - 1 { if fresh[i].eol == .None { fresh[i].eol = d.eol } }
+
+    let old = b.line - a.line + 1
+    let common = std.num.min(old, count)
+    let rest: Vec<edit.Ln> = []
+    let k: u64 = 0
+    for l in move fresh {
+        if k < common {
+            let state = d.lines[a.line + k].state
+            d.lines[a.line + k] = move l
+            d.lines[a.line + k].state = state
+        } else {
+            rest.push(move l)
+        }
+        k += 1
+    }
+    d.splice(a.line + common, old - common, move rest)
+    d.restate(a.line, a.line + count)
+    d.rev += 1
+    end
+}
+
+/// Remove `gone` lines at `at` and put `fresh` there.
+fn Doc.splice(mut d: edit.Doc, at: u64, gone: u64, move fresh: Vec<edit.Ln>) {
+    if gone + fresh.len() <= 8 {
+        for _ in 0..gone { let _ = d.lines.try_remove(at) }
+        let k = at
+        for l in move fresh {
+            d.lines.insert(k, move l) catch { NotFound {} => {} }
+            k += 1
+        }
+        return
+    }
+    let old = std.mem.replace(mut d.lines, [])
+    let size = old.len() - gone + fresh.len()
+    let out: Vec<edit.Ln> = Vec.with_capacity(size)
+    let tail: Vec<edit.Ln> = []
+    let i: u64 = 0
+    for l in move old {
+        if i < at { out.push(move l) } else if i >= at + gone { tail.push(move l) }
+        i += 1
+    }
+    for l in move fresh { out.push(move l) }
+    for l in move tail { out.push(move l) }
+    d.lines = move out
+}
+
+/// Replace `a..b` with `text` as one undoable step, and return the end of the insertion.
+pub fn Doc.replace(mut d: edit.Doc, a: edit.Pos, b: edit.Pos, text: str, caret: edit.Pos) -> edit.Pos {
+    let removed = d.slice(a, b)
+    let end = d.swap(a, b, text)
+    d.redo.clear()
+    // Typing extends the previous step, so one undo removes a word rather than a letter.
+    let n = d.undo.len()
+    if n > 0 && removed.is_empty() && d.undo[n - 1].group == d.group && d.undo[n - 1].removed.is_empty() && d.undo[n - 1].after == a && !text.contains("\n") {
+        d.undo[n - 1].inserted.push(text)
+        d.undo[n - 1].after = end
+        return end
+    }
+    d.undo.push(edit.Step { at: a, removed: move removed, inserted: text.clone(), before: caret, after: end, group: d.group })
+    end
+}
+
+/// Start a new undo group.
+pub fn Doc.seal(mut d: edit.Doc) { d.group += 1 }
+
+fn after_text(at: edit.Pos, text: str) -> edit.Pos {
+    let line = at.line
+    let col = at.col
+    for i in 0..text.len() {
+        if text.byte(i) == '\n' { line += 1; col = 0 } else { col += 1 }
+    }
+    edit.Pos { line, col }
+}
+
+/// Undo or redo one group and return where the caret belongs.
+pub fn Doc.travel(mut d: edit.Doc, back: bool) -> Option<edit.Pos> {
+    let caret: Option<edit.Pos> = .None
+    let group: u64 = 0
+    loop {
+        let n = if back { d.undo.len() } else { d.redo.len() }
+        if n == 0 { break }
+        let g = if back { d.undo[n - 1].group } else { d.redo[n - 1].group }
+        if caret.is_some() && g != group { break }
+        group = g
+        let step = if back { d.undo.pop() catch { NotFound {} => break } } else { d.redo.pop() catch { NotFound {} => break } }
+        if back {
+            let _ = d.swap(step.at, after_text(step.at, step.inserted), step.removed)
+            caret = .Some(step.before)
+            d.redo.push(move step)
+        } else {
+            let _ = d.swap(step.at, after_text(step.at, step.removed), step.inserted)
+            caret = .Some(step.after)
+            d.undo.push(move step)
+        }
+    }
+    d.group += 1
+    caret
+}
+
+fn word_byte(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c >= 128 }
+
+/// One character left or right, or to the next word edge, crossing line ends.
+pub fn Doc.step(d: edit.Doc, p: edit.Pos, right: bool, word: bool) -> edit.Pos {
+    let n = d.lines[p.line].text.len()
+    let i = p.col
+    if right {
+        if i >= n { return if p.line + 1 < d.lines.len() { edit.Pos { line: p.line + 1, col: 0 } } else { p } }
+        if word {
+            while i < n && !word_byte(d.lines[p.line].text.byte(i)) { i += 1 }
+            while i < n && word_byte(d.lines[p.line].text.byte(i)) { i += 1 }
+        } else {
+            i = std.text.next_grapheme(d.lines[p.line].text, i)
+        }
+    } else {
+        if i == 0 { return if p.line > 0 { edit.Pos { line: p.line - 1, col: d.lines[p.line - 1].text.len() } } else { p } }
+        if word {
+            while i > 0 && !word_byte(d.lines[p.line].text.byte(i - 1)) { i -= 1 }
+            while i > 0 && word_byte(d.lines[p.line].text.byte(i - 1)) { i -= 1 }
+        } else {
+            i = std.text.prev_grapheme(d.lines[p.line].text, i)
+        }
+    }
+    edit.Pos { line: p.line, col: i }
+}
+
+/// The word around `p`, or the character at it.
+pub fn Doc.word_at(d: edit.Doc, p: edit.Pos) -> (edit.Pos, edit.Pos) {
+    let n = d.lines[p.line].text.len()
+    let a = p.col
+    let b = p.col
+    while a > 0 && word_byte(d.lines[p.line].text.byte(a - 1)) { a -= 1 }
+    while b < n && word_byte(d.lines[p.line].text.byte(b)) { b += 1 }
+    if a == b && b < n { b = std.text.next_grapheme(d.lines[p.line].text, b) }
+    (edit.Pos { line: p.line, col: a }, edit.Pos { line: p.line, col: b })
+}

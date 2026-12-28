@@ -1,3 +1,543 @@
+/// A live-preview Markdown editor. The view keeps the top line and an offset instead of a pixel
+/// scroll position, so a note never has to be laid out in full.
 namespace edit
 
-pub const VERSION: u8 = 0
+pub struct Image { pub target: str, pub id: ui.ImageId, pub w: f32, pub h: f32 }
+
+pub struct State {
+    pub doc: edit.Doc
+    pub caret: edit.Pos = edit.Pos {}
+    pub anchor: edit.Pos = edit.Pos {}
+    pub focused: bool = false
+    /// Column width in points, and the height of the viewport.
+    pub width: f32 = 700.0
+    pub height: f32 = 600.0
+    /// Left edge of the column inside the pane.
+    pub left: f32 = 0.0
+    pub text_pt: f32 = 17.0
+    /// Shown above the text, scrolling with it.
+    pub title: str = ""
+    pub images: Vec<edit.Image> = []
+    /// Image targets that layout met without a texture.
+    pub wanted: Vec<str> = []
+    pub composing: str = ""
+    pub blink: bool = true
+    top: u64 = 0
+    off: f32 = 0.0
+    goal: Option<f32> = .None
+    drag: edit.Drag = .None
+    ats: Vec<u64> = []
+    xs: Vec<f32> = []
+}
+
+@derive(Copy, Eq)
+enum Drag { None, Chars, Words { a: edit.Pos, b: edit.Pos }, Lines { line: u64 } }
+
+pub const TITLE_H: f32 = 78.0
+/// Space above the first line and below the last.
+pub const PAD_TOP: f32 = 28.0
+
+pub enum Msg {
+    Down { x: f32, y: f32, clicks: u32, shift: bool, cmd: bool }
+    Drag { x: f32, y: f32 }
+    Up
+    Wheel { dy: f32 }
+    Key { key: ui.KeyIn, mods: ui.Mods }
+    Text(str)
+    Compose(str)
+    Focus
+    Blur
+}
+
+pub enum Action {
+    Copy(str)
+    /// The app reads the clipboard and calls `insert`.
+    Paste
+    OpenLink { target: str, new_tab: bool }
+    OpenUrl(str)
+    OpenTag(str)
+    Changed
+    /// Text after `[[` or `#` before the caret, for suggestions. `.None` closes them.
+    Suggest(Option<edit.Query>)
+}
+
+@derive(Eq)
+pub struct Query { pub kind: u8, pub text: str, pub from: edit.Pos }
+
+pub fn State.open(text: str, title: str) -> edit.State {
+    edit.State { doc: edit.Doc.new(text), title: title.clone() }
+}
+
+fn State.image(s: edit.State, target: str) -> Option<edit.Image> {
+    for im in s.images { if im.target == target { return .Some(im.clone()) } }
+    .None
+}
+
+/// Forget layout, after images, fonts or sizes change.
+pub fn State.relayout(mut s: edit.State) {
+    for i in 0..s.doc.lines.len() { s.doc.lines[i].laid.key = 0 }
+}
+
+pub fn State.selection(s: edit.State) -> (edit.Pos, edit.Pos) {
+    if s.anchor <= s.caret { (s.anchor, s.caret) } else { (s.caret, s.anchor) }
+}
+
+/// Lay out what the viewport shows and keep the scroll position inside the note.
+pub fn State.settle(mut s: edit.State, width: f32, height: f32) needs { edit.Metrics } {
+    s.width = width
+    s.height = height
+    s.top = std.num.min(s.top, s.doc.lines.len() - 1)
+    s.lay(s.top)
+    while s.off < 0.0 && s.top > 0 {
+        s.top -= 1
+        s.lay(s.top)
+        s.off += s.doc.lines[s.top].laid.h
+    }
+    let lead = -head_h(s)
+    if s.top == 0 && s.off < lead { s.off = lead }
+    while s.top + 1 < s.doc.lines.len() && s.off >= s.doc.lines[s.top].laid.h {
+        s.off -= s.doc.lines[s.top].laid.h
+        s.top += 1
+        s.lay(s.top)
+    }
+    if s.top + 1 == s.doc.lines.len() { s.off = std.num.min(s.off, std.num.max(s.doc.lines[s.top].laid.h - 40.0, lead)) }
+    let y = -s.off
+    let i = s.top
+    while i < s.doc.lines.len() && y < height {
+        s.lay(i)
+        y += s.doc.lines[i].laid.h
+        i += 1
+    }
+}
+
+fn head_h(s: edit.State) -> f32 { PAD_TOP + (if s.title.is_empty() { 0.0 } else { TITLE_H }) }
+
+/// Top of a line relative to the viewport. The line must be laid out or above the viewport.
+fn State.line_y(mut s: edit.State, line: u64) -> f32 needs { edit.Metrics } {
+    let y = -s.off
+    if line >= s.top {
+        for i in s.top..line { s.lay(i); y += s.doc.lines[i].laid.h }
+    } else {
+        for i in line..s.top { s.lay(i); y -= s.doc.lines[i].laid.h }
+    }
+    y
+}
+
+/// Scroll just enough to show the caret, or centre it after a jump.
+pub fn State.reveal(mut s: edit.State) needs { edit.Metrics } {
+    let far = if s.caret.line > s.top { s.caret.line - s.top } else { s.top - s.caret.line }
+    if far > 400 {
+        s.top = s.caret.line
+        s.off = -s.height / 3.0
+        s.settle(s.width, s.height)
+        return
+    }
+    s.lay(s.caret.line)
+    let c = s.doc.lines[s.caret.line].laid.cell(s.caret.col)
+    let h = s.doc.lines[s.caret.line].laid.row_h
+    let y = s.line_y(s.caret.line) + s.doc.lines[s.caret.line].laid.top + c.row.to_f32() * h
+    let margin: f32 = 36.0
+    if y < margin { s.off -= margin - y } else if y + h > s.height - margin { s.off += y + h - (s.height - margin) }
+    if s.caret.line == 0 && c.row == 0 { s.top = 0; s.off = -head_h(s) }
+    s.settle(s.width, s.height)
+}
+
+pub fn State.scroll_to_line(mut s: edit.State, line: u64) needs { edit.Metrics } {
+    s.caret = s.doc.clamp(edit.Pos { line, col: 0 })
+    s.caret.col = s.home(s.caret.line)
+    s.anchor = s.caret
+    s.top = s.caret.line
+    s.off = -s.height / 3.0
+    s.settle(s.width, s.height)
+}
+
+/// Scroll to the top with the caret on the first line of text.
+pub fn State.rewind(mut s: edit.State) {
+    s.top = 0
+    s.off = -head_h(s)
+}
+
+/// First editable byte of a line.
+fn State.home(mut s: edit.State, line: u64) -> u64 needs { edit.Metrics } {
+    s.lay(line)
+    s.doc.lines[line].laid.from.to_u64()
+}
+
+/// The position under a point, relative to the text column.
+fn State.hit(mut s: edit.State, x: f32, y: f32) -> edit.Pos needs { edit.Metrics } {
+    let top = -s.off
+    let i = s.top
+    while i + 1 < s.doc.lines.len() {
+        s.lay(i)
+        if y < top + s.doc.lines[i].laid.h { break }
+        top += s.doc.lines[i].laid.h
+        i += 1
+    }
+    s.lay(i)
+    let last = (s.doc.lines[i].laid.rows - 1).to_f32()
+    let r = std.f32.floor((y - top - s.doc.lines[i].laid.top) / s.doc.lines[i].laid.row_h)
+    let row = std.num.max(std.num.min(r, last), 0.0).to_u32()
+    let col = s.doc.lines[i].laid.byte_at(row, x - s.doc.lines[i].laid.left)
+    edit.Pos { line: i, col }
+}
+
+fn State.move_to(mut s: edit.State, p: edit.Pos, extend: bool) {
+    s.caret = p
+    if !extend { s.anchor = p }
+    s.goal = .None
+    s.blink = true
+    s.doc.seal()
+}
+
+/// One visual row up or down, keeping the column.
+fn State.vertical(mut s: edit.State, down: bool, extend: bool, rows: u64) needs { edit.Metrics } {
+    s.lay(s.caret.line)
+    let c = s.doc.lines[s.caret.line].laid.cell(s.caret.col)
+    let x = s.goal ?? (c.x + s.doc.lines[s.caret.line].laid.left)
+    let line = s.caret.line
+    let row = c.row
+    let edge = false
+    for _ in 0..rows {
+        if down {
+            if row + 1 < s.doc.lines[line].laid.rows { row += 1 } else if line + 1 < s.doc.lines.len() {
+                line += 1
+                s.lay(line)
+                row = 0
+            } else { edge = true }
+        } else if row > 0 { row -= 1 } else if line > 0 {
+            line -= 1
+            s.lay(line)
+            row = s.doc.lines[line].laid.rows - 1
+        } else { edge = true }
+    }
+    let col = if edge { if down { s.doc.lines[line].text.len() } else { s.doc.lines[line].laid.from.to_u64() } } else { s.doc.lines[line].laid.byte_at(row, x - s.doc.lines[line].laid.left) }
+    s.move_to(edit.Pos { line, col }, extend)
+    s.goal = .Some(x)
+}
+
+/// Replace the selection.
+pub fn State.insert(mut s: edit.State, text: str) {
+    let (a, b) = s.selection()
+    if a != b { s.doc.seal() }
+    s.caret = s.doc.replace(a, b, text, s.caret)
+    s.anchor = s.caret
+    s.goal = .None
+    s.blink = true
+}
+
+/// Replace `from` up to the caret, for accepting a suggestion.
+pub fn State.accept(mut s: edit.State, from: edit.Pos, text: str) {
+    s.doc.seal()
+    s.anchor = s.doc.clamp(from)
+    s.insert(text)
+    s.doc.seal()
+}
+
+/// Take a new version from disk. The caret and scroll stay where they were.
+pub fn State.reload(mut s: edit.State, text: str) {
+    let end = s.doc.end()
+    s.doc.seal()
+    let _ = s.doc.replace(edit.Pos {}, end, text, s.caret)
+    s.doc.seal()
+    s.caret = s.doc.clamp(s.caret)
+    s.anchor = s.caret
+}
+
+fn State.wrap(mut s: edit.State, m: str) {
+    let (a, b) = s.selection()
+    if a.line != b.line { return }
+    if a == b {
+        let (x, y) = s.doc.word_at(a)
+        a = x
+        b = if s.doc.slice(x, y).trim().is_empty() { x } else { y }
+    }
+    let inner = s.doc.slice(a, b)
+    s.doc.seal()
+    let k = m.len()
+    let n = s.doc.lines[a.line].text.len()
+    let out = a.col >= k && b.col + k <= n && s.doc.lines[a.line].text[a.col - k..a.col] == m && s.doc.lines[a.line].text[b.col..b.col + k] == m
+    if out {
+        let _ = s.doc.replace(edit.Pos { line: a.line, col: a.col - k }, edit.Pos { line: b.line, col: b.col + k }, inner, s.caret)
+        s.anchor = edit.Pos { line: a.line, col: a.col - k }
+    } else {
+        let _ = s.doc.replace(a, b, "$m$inner$m", s.caret)
+        s.anchor = edit.Pos { line: a.line, col: a.col + k }
+    }
+    s.caret = edit.Pos { line: a.line, col: s.anchor.col + inner.len() }
+    s.doc.seal()
+}
+
+/// Swap `[ ]` and `[x]` on a line.
+pub fn State.toggle_task(mut s: edit.State, line: u64) {
+    let _ = mark.line(s.doc.lines[line].text, s.doc.lines[line].state, mut s.doc.scratch)
+    let .Task { done } = s.doc.scratch.block else { return }
+    let at = s.doc.lines[line].text.find("[") catch { NotFound {} => return }
+    s.doc.seal()
+    let _ = s.doc.replace(edit.Pos { line, col: at + 1 }, edit.Pos { line, col: at + 2 }, if done { " " } else { "x" }, s.caret)
+    s.doc.seal()
+}
+
+/// What a new line after this one starts with, such as the next bullet or number.
+fn State.continuation(mut s: edit.State, line: u64) -> str {
+    let _ = mark.line(s.doc.lines[line].text, s.doc.lines[line].state, mut s.doc.scratch)
+    let start = s.doc.scratch.marker_start.to_u64()
+    let end = s.doc.scratch.marker_end.to_u64()
+    let head = s.doc.lines[line].text[0..start].clone()
+    match s.doc.scratch.block {
+        .Bullet | .Quote => s.doc.lines[line].text[0..end].clone()
+        .Task { .. } => {
+            head.push(s.doc.lines[line].text[start..start + 2])
+            head.push("[ ] ")
+            head
+        }
+        .Ordered => {
+            let d = start
+            while s.doc.lines[line].text.byte(d) >= '0' && s.doc.lines[line].text.byte(d) <= '9' { d += 1 }
+            let num = std.num.parse_u64(s.doc.lines[line].text[start..d].clone()) ?? 1
+            head.push("${num + 1}")
+            head.push(s.doc.lines[line].text[d..end])
+            head
+        }
+        _ => ""
+    }
+}
+
+fn State.enter(mut s: edit.State) needs { edit.Metrics } {
+    let (a, b) = s.selection()
+    let more = if a.col >= s.home(a.line) { s.continuation(a.line) } else { "" }
+    s.doc.seal()
+    if !more.is_empty() && a == b && s.doc.lines[a.line].text.len() == s.home(a.line) {
+        // Enter on an empty item ends the list.
+        s.anchor = edit.Pos { line: a.line, col: 0 }
+        s.insert("")
+    } else {
+        s.insert("\n$more")
+    }
+    s.doc.seal()
+}
+
+fn State.backspace(mut s: edit.State, word: bool, line: bool) needs { edit.Metrics } {
+    if s.anchor == s.caret {
+        let home = s.home(s.caret.line)
+        if s.caret.col <= home && home > 0 {
+            // At the start of an item, remove its marker first.
+            s.anchor = edit.Pos { line: s.caret.line, col: 0 }
+            s.caret = edit.Pos { line: s.caret.line, col: home }
+        } else if line {
+            s.anchor = edit.Pos { line: s.caret.line, col: home }
+        } else {
+            s.anchor = s.doc.step(s.caret, false, word)
+        }
+    }
+    s.insert("")
+}
+
+fn State.indent(mut s: edit.State, out: bool) {
+    let (a, b) = s.selection()
+    s.doc.seal()
+    for i in a.line..=b.line {
+        let at = edit.Pos { line: i, col: 0 }
+        if out {
+            let n: u64 = 0
+            if s.doc.lines[i].text.starts_with("\t") { n = 1 } else {
+                while n < 4 && n < s.doc.lines[i].text.len() && s.doc.lines[i].text.byte(n) == ' ' { n += 1 }
+            }
+            if n == 0 { continue }
+            let _ = s.doc.replace(at, edit.Pos { line: i, col: n }, "", s.caret)
+            if s.caret.line == i { s.caret.col -= std.num.min(n, s.caret.col) }
+            if s.anchor.line == i { s.anchor.col -= std.num.min(n, s.anchor.col) }
+        } else {
+            let _ = s.doc.replace(at, at, "\t", s.caret)
+            if s.caret.line == i { s.caret.col += 1 }
+            if s.anchor.line == i { s.anchor.col += 1 }
+        }
+    }
+    s.doc.seal()
+}
+
+/// The unfinished `[[` or `#` before the caret.
+fn State.query(s: edit.State) -> Option<edit.Query> {
+    if s.anchor != s.caret { return .None }
+    let line = s.caret.line
+    let i = s.caret.col
+    while i > 0 {
+        let c = s.doc.lines[line].text.byte(i - 1)
+        if c == ']' { return .None }
+        if c == '[' {
+            if i < 2 || s.doc.lines[line].text.byte(i - 2) != '[' { return .None }
+            return .Some(edit.Query { kind: '[', text: s.doc.lines[line].text[i..s.caret.col].clone(), from: edit.Pos { line, col: i } })
+        }
+        i -= 1
+    }
+    i = s.caret.col
+    while i > 0 && word_byte(s.doc.lines[line].text.byte(i - 1)) { i -= 1 }
+    if i > 0 && i < s.caret.col && s.doc.lines[line].text.byte(i - 1) == '#' && (i == 1 || s.doc.lines[line].text.byte(i - 2) == ' ') {
+        return .Some(edit.Query { kind: '#', text: s.doc.lines[line].text[i..s.caret.col].clone(), from: edit.Pos { line, col: i } })
+    }
+    .None
+}
+
+/// The link under a position, if the point is really on its text.
+fn State.link_at(s: edit.State, p: edit.Pos) -> Option<(u16, str)> {
+    for g in s.doc.lines[p.line].laid.segs {
+        if g.target != mark.NO_TARGET && p.col >= g.start.to_u64() && p.col < g.end.to_u64() && (g.flags & (mark.LINK | mark.URL | mark.TAG)) != 0 {
+            return .Some((g.flags, s.doc.lines[p.line].laid.targets[g.target.to_u64()].clone()))
+        }
+    }
+    .None
+}
+
+fn follow(flags: u16, move target: str, new_tab: bool, mut out: Vec<edit.Action>) {
+    if (flags & mark.TAG) != 0 { out.push(.OpenTag(move target)) }
+    else if target.contains("://") || target.starts_with("mailto:") { out.push(.OpenUrl(move target)) }
+    else { out.push(.OpenLink { target: move target, new_tab }) }
+}
+
+pub fn on(mut s: edit.State, move msg: edit.Msg, mut out: Vec<edit.Action>) needs { edit.Metrics } {
+    let rev = s.doc.rev
+    let moved = true
+    match move msg {
+        .Wheel { dy } => { s.off -= dy; s.settle(s.width, s.height); return }
+        .Focus => { s.focused = true; s.blink = true; moved = false }
+        .Blur => { s.focused = false; s.composing = ""; moved = false }
+        .Up => { s.drag = .None; return }
+        .Down { x, y, clicks, shift, cmd } => {
+            s.focused = true
+            let p = s.hit(x, y)
+            let lx = x - s.doc.lines[p.line].laid.left
+            if s.doc.lines[p.line].laid.block is .Task { .. } && lx < -2.0 && lx > -LIST_STEP - 4.0 {
+                s.toggle_task(p.line)
+                out.push(.Changed)
+                s.settle(s.width, s.height)
+                return
+            }
+            // A plain click follows a link unless the caret is already on its line.
+            if clicks == 1 && !shift && s.link_at(p) is .Some(hit) && (cmd || p.line != s.caret.line || (hit.0 & mark.URL) == 0) {
+                let (flags, target) = move hit
+                follow(flags, move target, cmd, mut out)
+                return
+            }
+            if clicks == 2 {
+                let (a, b) = s.doc.word_at(p)
+                s.anchor = a
+                s.caret = b
+                s.drag = .Words { a, b }
+            } else if clicks >= 3 {
+                s.anchor = edit.Pos { line: p.line, col: s.home(p.line) }
+                s.caret = edit.Pos { line: p.line, col: s.doc.lines[p.line].text.len() }
+                s.drag = .Lines { line: p.line }
+            } else {
+                s.move_to(p, shift)
+                s.drag = .Chars
+            }
+            s.settle(s.width, s.height)
+            out.push(.Suggest(.None))
+            return
+        }
+        .Drag { x, y } => {
+            if s.drag is .None { return }
+            let p = s.hit(x, y)
+            match s.drag {
+                .Words { a, b } => {
+                    let (c, d) = s.doc.word_at(p)
+                    if p < a { s.anchor = b; s.caret = c } else { s.anchor = a; s.caret = if d > b { d } else { b } }
+                }
+                .Lines { line } => {
+                    let len = s.doc.lines[p.line].text.len()
+                    if p.line < line { s.anchor = edit.Pos { line, col: s.doc.lines[line].text.len() }; s.caret = edit.Pos { line: p.line, col: 0 } }
+                    else { s.anchor = edit.Pos { line, col: 0 }; s.caret = edit.Pos { line: p.line, col: len } }
+                }
+                _ => s.caret = p
+            }
+            s.blink = true
+        }
+        .Text(t) => { s.composing = ""; s.insert(t); if t == " " { s.doc.seal() } }
+        .Compose(t) => { s.composing = move t; moved = false }
+        .Key { key, mods } => if !s.press(key, mods, mut out) { return }
+    }
+    if moved { s.reveal() } else { s.settle(s.width, s.height) }
+    if s.doc.rev != rev { out.push(.Changed) }
+    out.push(.Suggest(s.query()))
+}
+
+/// Handle a key. Returns false when it changed nothing.
+fn State.press(mut s: edit.State, key: ui.KeyIn, m: ui.Mods, mut out: Vec<edit.Action>) -> bool needs { edit.Metrics } {
+    let (a, b) = s.selection()
+    match key {
+        .Left | .Right => {
+            let right = key is .Right
+            if m.cmd {
+                s.lay(s.caret.line)
+                let c = s.doc.lines[s.caret.line].laid.cell(s.caret.col)
+                let col = s.doc.lines[s.caret.line].laid.byte_at(c.row, if right { 1000000.0 } else { 0.0 })
+                s.move_to(edit.Pos { line: s.caret.line, col }, m.shift)
+            } else if a != b && !m.shift && !m.opt {
+                s.move_to(if right { b } else { a }, false)
+            } else {
+                let p = s.doc.step(s.caret, right, m.opt)
+                let home = s.home(p.line)
+                // Markers are not text: step over them.
+                if p.col < home { p = if right || p.line != s.caret.line || s.caret.line == 0 { edit.Pos { line: p.line, col: home } } else { edit.Pos { line: p.line - 1, col: s.doc.lines[p.line - 1].text.len() } } }
+                s.move_to(p, m.shift)
+            }
+        }
+        .Up | .Down => {
+            let down = key is .Down
+            if m.cmd { s.move_to(if down { s.doc.end() } else { edit.Pos { line: 0, col: s.home(0) } }, m.shift) } else { s.vertical(down, m.shift, 1) }
+        }
+        .PageUp | .PageDown => s.vertical(key is .PageDown, m.shift, std.num.max(s.height / (s.text_pt * look.LINE_HEIGHT) - 3.0, 1.0).to_u64())
+        .Home => s.move_to(edit.Pos { line: s.caret.line, col: s.home(s.caret.line) }, m.shift)
+        .End => s.move_to(edit.Pos { line: s.caret.line, col: s.doc.lines[s.caret.line].text.len() }, m.shift)
+        .Enter => if m.cmd { s.toggle_task(s.caret.line) } else { s.enter() }
+        .Backspace => s.backspace(m.opt, m.cmd)
+        .Delete => {
+            if a == b { s.anchor = s.doc.step(s.caret, true, m.opt) }
+            s.insert("")
+        }
+        .Tab => {
+            let _ = mark.line(s.doc.lines[a.line].text, s.doc.lines[a.line].state, mut s.doc.scratch)
+            let list = s.doc.scratch.block is .Bullet || s.doc.scratch.block is .Ordered || s.doc.scratch.block is .Task { .. }
+            if m.shift || list || a.line != b.line { s.indent(m.shift) } else { s.insert("\t") }
+        }
+        .Space => { s.insert(" "); s.doc.seal() }
+        .Char { ch } => {
+            if m.ctrl && !m.cmd {
+                if ch == 'a' { return s.press(.Left, ui.Mods { cmd: true, shift: m.shift }, mut out) }
+                if ch == 'e' { return s.press(.Right, ui.Mods { cmd: true, shift: m.shift }, mut out) }
+                return false
+            }
+            if !m.cmd { return false }
+            if ch == 'a' { s.anchor = edit.Pos {}; s.caret = s.doc.end(); return false }
+            else if ch == 'c' || ch == 'x' {
+                if a == b { return false }
+                out.push(.Copy(s.doc.slice(a, b)))
+                if ch == 'c' { return false }
+                s.insert("")
+                s.doc.seal()
+            } else if ch == 'v' { out.push(.Paste); return false }
+            else if ch == 'z' {
+                if s.doc.travel(!m.shift) is .Some(p) {
+                    s.caret = s.doc.clamp(p)
+                    s.anchor = s.caret
+                } else { return false }
+            }
+            else if ch == 'b' { s.wrap("**") }
+            else if ch == 'i' { s.wrap("*") }
+            else if ch == 'e' { s.wrap("`") }
+            else { return false }
+        }
+        _ => return false
+    }
+    true
+}
+
+/// Shortcuts the editor claims while focused. Everything else goes to the app.
+pub fn claims(key: ui.KeyIn, m: ui.Mods) -> bool {
+    match key {
+        .Char { ch } => if m.cmd { !m.opt && !m.ctrl && (ch == 'z' || (!m.shift && (ch == 'a' || ch == 'c' || ch == 'x' || ch == 'v' || ch == 'b' || ch == 'i' || ch == 'e'))) } else { m.ctrl && (ch == 'a' || ch == 'e') }
+        .Escape | .F { .. } | .Hotkey { .. } | .Insert => false
+        .Tab => !m.ctrl && !m.cmd
+        .Left | .Right => !(m.cmd && m.opt)
+        _ => true
+    }
+}
