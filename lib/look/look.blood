@@ -59,3 +59,40 @@ pub fn dark() -> look.Palette {
         purple: ui.Color.from_rgb(0x8B7EC8, 1.0)
     }
 }
+
+/// Minimal's Flexoki light palette, including the sidebar, control and highlight overrides.
+pub fn light() -> look.Palette {
+    look.Palette {
+        dark: false
+        bg: ui.Color.from_rgb(0xFFFCF0, 1.0)
+        raised: ui.Color.from_rgb(0xF2F0E5, 1.0)
+        hover: ui.Color.from_rgb(0xF2F0E5, 1.0)
+        active: ui.Color.from_rgb(0xE6E4D9, 1.0)
+        line: ui.Color.from_rgb(0xE8E6DC, 1.0)
+        text: ui.Color.from_rgb(0x100F0F, 1.0)
+        muted: ui.Color.from_rgb(0x6F6E69, 1.0)
+        faint: ui.Color.from_rgb(0xB7B5AC, 1.0)
+        side_muted: ui.Color.from_rgb(0x52524E, 1.0)
+        accent: ui.Color.from_rgb(0xBC5215, 1.0)
+        accent_hover: ui.Color.from_rgb(0x9D4310, 1.0)
+        highlight: ui.Color.from_rgb(0xE2D29C, 1.0)
+        red: ui.Color.from_rgb(0xAF3029, 1.0)
+        yellow: ui.Color.from_rgb(0xAD8301, 1.0)
+        green: ui.Color.from_rgb(0x66800B, 1.0)
+        cyan: ui.Color.from_rgb(0x24837B, 1.0)
+        blue: ui.Color.from_rgb(0x205EA6, 1.0)
+        purple: ui.Color.from_rgb(0x5E409D, 1.0)
+    }
+}
+
+/// Install once with runner.set_fonts(look.faces()). Pass an absolute path for bundled Geist.
+/// The macOS host takes the first face in a file and cannot synthesize weight or slant.
+/// Plex's real bold and italic have nearly identical cap and x-heights at 17 pt.
+pub fn faces(regular: str = "GeistSerif-Regular") -> ui.app.FontSet {
+    let fonts = ui.app.FontSet.new()
+    fonts.add(SERIF, regular)
+    fonts.add(SERIF_BOLD, "IBMPlexSerif-Bold")
+    fonts.add(SERIF_ITALIC, "IBMPlexSerif-Italic")
+    fonts.add(MONO, "Menlo-Regular")
+    fonts
+}
