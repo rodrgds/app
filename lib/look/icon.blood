@@ -1,0 +1,52 @@
+namespace look
+
+@derive(Copy)
+priv enum Op {
+    Start(f32, f32)
+    Line(f32, f32)
+    Quad(f32, f32, f32, f32)
+    Cubic(f32, f32, f32, f32, f32, f32)
+    Circle(f32, f32, f32)
+    Close
+}
+
+priv fn stroke(mut c: ui.canvas.Ctx, ops: [Op], s: f32, st: ui.canvas.StrokeStyle) {
+    let at = ui.canvas.Pt.new(0.0, 0.0)
+    let start = at
+    for op in ops {
+        match op {
+            .Start(x, y) => {
+                at = ui.canvas.Pt.new(x * s, y * s)
+                start = at
+            }
+            .Line(x, y) => {
+                let to = ui.canvas.Pt.new(x * s, y * s)
+                c.line(at, to, st)
+                at = to
+            }
+            .Quad(ax, ay, x, y) => {
+                let to = ui.canvas.Pt.new(x * s, y * s)
+                c.quad_bezier(at, ui.canvas.Pt.new(ax * s, ay * s), to, st)
+                at = to
+            }
+            .Cubic(ax, ay, bx, by, x, y) => {
+                let to = ui.canvas.Pt.new(x * s, y * s)
+                c.cubic_bezier(at, ui.canvas.Pt.new(ax * s, ay * s), ui.canvas.Pt.new(bx * s, by * s), to, st)
+                at = to
+            }
+            .Circle(x, y, r) => c.arc(ui.canvas.Pt.new(x * s, y * s), r * s, 0.0, 6.2831853, st)
+            .Close => {
+                if at != start { c.line(at, start, st) }
+                at = start
+            }
+        }
+    }
+}
+
+/// Draw a Lucide icon by name. Unknown names draw "file-text".
+pub fn icon<Msg>(mut v: ui.View<Msg>, key: str, name: str, size: f32, color: ui.Color) {
+    let scale = size / 24.0
+    v.canvas_static(key, ui.Size { w: size, h: size }, |mut c| {
+        lucide(mut c, name, scale, ui.canvas.StrokeStyle { width: 2.0 * scale, ink: color, caps: ui.CAP_ROUND })
+    })
+}

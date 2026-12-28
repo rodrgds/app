@@ -1,0 +1,5 @@
+Package {
+    name: "generate"
+    entry: "generate.main"
+    deps: [Dep { name: "svg", source: .Blood }]
+}

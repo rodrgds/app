@@ -59,9 +59,3 @@ pub fn dark() -> look.Palette {
         purple: ui.Color.from_rgb(0x8B7EC8, 1.0)
     }
 }
-
-/// Draw a Lucide icon by its Lucide name, such as "book-open". Unknown names draw "file-text".
-pub fn icon<Msg>(mut v: ui.View<Msg>, key: str, _name: str, size: f32, color: ui.Color) {
-    let st = v.style(ui.Style { border: .Some(color), border_w: 1.0, radius: 3.0 })
-    v.rect(key, ui.Box { w: .Fixed(size), h: .Fixed(size), style: st })
-}
