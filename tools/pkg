@@ -26,7 +26,7 @@ db="$box/db"
 case $verb in
     check | lint) exec blood --db "$db" --all-errors "$verb" "lib/$name" "$@" ;;
     test) exec blood --db "$db" test "$name" "$@" ;;
-    lock) exec blood --db "$db" pkg lock "$@" ;;
+    lock) exec blood pkg lock "$@" ;;
     build) entry=$1; shift; mkdir -p out; exec blood --db "$db" build "$entry" -o "out/$entry" "$@" ;;
     run) entry=$1; shift; exec blood --db "$db" run "$entry" "$@" ;;
     *) echo "unknown command: $verb" >&2; exit 2 ;;
