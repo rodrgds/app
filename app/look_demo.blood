@@ -1,0 +1,172 @@
+/// tools/pkg app run app.look_demo.main [-- --light --palette]
+namespace app.look_demo
+
+priv enum Msg { Theme, Select(u64), Task(u64), Note, Open, Close, Search(str) }
+
+priv struct State {
+    light: bool = false
+    active: u64 = 3
+    done: [bool; 4] = [false, false, false, true]
+    note: bool = true
+    open: bool = false
+    query: str = ""
+}
+
+priv const TITLES: [str; 6] = ["Tasks", "People", "Notes", "Field notes", "Reading list", "Travel"]
+priv const ICONS: [str; 6] = ["list-checks", "users", "book-open", "file-text", "file-text", "plane"]
+
+priv fn nav(mut v: ui.View<Msg>, s: State, p: look.Palette, index: u64) {
+    let depth: u64 = if index == 3 || index == 4 { 1 } else { 0 }
+    look.nav_row(mut v, TITLES[index], p, ICONS[index], TITLES[index], depth, s.active == index, .Select(index))
+}
+
+priv fn sidebar(mut v: ui.View<Msg>, s: State, p: look.Palette) {
+    v.col("sidebar", ui.Box { w: .Fixed(232.0), h: .Fill, pad: ui.Insets.xy(8.0, 2.0) }) { mut v =>
+        v.row("tools", ui.Box { gap: 6.0, align: .Center, pad: ui.Insets { left: 80.0, right: 4.0 } }) { mut v =>
+            look.icon_button(mut v, "open", p, "search", "Find a note", .Open)
+            look.shortcut(mut v, "keys", p, "⌘ K")
+            v.spacer("gap", .Fill, .Fixed(1.0))
+            look.icon_button(mut v, "theme", p, if s.light { "moon" } else { "sun" }, "Switch theme", .Theme)
+        }
+        v.spacer("space", .Fill, .Fixed(16.0))
+        look.section_label(mut v, "favorites", p, "Favorites")
+        for i in 0..2 { nav(mut v, s, p, i) }
+        v.spacer("break", .Fill, .Fixed(14.0))
+        look.section_label(mut v, "personal", p, "Personal")
+        for i in 2..6 { nav(mut v, s, p, i) }
+    }
+    let rule = v.style(ui.Style { bg: .Some(p.line) })
+    v.rect("rule", ui.Box { w: .Fixed(1.0), h: .Fill, style: rule })
+}
+
+priv fn word(mut v: ui.View<Msg>, p: look.Palette, text: str, face: u8, size: f32) {
+    let st = v.style(ui.Style { color: .Some(p.text), font: ui.Font.sized(size, face) })
+    v.label_styled(text, st)
+}
+
+priv fn checklist(mut v: ui.View<Msg>, s: State, p: look.Palette) {
+    let tasks = ["Confirm the train tickets", "Pack the camera", "Return the guidebook", "Print the map"]
+    let priority = ["P1", "P2", "P3", "P4"]
+    v.col("list", ui.Box { gap: 5.0 }) { mut v =>
+        for i in 0..4 {
+            v.row_ix(i, ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                look.task_checkbox(mut v, "task", p, tasks[i], s.done[i], priority[i], .Task(i))
+                let text = v.style(ui.Style {
+                    font: ui.Font.sized(look.UI_PT, ui.FACE_REGULAR)
+                    color: .Some(if s.done[i] { p.muted } else { p.text })
+                })
+                v.text("text", tasks[i], text)
+                v.on_click(.Task(i))
+            }
+        }
+        v.row("note", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+            look.note_checkbox(mut v, "box", p, "Write a few lines", s.note, .Note)
+            word(mut v, p, "Write a few lines", look.SERIF, look.TEXT_PT)
+        }
+    }
+}
+
+priv fn icons(mut v: ui.View<Msg>, p: look.Palette) {
+    let available = v.width() - (if v.width() > 730.0 { 305.0 } else { 72.0 })
+    let cols = std.num.min(14u64, (std.num.max(38.0, available + 20.0) / 38.0).to_u64())
+    v.col("icons", ui.Box { gap: 14.0 }) { mut v =>
+        for row in 0..((look.ICON_NAMES.len() + cols - 1) / cols) {
+            v.row_ix(row, ui.Box { gap: 20.0 }) { mut v =>
+                for col in 0..cols {
+                    let i = row * cols + col
+                    if i < look.ICON_NAMES.len() {
+                        let name = look.ICON_NAMES[i]
+                        look.icon(mut v, name, name, 18.0, p.side_muted)
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn palette(mut v: ui.View<Msg>, s: State, p: look.Palette) {
+    look.modal(mut v, "palette", p, 520.0, .Close) { mut v =>
+        v.col("results", ui.Box { gap: 8.0, pad: ui.Insets.all(12.0) }) { mut v =>
+            let spec = ui.FieldSpec { style: v.style(look.input_style(p)) }
+            v.field("query", "Find a note", s.query, spec, |move query| .Search(move query))
+            let query = std.text.ascii_lower_str(s.query)
+            for i in 2..6 {
+                if std.text.ascii_lower_str(TITLES[i]).contains(query) {
+                    look.nav_row(mut v, TITLES[i], p, ICONS[i], TITLES[i], 0, s.active == i, .Select(i))
+                }
+            }
+            v.row("actions", ui.Box { align: .Center, justify: .End }) { mut v =>
+                look.shortcut(mut v, "key", p, "Esc")
+                look.text_button(mut v, "close", p, "Close", .Plain, .Close)
+            }
+        }
+    }
+}
+
+priv fn draw(s: State, mut v: ui.View<Msg>) {
+    let p = if s.light { look.light() } else { look.dark() }
+    let bg = v.style(ui.Style { bg: .Some(p.bg) })
+    v.stack("root", ui.Box { h: .Fill, style: bg }) { mut v =>
+        v.key(.Char { ch: 'k' }, ui.Mods { cmd: true }, .Open)
+        v.row("split", ui.Box.fill()) { mut v =>
+            if v.width() > 730.0 { sidebar(mut v, s, p) }
+            v.scroll("page", ui.Box.fill()) { mut v =>
+                v.col("content", ui.Box { max_w: look.LINE_WIDTH + 72.0, gap: 18.0, pad: ui.Insets.all(36.0) }) { mut v =>
+                    word(mut v, p, TITLES[s.active], look.SERIF, 32.0)
+                    v.row("type", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+                        word(mut v, p, "Day one", look.SERIF_BOLD, look.TEXT_PT)
+                        word(mut v, p, "Along the river", look.SERIF_ITALIC, look.TEXT_PT)
+                        word(mut v, p, "09:30", look.MONO, 13.0)
+                    }
+                    v.row("tags", ui.Box { gap: 6.0 }) { mut v =>
+                        look.chip(mut v, "trip", p, "Travel")
+                        look.chip(mut v, "draft", p, "Draft", .Some(p.cyan))
+                    }
+                    look.divider(mut v, "line", p)
+                    checklist(mut v, s, p)
+                    v.row("actions", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                        look.text_button(mut v, "find", p, "Find a note", .Primary, .Open)
+                        look.text_button(mut v, "theme", p, if s.light { "Dark mode" } else { "Light mode" }, .Plain, .Theme)
+                    }
+                    look.divider(mut v, "bottom", p)
+                    icons(mut v, p)
+                }
+            }
+        }
+        if s.open { palette(mut v, s, p) }
+    }
+}
+
+priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    match move msg {
+        .Theme => s.light = !s.light
+        .Select(i) => { s.active = i; s.open = false }
+        .Task(i) => s.done[i] = !s.done[i]
+        .Note => s.note = !s.note
+        .Open => {
+            s.open = true
+            s.query = ""
+            cmds.focus(ui.key("root").child("palette").child("frame").child("card").child("results").child("query"))
+        }
+        .Close => s.open = false
+        .Search(query) => s.query = move query
+    }
+}
+
+priv fn shell(_s: State, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
+    sh.window(ui.app.MAIN, "Tinta Look", 920.0, 640.0)
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost, std.sys.Host } {
+        let state = State {}
+        let options = std.os.args()
+        state.light = options.contains("--light")
+        state.open = options.contains("--palette")
+        let runner = ui.app.Runner.open<ui.app.Main, Msg>()
+        defer runner.close()
+        runner.set_fonts(look.faces())
+        while runner.next(mut state, shell, { _id, s, mut v => draw(s, mut v) }, on) {}
+        0
+    }
+}
