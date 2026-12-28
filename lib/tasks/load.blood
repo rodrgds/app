@@ -181,6 +181,7 @@ priv fn snapshot(root: str, today: str) -> Snapshot needs { std.sys.Fs } fails {
             s.notes.insert(move path, text.clone())
         }
     }
+    advance_checked(mut s.store, today)?
     read_settings(mut s.store, read_file(root, SETTINGS)? ?? "")
     s
 }

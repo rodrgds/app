@@ -1,0 +1,118 @@
+namespace tasks
+
+pub fn add_days(date: str, days: i64) -> str {
+    let .Some(d) = (try std.time.parse_date(date)).ok() else { return "" }
+    let .Some(next) = std.time.add_days_checked(d, days) else { return "" }
+    std.time.format_date(next)
+}
+
+priv fn weekday(d: std.time.Date) -> u64 {
+    match std.time.weekday(d) {
+        .Sun => 0
+        .Mon => 1
+        .Tue => 2
+        .Wed => 3
+        .Thu => 4
+        .Fri => 5
+        .Sat => 6
+    }
+}
+
+priv fn normalize(mut rule: Repeat) {
+    if rule.interval == 0 { rule.interval = 1 }
+    if rule.ends == "afterOccurrences" && rule.ends_count == 0 { rule.ends_count = 1 }
+    let days: Vec<u64> = []
+    if rule.frequency == "weekly" && rule.mode == "scheduledDate" {
+        for i in 1..=7 {
+            if rule.weekdays.contains(i % 7) { days.push(i % 7) }
+        }
+    }
+    rule.weekdays = move days
+}
+
+priv fn anchored(d: std.time.Date, months: i64, target: u64) -> str {
+    let month = std.time.add_months(d, months)
+    let last = std.time.days_in_month(month.year, month.month).to_u64()
+    let day = std.num.min(target, last)
+    std.time.format_date(std.time.add_days(month, day.to_i64() - month.day.to_i64()))
+}
+
+priv fn step(rule: Repeat, date: str) -> str fails { Error } {
+    let d = std.time.parse_date(date) catch { _ => fail .Invalid("date") }
+    if rule.interval > 3652425 || rule.interval == 0 { fail .Invalid("interval") }
+    let n = rule.interval.to_i64()
+    let w = weekday(d)
+    if rule.frequency == "daily" { return add_days(date, n) }
+    if rule.frequency == "weekly" {
+        let offset = n * 7
+        for day in rule.weekdays {
+            let from = ((w + 6) % 7).to_i64()
+            let to = ((day + 6) % 7).to_i64()
+            let diff = to - from
+            offset = std.num.min(offset, if diff > 0 { diff } else { n * 7 + diff })
+        }
+        return add_days(date, offset)
+    }
+    if rule.frequency == "weekdays" {
+        let first = if w == 5 { 3i64 } else if w == 6 { 2i64 } else { 1i64 }
+        let start = weekday(std.time.add_days(d, first)).to_i64()
+        let rest = n - 1
+        return add_days(date, first + rest + (start - 1 + rest) / 5 * 2)
+    }
+    let yearly = rule.frequency == "yearly"
+    if !yearly && rule.frequency != "monthly" { fail .Invalid("frequency") }
+    let scheduled = rule.mode == "scheduledDate"
+    let day = if scheduled && rule.day_of_month != 0 { rule.day_of_month } else { d.day.to_u64() }
+    let month = if yearly && scheduled && rule.month != 0 { rule.month } else { d.month.to_u64() }
+    if day > 31 || month > 12 { fail .Invalid("anchor") }
+    let size: i64 = if yearly { 12 } else { 1 }
+    let offset = size * n + month.to_i64() - d.month.to_i64()
+    if scheduled {
+        let earlier = anchored(d, offset - size, day)
+        if earlier > date { return earlier }
+    }
+    anchored(d, offset, day)
+}
+
+pub fn next_occurrence(rule: Repeat, date: str) -> str fails { Error } {
+    let r = rule.clone()
+    normalize(mut r)
+    let next = step(r, date)?
+    if !valid_date(next) || next <= date { fail .Invalid("repeat") }
+    next
+}
+
+priv fn finish(mut task: Task, today: str) fails { Error } {
+    task.completed = true
+    task.completed_date = today.clone()
+    let .Some(r) = task.repeat else { return }
+    let rule = r.clone()
+    normalize(mut rule)
+    let scheduled = rule.mode == "scheduledDate"
+    let start = if scheduled && task.due != "" { task.due.clone() } else { today.clone() }
+    let d = std.time.parse_date(start) catch { _ => fail .Invalid("date") }
+    if scheduled && (rule.frequency == "monthly" || rule.frequency == "yearly") {
+        if rule.day_of_month == 0 { rule.day_of_month = d.day.to_u64() }
+        if rule.frequency == "yearly" && rule.month == 0 { rule.month = d.month.to_u64() }
+    }
+    let next = next_occurrence(rule, start)?
+    while next <= today { next = next_occurrence(rule, next)? }
+    task.completed_occurrences.push(today.clone())
+    if rule.ends == "afterOccurrences" && task.completed_occurrences.len() >= rule.ends_count ||
+        rule.ends == "onDate" && rule.ends_date != "" && next > rule.ends_date {
+        task.repeat = .None
+        return
+    }
+    task.repeat = .Some(move rule)
+    task.completed = false
+    task.completed_date = ""
+    if next != task.due { task.day_rank = 0 }
+    task.due = move next
+    task.source_path = path_for(task.due)
+}
+
+priv fn advance_checked(mut s: Store, today: str) fails { Error } {
+    for task in mut s.tasks {
+        if task.completed && task.repeat.is_some() { finish(mut task, today)? }
+    }
+}
