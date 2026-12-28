@@ -1,0 +1,6 @@
+/// Run the sidebar on its own: `tools/pkg app run app.side_demo.main`.
+namespace app.side_demo
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost } { side.demo.show() }
+}
