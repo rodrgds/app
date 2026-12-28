@@ -18,9 +18,13 @@ git -C "$root" archive HEAD workspace.blood package.lock assets app lib | tar -x
 rsync -a --delete "$root/$dir/" "$box/next/$dir/"
 mkdir -p "$box/ws"
 # Checksums keep timestamps stable, so blood's cache stays warm between runs. The lock file
-# is kept because it can differ from the committed one while a dependency is being added.
+# is kept because it can differ from the committed one while a dependency is being added, until
+# a new one is committed.
 rsync -rc --delete --exclude /package.lock --exclude /out "$box/next/" "$box/ws/"
-[ -f "$box/ws/package.lock" ] || cp "$box/next/package.lock" "$box/ws/"
+if ! cmp -s "$box/next/package.lock" "$box/committed.lock"; then
+    cp "$box/next/package.lock" "$box/ws/package.lock"
+    cp "$box/next/package.lock" "$box/committed.lock"
+fi
 rm -r "$box/next"
 cd "$box/ws"
 db="$box/db"
