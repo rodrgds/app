@@ -1,0 +1,67 @@
+/// Theme tokens, faces and shared visual primitives. Every view draws through this package so
+/// a theme change is one edit. Colors are Flexoki, exactly as the Obsidian setup renders them.
+namespace look
+
+pub const SERIF: u8 = 16
+pub const SERIF_BOLD: u8 = 17
+pub const SERIF_ITALIC: u8 = 18
+pub const MONO: u8 = 19
+
+/// Page column, in points: 44em at 17.
+pub const LINE_WIDTH: f32 = 748.0
+pub const TEXT_PT: f32 = 17.0
+pub const LINE_HEIGHT: f32 = 1.65
+pub const UI_PT: f32 = 14.0
+
+@derive(Copy)
+pub struct Palette {
+    pub dark: bool
+    pub bg: ui.Color
+    pub raised: ui.Color
+    pub hover: ui.Color
+    pub active: ui.Color
+    pub line: ui.Color
+    pub text: ui.Color
+    pub muted: ui.Color
+    pub faint: ui.Color
+    pub side_muted: ui.Color
+    pub accent: ui.Color
+    pub accent_hover: ui.Color
+    pub highlight: ui.Color
+    pub red: ui.Color
+    pub yellow: ui.Color
+    pub green: ui.Color
+    pub cyan: ui.Color
+    pub blue: ui.Color
+    pub purple: ui.Color
+}
+
+pub fn dark() -> look.Palette {
+    look.Palette {
+        dark: true
+        bg: ui.Color.from_rgb(0x100F0F, 1.0)
+        raised: ui.Color.from_rgb(0x1C1B1A, 1.0)
+        hover: ui.Color.from_rgb(0x1C1B1A, 1.0)
+        active: ui.Color.from_rgb(0x282726, 1.0)
+        line: ui.Color.from_rgb(0x262523, 1.0)
+        text: ui.Color.from_rgb(0xCECDC3, 1.0)
+        muted: ui.Color.from_rgb(0x878580, 1.0)
+        faint: ui.Color.from_rgb(0x575653, 1.0)
+        side_muted: ui.Color.from_rgb(0x9C9B94, 1.0)
+        accent: ui.Color.from_rgb(0xDA702C, 1.0)
+        accent_hover: ui.Color.from_rgb(0xEC8B49, 1.0)
+        highlight: ui.Color.from_rgb(0x665112, 1.0)
+        red: ui.Color.from_rgb(0xD14D41, 1.0)
+        yellow: ui.Color.from_rgb(0xD0A215, 1.0)
+        green: ui.Color.from_rgb(0x879A39, 1.0)
+        cyan: ui.Color.from_rgb(0x3AA99F, 1.0)
+        blue: ui.Color.from_rgb(0x4385BE, 1.0)
+        purple: ui.Color.from_rgb(0x8B7EC8, 1.0)
+    }
+}
+
+/// Draw a Lucide icon by its Lucide name, such as "book-open". Unknown names draw "file-text".
+pub fn icon<Msg>(mut v: ui.View<Msg>, key: str, _name: str, size: f32, color: ui.Color) {
+    let st = v.style(ui.Style { border: .Some(color), border_w: 1.0, radius: 3.0 })
+    v.rect(key, ui.Box { w: .Fixed(size), h: .Fixed(size), style: st })
+}

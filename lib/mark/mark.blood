@@ -1,0 +1,59 @@
+/// Obsidian-flavoured Markdown, one source line at a time, for a live-preview editor. Pure.
+namespace mark
+
+@derive(Copy, Eq, Show)
+pub enum Style {
+    Text
+    Bold
+    Italic
+    BoldItalic
+    Strike
+    Highlight
+    Code
+    /// Internal link text. `Span.target` indexes `Line.targets`.
+    Link
+    /// External link text.
+    Url
+    Tag
+    /// Syntax characters. Hidden unless the caret is on the line.
+    Syntax
+    /// Obsidian comments and trailing block ids: always hidden outside source mode.
+    Hidden
+    Muted
+}
+
+/// Styled byte range of the source line. Spans are sorted, contiguous and cover the whole line.
+@derive(Copy, Eq, Show)
+pub struct Span { pub start: u32, pub end: u32, pub style: mark.Style, pub target: u16 = 65535 }
+
+@derive(Copy, Eq, Show)
+pub enum Block {
+    Paragraph
+    Heading { level: u8 }
+    /// `depth` counts list nesting from 0. `marker_end` is the byte after the marker and its space.
+    Bullet { depth: u8, marker_end: u32 }
+    Ordered { depth: u8, marker_end: u32 }
+    Task { depth: u8, marker_end: u32, done: bool }
+    Quote { depth: u8 }
+    /// First line of `> [!kind] title`.
+    Callout
+    CodeFence
+    Code
+    Frontmatter
+    TableRow { header: bool }
+    TableRule
+    Rule
+    /// A line holding only an image or note embed. Its target is `Line.targets[0]`.
+    Embed
+    Blank
+}
+
+pub struct Line {
+    pub block: mark.Block = .Blank
+    pub spans: Vec<mark.Span> = []
+    pub targets: Vec<str> = []
+}
+
+/// Carried from one line to the next so a change reparses only until the state settles.
+@derive(Copy, Eq, Show)
+pub enum State { Start, Body, Frontmatter, Fence { tick: u8, len: u8 }, Quote, Table }

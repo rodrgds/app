@@ -1,0 +1,6 @@
+Package {
+    name: "tasks"
+    deps: [
+        Dep { name: "vault", source: .Path { path: "../vault" } }
+    ]
+}

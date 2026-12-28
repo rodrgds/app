@@ -1,0 +1,52 @@
+/// The vault is a folder of Markdown files. This package lists, indexes, reads and writes it.
+/// Files are the only source of truth; the index is derived and can always be rebuilt.
+namespace vault
+
+/// A frontmatter value.
+@derive(Eq)
+pub enum Value {
+    Null
+    Bool(bool)
+    Num(f64)
+    Text(str)
+    List(Vec<vault.Value>)
+}
+
+@derive(Eq)
+pub struct Prop { pub name: str, pub value: vault.Value }
+
+/// One wikilink, embed or relative Markdown link. `target` has no alias and no `#heading`.
+@derive(Eq)
+pub struct Link { pub target: str, pub heading: str, pub embed: bool, pub line: u64 }
+
+@derive(Eq)
+pub struct Heading { pub level: u8, pub text: str, pub line: u64 }
+
+/// One file. `path` is vault-relative with `/` separators and is the identity everywhere.
+pub struct Entry {
+    pub path: str
+    /// File name without extension.
+    pub name: str
+    /// Parent folder path, "" at the root.
+    pub folder: str
+    /// Lowercase extension without the dot.
+    pub ext: str
+    pub size: u64
+    pub mtime_ms: i64
+    pub ctime_ms: i64
+    /// The fields below are filled for `.md` files only.
+    pub props: Vec<vault.Prop>
+    /// Tags without `#`, from frontmatter and body.
+    pub tags: Vec<str>
+    pub aliases: Vec<str>
+    pub links: Vec<vault.Link>
+    pub headings: Vec<vault.Heading>
+}
+
+pub struct Index {
+    pub root: str
+    /// Sorted by path.
+    pub entries: Vec<vault.Entry>
+    /// Every folder path, sorted, without the root.
+    pub folders: Vec<str>
+}

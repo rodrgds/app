@@ -1,0 +1,21 @@
+Package {
+    name: "app"
+    entry: "app.main"
+    deps: [
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true }
+        Dep { name: "ui.tokens", source: .Blood }
+        Dep { name: "motion", source: .Blood }
+        Dep { name: "look", source: .Path { path: "../lib/look" } }
+        Dep { name: "vault", source: .Path { path: "../lib/vault" } }
+        Dep { name: "mark", source: .Path { path: "../lib/mark" } }
+        Dep { name: "edit", source: .Path { path: "../lib/edit" } }
+        Dep { name: "tasks", source: .Path { path: "../lib/tasks" } }
+        Dep { name: "base", source: .Path { path: "../lib/base" } }
+        Dep { name: "side", source: .Path { path: "../lib/side" } }
+        Dep { name: "board", source: .Path { path: "../lib/board" } }
+        Dep { name: "sync", source: .Path { path: "../lib/sync" } }
+        Dep { name: "site", source: .Path { path: "../lib/site" } }
+        Dep { name: "find", source: .Path { path: "../lib/find" } }
+    ]
+}

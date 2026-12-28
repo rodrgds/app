@@ -1,0 +1,67 @@
+# Tinta
+
+Rodrigo's personal notes app, written entirely in Blood 0.0.26. It opens an ordinary Obsidian
+vault: Markdown files and folders are the only source of truth, with no server and no private
+database. It replaces one person's Obsidian workflow, not Obsidian.
+
+## Goals, in order
+
+1. Never lose or mangle a note. Writes are atomic and touch only what changed.
+2. Fast: window with content in under 150 ms, keystroke to frame under 8 ms, under 120 MB.
+3. Beautiful. The current Obsidian setup (`~/.cache/tinta/obsidian-reference.png`) is the floor.
+   Same fonts, colors and calm density, with better spacing, alignment and states. No decoration.
+4. Easy to extend. New features arrive often.
+
+## Shape
+
+`app` owns the window, tabs, shortcuts and wiring. Each feature is a package in `lib/`:
+
+| Package | Owns |
+|---|---|
+| `look` | palette, faces, icons, shared visual primitives |
+| `vault` | listing, index, frontmatter, links, atomic writes, file watching |
+| `mark` | Markdown line parser for live preview (pure) |
+| `edit` | the live-preview editor widget |
+| `tasks` | tasks, repeats, natural dates, calendar events (data, no UI) |
+| `board` | the Tasks & Goals views |
+| `base` | `.base` files: query engine and table view |
+| `side` | sidebar sections, tree and calendar |
+| `find` | quick switcher, command palette and global search modals |
+| `site` | website posts, checks and publishing for `site/` |
+| `sync` | LiveSync-compatible CouchDB replication |
+
+A package with UI always has the same four pieces, so a new feature is a new package plus one
+registration in `app/features.blood`:
+
+```blood
+pub struct State { .. }                        // plain data
+pub enum Msg { .. }                            // what can happen inside the view
+pub enum Action { OpenNote(str) .. }           // what it asks the app to do
+pub fn draw<M: std.Clone + std.Storable>(s: State, .., p: look.Palette, mut v: ui.View<M>, wrap: |move Msg| -> M)
+pub fn on(mut s: State, .., move msg: Msg, mut out: Vec<Action>)
+```
+
+`draw` never does I/O or heavy work. `on` returns requests through `out` and does not reach into
+other features. Packages depend on `look`, `vault`, `tasks` and `mark`, never on another view or
+on `app`.
+
+The Blood checkout for reading source, READMEs and tests is `~/.cache/tinta/blood-src`.
+
+## Rules
+
+- Everything is Blood. No JavaScript, no web view.
+- Colors, sizes and icons come from `look`. Icons are Lucide names.
+- Preserve unknown frontmatter, metadata fields, line endings and formatting byte for byte.
+- Never open `~/2ndbrain` from a test or tool. Use `~/.cache/tinta/fixture-vault`, which is
+  read-only and private: copy it to a temp folder to write, and never commit its contents.
+- Test behavior that matters, in sibling `*_tests.blood` files. A test in `foo_tests.blood`
+  shares namespace `foo`, so its name must not match a function in `foo`.
+- Commits are `type(scope): subject`, with no attribution trailers.
+
+## Commands
+
+```sh
+blood check lib/NAME        # a syntax error anywhere in the workspace blocks every package
+blood test NAME
+blood build app.main -o build/tinta
+```

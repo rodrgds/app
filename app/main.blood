@@ -1,0 +1,56 @@
+namespace app
+
+const SERIF: u8 = look.SERIF
+
+pub enum Msg { Insert(str), Backspace, Newline, Nothing }
+
+pub struct State { text: str }
+
+fn draw(s: State, mut v: ui.View<Msg>) {
+    let bg = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x100F0F, 1.0)), pad: ui.Insets.all(40.0) })
+    v.col("root", ui.Box { h: .Fill, gap: 12.0, style: bg }) { mut v =>
+        let title = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xCECDC3, 1.0)), font: ui.Font.sized(34.0, SERIF) })
+        v.text("title", "2026-12-28", title)
+        v.stack("editor", ui.Box { h: .Fixed(200.0) }) { mut v =>
+            v.on_input { move ev =>
+                match ev.kind {
+                    .Text { text } => .Send(.Insert(text.clone()))
+                    .Key { key: .Space, .. } => .Send(.Insert(" "))
+                    .Key { key: .Backspace, .. } => .Send(.Backspace)
+                    .Key { key: .Enter, .. } => .Send(.Newline)
+                    .Down { .. } => .Take
+                    _ => .Pass
+                }
+            }
+            let ink = ui.Color.from_rgb(0xCECDC3, 1.0)
+            let link = ui.Color.from_rgb(0xDA702C, 1.0)
+            let _ = v.paint_text("Mixed ", ui.PaintText { at: ui.Rect { x: 0.0, y: 0.0, w: 200.0, h: 28.0 }, color: ink, font: ui.Font.sized(18.0, SERIF) })
+            let _ = v.paint_text("styles", ui.PaintText { at: ui.Rect { x: 60.0, y: 0.0, w: 200.0, h: 28.0 }, color: link, font: ui.Font.sized(18.0, ui.FACE_BOLD) })
+            let _ = v.paint_text(s.text, ui.PaintText { at: ui.Rect { x: 0.0, y: 40.0, w: 700.0, h: 28.0 }, color: ink, font: ui.Font.sized(18.0, SERIF) })
+        }
+    }
+}
+
+fn on(mut s: State, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
+    match move msg {
+        .Insert(t) => s.text.push(t)
+        .Backspace => { if s.text.len() > 0 { s.text = s.text[0..s.text.floor_char_boundary(s.text.len() - 1)].clone() } }
+        .Newline => s.text.push("\n")
+        .Nothing => {}
+    }
+}
+
+fn shell(_s: State, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
+    sh.window(ui.app.MAIN, "tinta", 900.0, 600.0)
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost } {
+        let r = ui.app.Runner.open<ui.app.Main, Msg>()
+        defer r.close()
+        r.font(SERIF, "/Users/rgo/dev/tinta/assets/fonts/GeistSerif-Regular.ttf")
+        let s = State { text: "" }
+        while r.next(mut s, shell, { _id, s, mut v => draw(s, mut v) }, on) {}
+        0
+    }
+}

@@ -1,0 +1,9 @@
+Package {
+    name: "find"
+    deps: [
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "look", source: .Path { path: "../look" } }
+        Dep { name: "vault", source: .Path { path: "../vault" } }
+        Dep { name: "fuzzy", source: .Blood }
+    ]
+}
