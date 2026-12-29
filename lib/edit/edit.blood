@@ -2,7 +2,8 @@
 /// scroll position, so a note never has to be laid out in full.
 namespace edit
 
-pub struct Image { pub target: str, pub id: ui.ImageId, pub w: f32, pub h: f32 }
+/// `tone` is for `look.matte`, behind an inline logo.
+pub struct Image { pub target: str, pub id: ui.ImageId, pub w: f32, pub h: f32, pub tone: str = "" }
 
 pub struct State {
     pub doc: edit.Doc
@@ -438,7 +439,8 @@ pub fn State.accept(mut s: edit.State, from: edit.Pos, text: str) {
     let end = s.caret
     if text.ends_with("]]") {
         let tail: view str = s.doc.lines[end.line].text[end.col..]
-        if tail.starts_with("]]") { end.col += 2 } else if tail.starts_with("]") { end.col += 1 }
+        if text.ends_with(LOGO_END) && tail.starts_with(LOGO_END) { end.col += LOGO_END.len() }
+        else if tail.starts_with("]]") { end.col += 2 } else if tail.starts_with("]") { end.col += 1 }
     }
     s.caret = s.doc.replace(a, end, text, s.caret)
     s.anchor = s.caret
@@ -612,7 +614,8 @@ fn State.query(mut s: edit.State) -> Option<edit.Query> {
         if !link && sp.target != mark.NO_TARGET && (sp.flags & mark.TAG) == 0 { return .None }
     }
     let kind: u8 = if !link { '#' } else if at > 0 && t.byte(at - 1) == '!' { '!' } else { '[' }
-    if kind == '!' && s.gallery_at(line) is .Some { kind = 'P' }
+    if kind == '!' && t[n..].starts_with(LOGO_END) { kind = 'L' }
+    else if kind == '!' && s.gallery_at(line) is .Some { kind = 'P' }
     .Some(edit.Query { kind, text: t[i..n].clone(), from: edit.Pos { line, col: i } })
 }
 

@@ -25,9 +25,20 @@ pub fn suggest(mut s: State, index: vault.Index, kind: u8, text: str, x: f32, y:
 }
 
 /// One thing to pick from a list the app has already narrowed down.
-pub struct Offer { pub id: u64, pub title: str, pub icon: str, pub detail: str }
+pub struct Offer {
+    pub id: u64 = 0
+    pub title: str
+    pub icon: str = "image"
+    pub detail: str = ""
+    /// What to write, instead of giving the `id` back.
+    pub insert: str = ""
+    /// A picture to show in place of the icon, by any name. See `pictured`.
+    pub picture: str = ""
+    /// See `look.matte`.
+    pub tone: str = ""
+}
 
-/// Suggest these, in this order. Picking one gives its `id` back.
+/// Suggest these, in this order. Picking one gives its `id` back, or its text.
 pub fn offers(mut s: State, move list: Vec<Offer>) {
     if list.is_empty() { dismiss(mut s); return }
     set_headings(mut s, "", [])
@@ -37,7 +48,26 @@ pub fn offers(mut s: State, move list: Vec<Offer>) {
     s.selected = 0
     s.pick = 0
     s.slid = 0.0
-    s.rows = list.map { o => Row { title: o.title.clone(), detail: o.detail.clone(), icon: o.icon.clone(), command: o.id } }
+    s.rows = list.map { o => Row { title: o.title.clone(), detail: o.detail.clone(), icon: o.icon.clone(), command: o.id, insert: o.insert.clone(), picture: o.picture.clone(), tone: o.tone.clone() } }
+}
+
+/// The names of the pictures around the chosen row, to be loaded and handed back with `picture`.
+pub fn pictured(s: State) -> Vec<str> {
+    if s.mode != .Suggest { return [] }
+    let names: Vec<str> = []
+    for i in s.selected.saturating_sub(7)..std.num.min(s.rows.len(), s.selected + 9) {
+        if !s.rows[i].picture.is_empty() && s.rows[i].small is .None { names.push(s.rows[i].picture.clone()) }
+    }
+    names
+}
+
+/// The list open now has pictures in it.
+pub fn State.showing_pictures(s: State) -> bool { s.mode == .Suggest && (s.rows.any { r => !r.picture.is_empty() }) }
+
+pub struct Small { pub id: ui.ImageId, pub w: f32, pub h: f32 }
+
+pub fn picture(mut s: State, name: str, small: Small) {
+    for row in mut s.rows { if row.picture == name { row.small = .Some(small.clone()) } }
 }
 
 /// The editor's viewport can change while the software keyboard opens.

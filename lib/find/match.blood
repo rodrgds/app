@@ -96,6 +96,10 @@ priv struct Row {
     alias: str = ""
     detail: str = ""
     icon: str = ""
+    insert: str = ""
+    picture: str = ""
+    tone: str = ""
+    small: Option<Small> = .None
     marks: Vec<Span> = []
     detail_marks: Vec<Span> = []
     score: i64 = 0

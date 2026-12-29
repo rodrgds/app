@@ -18,6 +18,7 @@ test "a slash command takes the place of what was typed" {
             ("Buy ", 0, "tab", "Buy \n|  |  |\n| --- | --- |\n|  |  |", 1, 2)
             ("", 0, "tab", "|  |  |\n| --- | --- |\n|  |  |", 0, 2)
             ("a\n\nb", 1, "gal", "a\n> [!gallery]\n> ![[]]\n\nb", 2, 5)
+            ("With ", 0, "logo", "With ![[|logo]]", 0, 8)
             ("a\n", 1, "div", "a\n\n---\n", 3, 0)
         ] {
             let s = commanded(text, line, typed)
@@ -26,6 +27,17 @@ test "a slash command takes the place of what was typed" {
         }
         let s = commanded("a\r\n", 1, "diagram")
         assert s.doc.text() == "a\r\n```mermaid\r\nflowchart LR\r\n    A[Start] --> B[End]\r\n```"
+    }
+}
+
+test "a logo asks which one, and picking it keeps one ending" {
+    provide { look.Metrics.Fixed } {
+        let s = commanded("With ", 0, "logo")
+        s.insert("aug")
+        let .Some(q) = s.ask() else { assert false; return }
+        assert q.kind == 'L' && q.text == "aug"
+        s.accept(q.from, "augusta.png|logo]]")
+        assert s.doc.text() == "With ![[augusta.png|logo]]"
     }
 }
 
@@ -41,7 +53,7 @@ test "a slash inside a word, an address, code or a table is only a slash" {
 }
 
 test "commands are found by their other names, and those named so come first" {
-    assert edit.commands("").len() == 6
+    assert edit.commands("").len() == 7
     assert edit.commands("p")[0].1.name == "Picture"
     assert edit.commands("Mermaid")[0].1.name == "Diagram"
     assert edit.commands("todo").is_empty()

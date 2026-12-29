@@ -33,10 +33,7 @@ priv fn picture(mut v: ui.View<Msg>, s: State, e: Entry, p: look.Palette, poster
     let size = if e.kind == .Fave && !poster { ui.Size { w: 38.0, h: 38.0 } } else { picture_size(s, e.kind) }
     let image = s.images.get_view(e.picture)
     let contrast = s.media.tones.get(e.picture) ?? ""
-    let matte = if contrast == "white" && !p.dark { look.dark().raised }
-        else if contrast == "black" && p.dark { look.light().raised }
-        else if contrast == "monochrome" { p.muted }
-        else if image.is_none() { p.raised } else { ui.Color.clear() }
+    let matte = look.matte(p, contrast) ?? (if image.is_none() { p.raised } else { ui.Color.clear() })
     let base = v.style(ui.Style { clip_children: true, radius: if poster { 8.0 } else { look.RADIUS }, bg: .Some(matte) })
     v.row("picture", ui.Box { w: .Fixed(size.w), h: .Fixed(size.h), justify: .Center, align: .Center, style: base }) { mut v =>
         if image is .Some(im) && im.id.raw != 0 && im.w > 0.0 && im.h > 0.0 {

@@ -15,3 +15,15 @@ test "A preview sends the draft, scripts the page once, and finds the pictures i
     assert preview_file(media, 12) is .None
     assert preview_picture(7, "image/png", [1, 2, 3]) == "rgoPicture(\"7\",\"data:image/png;base64,AQID\")"
 }
+
+test "a logo goes by the name of what it stands for, not of an award" {
+    let s = new()
+    put(mut s, MEDIA, r#"{"version":1,"files":[{"id":1,"file":"harbour-lab.png","mimeType":"image/png","folder":"Logos","contrast":"black"},{"id":2,"file":"uni.png","mimeType":"image/png","folder":"Logos"},{"id":3,"file":"sea.jpg","mimeType":"image/jpeg"}]}"#)
+    for file in ["harbour-lab.png", "uni.png", "sea.jpg"] { let _ = s.files.insert("site/assets/$file") }
+    s.entries.push(Entry { path: "site/uses/lab.md", kind: .Use, title: "Harbour Lab", picture: "site/assets/harbour-lab.png" })
+    s.entries.push(Entry { path: "site/cv/prize.md", kind: .CV, title: "2nd Place", picture: "site/assets/uni.png" })
+    let all = logos(s, "").map { l => "${l.file}: ${l.title}, ${l.detail}" }
+    assert all == ["harbour-lab.png: Harbour Lab, ", "uni.png: uni, 2nd Place"]
+    assert logos(s, "2nd").len() == 1 && logos(s, "lab").len() == 1 && logos(s, "sea").is_empty()
+    assert contrast(s, "site/assets/harbour-lab.png") == "black" && contrast(s, "site/assets/uni.png") == ""
+}

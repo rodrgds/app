@@ -320,8 +320,12 @@ pub fn draw<M: std.Clone + std.Storable>(s: edit.State, p: look.Palette, mut v: 
                 let left = s.left + o.left + c.x
                 let top = y - o.lift + o.top + o.row_h * c.row.to_f32() + (o.row_h - edge) * 0.5
                 if s.image(o.targets[g.target.to_u64()]) is .Some(im) && im.id.raw != 0 {
-                    v.col_ix(0x1000_0000_0000 + i * 0x1_0000 + g.target.to_u64(), look.over(left, top, edge, edge)) { mut v =>
-                        v.image("logo", ui.Size { w: edge, h: edge }, im.id)
+                    let back = look.matte(p, im.tone)
+                    if back is .Some(color) { fill(mut v, left, top, edge, edge, color, 4.0) }
+                    let inset = if back is .Some { std.f32.round(edge * 0.1) } else { 0.0 }
+                    let side = edge - inset * 2.0
+                    v.col_ix(0x1000_0000_0000 + i * 0x1_0000 + g.target.to_u64(), look.over(left + inset, top + inset, side, side)) { mut v =>
+                        v.image("logo", ui.Size { w: side, h: side }, im.id)
                     }
                 } else { fill(mut v, left, top, edge, edge, p.active, 4.0) }
             }

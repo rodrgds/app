@@ -400,6 +400,18 @@ fn file_name(path: str) -> str { std.path.file_name(path) ?? path.clone() }
 
 /// Load the next small picture for the ones on offer, and let go of them all once none are.
 fn State.next_small(mut s: State, i: u64) -> bool needs { std.sys.Fs, ui.WindowHost, Thumbnails } {
+    let logos = find.pictured(s.find)
+    if !logos.is_empty() {
+        if !s.small.contains(logos[0]) {
+            let room = ui.Size { w: 24.0, h: 20.0 }
+            let (id, size) = s.upload(logos[0], room) ?? (ui.ImageId { raw: 0 }, room)
+            s.small.insert(logos[0].clone(), form.Thumbnail { id, w: size.w, h: size.h })
+        }
+        if s.small.get_view(logos[0]) is .Some(pic) { find.picture(mut s.find, logos[0], find.Small { id: pic.id, w: pic.w, h: pic.h }) }
+        return true
+    }
+    // Every logo in view is there. They stay while the list is open.
+    if s.find.showing_pictures() { return false }
     let on_site = site.kind(s.notes[i].path) is .Some
     let files: Vec<(str, str)> = if on_site { site.offered(s.site) } else if s.notes[i].form is .Some(f) {
         form.offered(f).map { name => (name.clone(), vault.resolve(s.index, s.notes[i].path, name) ?? "") }

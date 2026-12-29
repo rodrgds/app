@@ -65,6 +65,39 @@ test "a slash command is picked like a suggestion, and a gallery goes on to ask 
     }
 }
 
+test "slash logo searches the website's logos, and only a website note has it" {
+    provide { std.sys.Host, ui.WindowHost, Chooser.Nothing } {
+        let t = std.r#test.TempDir.with_prefix("rgo-app")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let s = fixture(t.path())?
+        let _ = vault.create(s.root, "site/assets/media.json", r#"{"version":1,"files":[{"id":1,"file":"al.png","mimeType":"image/png","folder":"Logos"},{"id":2,"file":"sea.jpg","mimeType":"image/jpeg","folder":null}]}"#)?
+        let _ = vault.create(s.root, "site/assets/al.png", "x")?
+        let _ = vault.create(s.root, "site/assets/sea.jpg", "x")?
+        let _ = vault.create(s.root, "site/uses/lab.md", "---\nname: Harbour Lab\nlogo: \"[[al.png]]\"\n---\n")?
+        let _ = vault.create(s.root, "site/pages/about.md", "About")?
+        s.sync([""])
+        let r = rig(move s)
+        for (path, want) in [("site/pages/about.md", true), ("notes/A.md", false)] {
+            link(mut r, "rgo-app://open?file=${path}")
+            let i = r.s.current() ?? 0
+            provide { look.Metrics.Fixed } { r.s.notes[i].e.settle(600.0, 600.0) }
+            let end = r.s.notes[i].e.doc.lines.len() - 1
+            r.s.notes[i].e.caret = edit.Pos { line: end, col: r.s.notes[i].e.doc.lines[end].text.len() }
+            r.s.notes[i].e.anchor = r.s.notes[i].e.caret
+            send(mut r, .Commit { text: " " })
+            send(mut r, .Commit { text: "/" })
+            send(mut r, .Commit { text: "logo" })
+            assert r.s.find.mode is .Suggest == want
+            if !want { continue }
+            send(mut r, .Key { key: .Enter })
+            send(mut r, .Commit { text: "harb" })
+            assert find.pictured(r.s.find) == ["site/assets/al.png"]
+            send(mut r, .Key { key: .Enter })
+            assert r.s.notes[i].e.doc.text().ends_with(" ![[al.png|logo]]")
+        }
+    }
+}
+
 test "closing the only tab leaves a new one, which has nothing to close" {
     provide { std.sys.Host, ui.WindowHost, Chooser.Nothing } {
         let t = std.r#test.TempDir.with_prefix("rgo-app")?

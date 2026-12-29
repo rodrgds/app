@@ -171,7 +171,8 @@ priv fn navigate(mut s: State, key: ui.KeyIn, room: Room) {
 priv fn choose(mut s: State, index: vault.Index, i: u64, tab: bool, mut out: Vec<Action>) {
     if i >= s.rows.len() { return }
     if s.mode == .Suggest {
-        if s.kind == '/' { out.push(.Pick(s.rows[i].command)) } else { out.push(.Accept(completion(s, index, i))) }
+        if !s.rows[i].insert.is_empty() { out.push(.Accept(s.rows[i].insert.clone())) }
+        else if s.kind == '/' { out.push(.Pick(s.rows[i].command)) } else { out.push(.Accept(completion(s, index, i))) }
     } else if s.mode == .Palette {
         let id = s.rows[i].command
         remember(mut s, id)

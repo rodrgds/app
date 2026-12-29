@@ -3,6 +3,8 @@ namespace site
 priv struct Media {
     tones: Map<str, str> = Map.new()
     names: Set<str> = Set.new()
+    /// The files in the Logos folder.
+    logos: Vec<str> = []
     next: u64 = 1
 }
 
@@ -48,10 +50,57 @@ priv fn read_media(text: str, mut problems: Vec<str>) -> Media {
         if ids.contains(id) || media.names.contains(name) { problems.push("Duplicate $name or ID $id in $MEDIA"); continue }
         if (c.opt_str("contrast") ?? .None) is .Some(tone) { media.tones.insert("site/assets/$name", move tone) }
         let _ = ids.insert(id)
+        if (c.opt_str("folder") ?? .None) == .Some("Logos") { media.logos.push(name.clone()) }
         let _ = media.names.insert(move name)
         media.next = std.num.max(media.next, id + 1)
     }
     media
+}
+
+pub struct Logo { pub file: str, pub title: str, pub detail: str }
+
+/// How a picture stays readable, for `look.matte`.
+pub fn contrast(s: State, path: str) -> str { s.media.tones.lookup(path) ?? "" }
+
+priv fn plain(text: str) -> str {
+    let out = ""
+    for c in std.text.lower(text).chars() { if c != 0x20 && c != 0x2D && c != 0x5F && c != 0x2E { out.push_char(c) } }
+    out
+}
+
+/// Whether a file is named after `title`: `acmfeup` after "ACM FEUP Student Chapter".
+priv fn named_after(stem: str, title: str) -> bool {
+    let a = plain(stem)
+    let b = plain(title)
+    !a.is_empty() && !b.is_empty() && (a.starts_with(b) || b.starts_with(a))
+}
+
+/// The logos whose name, or the name of something they stand for, has a word that starts with what
+/// was typed. A new one counts from the moment an entry uses it.
+pub fn logos(s: State, typed: str) -> Vec<Logo> {
+    let names: Map<str, str> = Map.new()
+    for file in s.media.logos { names.insert(file.clone(), "") }
+    for e in s.entries {
+        if e.picture.is_empty() || !(e.kind == .CV || e.kind == .Use || e.kind == .Social) { continue }
+        let file = std.path.file_name(e.picture) ?? continue
+        let known = names.lookup(file) ?? ""
+        names.insert(file, if known.is_empty() { e.title.clone() } else { "$known, ${e.title}" })
+    }
+    let q = std.text.lower(typed.trim())
+    let out: Vec<Logo> = []
+    for file in names.keys() {
+        if !s.files.contains("site/assets/$file") { continue }
+        let stem = file[..file.rfind(".") ?? file.len()].clone()
+        let used = names.lookup(file) ?? ""
+        let words = std.text.lower("$used $stem".replace("-", " ").replace("_", " "))
+        if q.is_empty() || words.starts_with(q) || words.contains(" $q") || std.text.lower(stem).starts_with(q) {
+            // An award's or a project's name says little about whose logo it is.
+            let own = used.split(", ").find { t => named_after(stem, t) }
+            out.push(if own is .Some(title) { Logo { file: file.clone(), title: title.clone(), detail: "" } } else { Logo { file: file.clone(), title: stem, detail: used.split(", ")[0].clone() } })
+        }
+    }
+    out.sort_by { a, b => std.text.lower(a.title).cmp(std.text.lower(b.title)) }
+    out
 }
 
 priv fn bad_media(mut problems: Vec<str>) -> Media {

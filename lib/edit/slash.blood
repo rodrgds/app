@@ -5,6 +5,8 @@ namespace edit
 enum Does {
     /// On lines of its own, with the caret between the two parts.
     Block(str, str)
+    /// In the line, with the caret between the two parts.
+    Inline(str, str)
     /// The app asks which one, once the `/` is gone.
     Picture
 }
@@ -23,10 +25,15 @@ fn one(name: str, icon: str, mark: str, words: str, move act: edit.Does) -> edit
     edit.Slash { name: name.clone(), icon: icon.clone(), mark: mark.clone(), words: words.clone(), act: move act }
 }
 
+/// The website draws a picture marked like this at the height of the text.
+pub const LOGO: str = "Logo"
+const LOGO_END: str = "|logo]]"
+
 fn slashes() -> Vec<edit.Slash> {
     [
         one("Gallery", "layout-grid", "[!gallery]", "pictures photos", .Block("> [!gallery]\n> ![[", "]]"))
         one("Picture", "image", "![[ ]]", "image photo", .Picture)
+        one(LOGO, "at-sign", "![[ |logo]]", "icon brand", .Inline("![[", LOGO_END))
         one("Callout", "info", "[!note]", "note tip warning", .Block("> [!note] ", "\n> "))
         one("Table", "table-2", "| |", "", .Block("| ", " |  |\n| --- | --- |\n|  |  |"))
         one("Diagram", "target", "mermaid", "mermaid flowchart", .Block("```mermaid\nflowchart LR\n    A[Start] --> B[End]", "\n```"))
@@ -96,6 +103,10 @@ pub fn State.slash(mut s: edit.State, from: edit.Pos, i: u64) -> bool {
         let last = rows[rows.len() - 1].len()
         s.caret = edit.Pos { line: n + rows.len() - 1, col: if rows.len() == 1 { a.col + last } else { last } }
         s.anchor = s.caret
+    }
+    if all[i].act is .Inline(before, after) {
+        let col = s.caret.col
+        s.put(n, col, col, "$before$after", col + before.len())
     }
     s.goal = .None
     s.blink = true

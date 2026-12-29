@@ -16,6 +16,14 @@ pub fn focus(p: Palette, st: ui.Style) -> ui.Style {
     }
 }
 
+/// What a logo needs behind it to be seen on this theme. `tone` is "white", "black", "monochrome" or
+/// empty, as in the website's media list.
+pub fn matte(p: Palette, tone: str) -> Option<ui.Color> {
+    if tone == "white" && !p.dark { return .Some(dark().raised) }
+    if tone == "black" && p.dark { return .Some(light().raised) }
+    if tone == "monochrome" { .Some(p.muted) } else { .None }
+}
+
 /// The palette for controls on a raised surface, where the usual hover is the surface's own color.
 pub fn on_raised(p: Palette) -> Palette { Palette { hover: p.active, active: p.edge, line: p.active, ..p } }
 

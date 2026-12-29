@@ -34,7 +34,9 @@ pub fn State.next_picture(mut s: State) -> bool needs { std.sys.Fs, ui.WindowHos
     let path = vault.resolve(s.index, s.notes[i].path, target) ?? ""
     let .Some(got) = s.upload(path, room) else { s.notes[i].e.give_up(target); return true }
     let (id, size) = got
-    s.notes[i].e.put_image(edit.Image { target: move target, id, w: size.w, h: size.h })
+    if path.starts_with("site/") { s.load_site() }
+    let tone = site.contrast(s.site, path)
+    s.notes[i].e.put_image(edit.Image { target: move target, id, w: size.w, h: size.h, tone: move tone })
     // A long note of photos would otherwise keep every one it ever showed.
     let held: f32 = 0.0
     for im in s.notes[i].e.images { if im.id.raw != 0 { held += im.w * im.h * 16.0 } }

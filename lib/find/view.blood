@@ -69,7 +69,17 @@ priv fn row_view(s: State, i: u64, width: f32, p: look.Palette, mut v: ui.View<M
     let box = look.suggestion_box(mut v, p, selected)
     v.row_ix(i, ui.Box { h: .Fixed(look.suggestion_height(p)), ..box }) { mut v =>
         let icon = if s.mode == .Suggest && s.kind == '#' { "hash" } else if !row.icon.is_empty() { row.icon.clone() } else { icon_of(row.path) }
-        look.icon(mut v, "icon", icon, look.ICON_PT, if selected { p.accent } else { p.side_muted })
+        if row.picture.is_empty() { look.icon(mut v, "icon", icon, look.ICON_PT, if selected { p.accent } else { p.side_muted }) }
+        else {
+            let matte = look.matte(p, row.tone)
+            let back = v.style(ui.Style { bg: matte, radius: 4.0 })
+            v.row("picture", ui.Box { w: .Fixed(24.0), h: .Fixed(20.0), align: .Center, justify: .Center, style: back }) { mut v =>
+                if row.small is .Some(pic) && pic.id.raw != 0 && pic.w > 0.0 && pic.h > 0.0 {
+                    let k = std.num.min(24.0 / pic.w, 20.0 / pic.h) * (if matte is .Some { 0.8 } else { 1.0 })
+                    v.image("small", ui.Size { w: pic.w * k, h: pic.h * k }, pic.id)
+                } else { look.icon(mut v, "icon", icon, look.ICON_PT, p.faint) }
+            }
+        }
         let font = ui.Font.sized(12.0, ui.FACE_REGULAR)
         let detail = if s.mode == .Palette { look.keys(p, row.detail) } else { row.detail.clone() }
         let room = if detail.is_empty() { 0.0 } else { std.num.min(width * 0.34, v.measure_text(detail, font) + 4.0) }

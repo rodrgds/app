@@ -45,6 +45,12 @@ fn State.picture_size(mut s: State, id: u32, w: f32, h: f32) needs { ui.WindowHo
     for im in mut s.grid.images {
         if im.id.raw == id { im.w = w; im.h = h; s.grid.dirty = true }
     }
+    for name in s.small.keys() {
+        let im = s.small.get(name) ?? continue
+        if im.id.raw != id { continue }
+        s.small.insert(name.clone(), form.Thumbnail { id: im.id, w, h })
+        find.picture(mut s.find, name, find.Small { id: im.id, w, h })
+    }
     for path in s.site.images.keys() {
         if s.site.images.get_view(path) is .Some(im) && im.id.raw == id { site.image_ready(mut s.site, path, site.Image { id: im.id, w, h }) }
     }

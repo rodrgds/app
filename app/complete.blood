@@ -6,7 +6,19 @@ fn State.complete(mut s: State, i: u64, q: edit.Query) needs { std.sys.Fs } {
     s.completing = q.from
     if q.kind == '/' {
         let list: Vec<find.Offer> = []
-        for (id, c) in edit.commands(q.text) { list.push(find.Offer { id, title: c.name.clone(), icon: c.icon.clone(), detail: c.mark.clone() }) }
+        let on_site = s.notes[i].path.starts_with("site/")
+        for (id, c) in edit.commands(q.text) {
+            // Only the website knows them.
+            if c.name == edit.LOGO && !on_site { continue }
+            list.push(find.Offer { id, title: c.name.clone(), icon: c.icon.clone(), detail: c.mark.clone() })
+        }
+        find.offers(mut s.find, move list)
+    } else if q.kind == 'L' {
+        s.load_site()
+        let list: Vec<find.Offer> = []
+        for logo in site.logos(s.site, q.text) {
+            list.push(find.Offer { title: logo.title.clone(), detail: logo.detail.clone(), tone: site.contrast(s.site, "site/assets/${logo.file}"), insert: "${logo.file}|logo]]", picture: "site/assets/${logo.file}" })
+        }
         find.offers(mut s.find, move list)
     } else if q.kind != '#' && (try q.text.find("#")) is .Ok(hash) {
         let path = if hash == 0 { s.notes[i].path.clone() } else {
