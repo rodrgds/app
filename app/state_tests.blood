@@ -264,3 +264,23 @@ test "a note moved to the trash comes back with Undo" {
         assert vault.read(s.root, "notes/B.md")?.text == "new old\n" && s.undo is .None
     }
 }
+
+test "Publish keeps the value still being typed, then asks" {
+    provide { std.sys.Host, ui.WindowHost, Chooser.Nothing } {
+        let t = std.r#test.TempDir.with_prefix("rgo-app")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let s = fixture(t.path())?
+        let _ = vault.create(s.root, "site/posts/x.md", "---\ntitle: X\nslug: x\npublishedAt: 2026-03-01\n---\nText\n")?
+        s.refresh()
+        let cmds = ui.Cmds.new<Msg>()
+        s.show(.Note("site/posts/x.md"), false)
+        s.fit()
+        handle(mut s, .Site(.Edit(.Form(.Begin("description", ui.NO_KEY, .Value)))), mut cmds)
+        handle(mut s, .Site(.Edit(.Form(.Input(typing("new"))))), mut cmds)
+        handle(mut s, .Site(.Edit(.Ask(.Publish))), mut cmds)
+        assert !s.filling()
+        handle(mut s, .Site(.Edit(.Confirm)), mut cmds)
+        let text = vault.read(s.root, "site/posts/x.md")?.text
+        assert text.contains("description: new\n") && text.contains("published: ")
+    }
+}

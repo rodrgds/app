@@ -106,6 +106,8 @@ fn head(s: State, n: Note, p: look.Palette, mut v: ui.View<Msg>) {
                 site.header(s.site, n.e.width, p, mut v) { move m => Msg.Site(move m) }
             }
         }
+        // A press between the fields closes the one being edited.
+        if s.filling() { v.on_click(if n.form is .Some { Msg.Form(.Leave) } else { Msg.Site(.Edit(.Form(.Leave))) }); v.decorative() }
         v.on_input_masked(ui.InputMask.of(.Wheel)) { move ev => match ev.kind { .Wheel { dy, .. } => .Send(Msg.Edit(.Wheel { dy: -dy })), _ => .Pass } }
     }
 }
@@ -255,6 +257,11 @@ fn State.on_site(mut s: State, move m: site.Msg, mut cmds: ui.Cmds<Msg>)
     needs { std.sys.Fs, std.sys.Clock, std.sys.Process, ui.WindowHost, Chooser } {
     // Typing in the body since the form was made would make its changes look stale.
     if s.current() is .Some(i) { s.load_head(i) }
+    // The buttons under the fields keep what was typed, like anything else that is pressed.
+    if m is .Edit(e) && !(e is .Form(_)) && s.filling() {
+        s.on_site(.Edit(.Form(.Leave)), mut cmds)
+        if s.current() is .Some(i) { s.load_head(i) }
+    }
     let was = s.filling()
     let page = s.tabs[s.at].page.clone()
     let out: Vec<site.Action> = []

@@ -25,10 +25,13 @@ priv fn badge(mut v: ui.View<Msg>, e: Entry, p: look.Palette, small: bool = fals
     v.text("badge", label, v.style(font(ink, 12.0, ui.FACE_MEDIUM)))
 }
 
-priv fn picture(mut v: ui.View<Msg>, s: State, e: Entry, p: look.Palette) {
-    let size = picture_size(s, e.kind)
+priv fn fave_icon(group: str) -> str {
+    match group { "books" => "book-open", "blogs" | "articles" => "file-text", "movies" | "shows" | "videos" | "podcasts" => "play", _ => "star" }
+}
+
+priv fn picture(mut v: ui.View<Msg>, s: State, e: Entry, p: look.Palette, poster: bool = false) {
+    let size = if e.kind == .Fave && !poster { ui.Size { w: 38.0, h: 38.0 } } else { picture_size(s, e.kind) }
     let image = s.images.get_view(e.picture)
-    let poster = e.kind == .Fave
     let contrast = s.media.tones.get(e.picture) ?? ""
     let matte = if contrast == "white" && !p.dark { look.dark().raised }
         else if contrast == "black" && p.dark { look.light().raised }
@@ -39,12 +42,9 @@ priv fn picture(mut v: ui.View<Msg>, s: State, e: Entry, p: look.Palette) {
         if image is .Some(im) && im.id.raw != 0 && im.w > 0.0 && im.h > 0.0 {
             let scale = if poster { std.num.max(size.w / im.w, size.h / im.h) } else { std.num.min(size.w / im.w, size.h / im.h) * (if contrast == "" { 1.0 } else { 0.82 }) }
             v.image("image", ui.Size { w: im.w * scale, h: im.h * scale }, im.id)
-        } else if poster && !e.title.is_empty() {
-            let end = std.text.next_grapheme(e.title, 0)
-            v.text("initial", e.title[..end], v.style(font(p.muted, 44.0, look.SERIF)))
         } else {
-            let icon = if e.board { "layout-grid" } else { match e.kind { .Social => "at-sign", .Use => "wrench", .CV => "briefcase", .Skills => "list-checks", _ => "file-text" } }
-            look.icon(mut v, "icon", icon, look.ICON_PT, p.muted)
+            let icon = if e.board { "layout-grid" } else { match e.kind { .Social => "at-sign", .Use => "wrench", .CV => "briefcase", .Fave => fave_icon(e.group), .Skills => "list-checks", _ => "file-text" } }
+            look.icon(mut v, "icon", icon, if poster { 24.0 } else { look.ICON_PT }, if poster { p.faint } else { p.muted })
         }
     }
 }
@@ -75,8 +75,16 @@ priv fn item(mut v: ui.View<Msg>, s: State, e: Entry, p: look.Palette) {
         v.text_box("url", e.url, .Fixed(width(s) * 0.36), .Fixed(26.0), v.style(font(p.cyan, 13.0)))
         v.on_click(.OpenUrl(e.url.clone()))
     }
+    if e.kind == .Fave && e.rating != "" { stars(mut v, e, p) }
     if e.date != "" && width(s) > 380.0 { v.text("date", e.date_label, v.style(font(p.side_muted, 13.0))) }
     badge(mut v, e, p, width(s) < 460.0)
+}
+
+priv fn stars(mut v: ui.View<Msg>, e: Entry, p: look.Palette) {
+    v.row("rating", ui.Box { w: .Hug, h: .Fixed(20.0), align: .Center, gap: 4.0 }) { mut v =>
+        look.icon(mut v, "star", "star", 12.0, p.yellow)
+        v.text("score", e.rating, v.style(font(p.text, 12.0)))
+    }
 }
 
 priv fn hit_style(mut v: ui.View<Msg>, s: State, pos: u64, p: look.Palette) -> ui.StyleId {
@@ -90,13 +98,10 @@ priv fn fave(mut v: ui.View<Msg>, s: State, j: u64, p: look.Palette) {
     let st = hit_style(mut v, s, j, p)
     let w = poster_width(s)
     v.col_ix(j, ui.Box { w: .Fixed(w), h: .Fill, style: st }) { mut v =>
-        picture(mut v, s, e, p)
+        picture(mut v, s, e, p, true)
         line(mut v, "title", e.title, p.text, look.UI_PT, 28.0, ui.FACE_MEDIUM)
         v.row("meta", ui.Box { h: .Fixed(20.0), align: .Center, gap: 4.0 }) { mut v =>
-            if e.rating != "" {
-                look.icon(mut v, "star", "star", 12.0, p.yellow)
-                v.text("rating", e.rating, v.style(font(p.text, 12.0)))
-            }
+            if e.rating != "" { stars(mut v, e, p) }
             v.spacer("space", .Fill, .Fill)
             badge(mut v, e, p, true)
         }
@@ -134,7 +139,7 @@ priv fn render_row(mut v: ui.View<Msg>, s: State, r: u64, p: look.Palette) {
                 look.icon_button(mut v, "new", p, "plus", "Add to ${row.label}", .New(row.label.clone()))
             }
         }
-    } else if s.page == .Fave {
+    } else if row.shelf {
         v.row_ix(r, ui.Box { h, gap: GAP }) { mut v =>
             for j in row.start..row.start + row.count { fave(mut v, s, j, p) }
         }
@@ -152,6 +157,14 @@ priv fn render_row(mut v: ui.View<Msg>, s: State, r: u64, p: look.Palette) {
     }
 }
 
+/// Stands beside the loud button, in the same shape.
+priv fn second_button(mut v: ui.View<Msg>, key: str, p: look.Palette, label: str, move msg: Msg) {
+    let base = font(p.text, look.UI_PT, ui.FACE_MEDIUM)
+    let st = v.style(ui.Style { bg: .Some(p.raised), hover_bg: .Some(p.hover), pressed_bg: .Some(p.active), radius: look.RADIUS,
+        border_w: 1.0, border: .Some(p.edge), pad: ui.Insets.xy(12.0, 0.0), ..base })
+    v.button_box(key, label, .Hug, .Fixed(if p.sheet.on { look.TOUCH } else { look.ROW_HEIGHT }), st, move msg)
+}
+
 priv fn toolbar(mut v: ui.View<Msg>, s: State, p: look.Palette) {
     // A finger needs a taller row under the title, taken from the space above it.
     let field = if p.sheet.on { look.TOUCH } else { 36.0 }
@@ -162,7 +175,7 @@ priv fn toolbar(mut v: ui.View<Msg>, s: State, p: look.Palette) {
             v.describe_heading()
             v.text("count", "${s.order.len()}", v.style(font(p.muted, 14.0)))
             v.spacer("space", .Fill, .Fill)
-            if s.page == .CV && width(s) > 400.0 { look.text_button(mut v, "skills", p, "New skills", .Plain, .New("Skills")) }
+            if s.page == .CV && width(s) > 400.0 { second_button(mut v, "skills", p, "New skill group", .New("Skills")) }
             // On a phone the round button is the loud one.
             if p.sheet.on { look.page_button(mut v, "new", p, "plus", "New ${s.singular}", .New("")) }
             else { look.text_button(mut v, "new", p, "New ${s.singular}", .Primary, .New("")) }

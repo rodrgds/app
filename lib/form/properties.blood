@@ -33,11 +33,16 @@ priv fn guess(name: str, v: vault.Value) -> Type {
     }
 }
 
+/// A number as a person writes it, 5 and not 5.0.
+priv fn number(n: f64) -> str {
+    if n > -9007199254740992.0 && n < 9007199254740992.0 && n.to_i64().to_f64() == n { "${n.to_i64()}" } else { std.json.encode(n) }
+}
+
 priv fn display(v: vault.Value) -> str {
     match v {
         .Null => ""
         .Bool(b) => if b { "true" } else { "false" }
-        .Num(n) => std.json.encode(n)
+        .Num(n) => number(n)
         .Text(t) => t.clone()
         .List(xs) => {
             let parts: Vec<str> = []
@@ -111,7 +116,52 @@ pub fn apply(patch: Patch, text: str) -> str fails { Error } {
     if std.hash.blake3(text) != patch.expected { fail .Changed }
     if patch.rename != "" { return rename(text, patch.key, patch.rename)? }
     if patch.item is .Some(item) { return edit_list(text, patch.key, item)? }
-    vault.edit_property(text, patch.key, patch.value) ?? fail .BadHeader
+    let .Some(v) = patch.value else { return vault.remove_property(text, patch.key) ?? fail .BadHeader }
+    put(text, patch.key, v)?
+}
+
+/// Where a property's line starts, and where its value does.
+priv fn place(text: str, key: str) -> Option<(u64, u64)> {
+    let start = (text.find("\n") ?? return .None) + 1
+    while start < text.len() {
+        let line: view str = text[start..std.text.find_byte_in(text, start, text.len(), '\n')]
+        if line.trim_end_view() == "---" { return .None }
+        if line.starts_with("$key:") {
+            let at = start + key.len() + 1
+            while at < start + line.len() && text.byte(at) == ' ' { at += 1 }
+            return .Some((start, at))
+        }
+        start += line.len() + 1
+    }
+    .None
+}
+
+priv fn dated_text(t: str) -> bool {
+    (t.len() == 7 || t.len() == 10) && (try std.time.parse_date(if t.len() == 7 { "$t-01" } else { t })).is_ok()
+}
+
+/// Give a property a value. A whole number is written without a fraction, and a date keeps the
+/// quotes it had, or none.
+pub fn put(text: str, key: str, value: vault.Value) -> str fails { Error } {
+    let edited = vault.set_property(text, key, value) ?? fail .BadHeader
+    let plain = match value {
+        .Num(n) => number(n)
+        .Text(t) => {
+            let .Some((_, was)) = place(text, key) else { return edited }
+            if !dated_text(t) || was >= text.len() { return edited }
+            if text.byte(was) == 39 { "'$t'" } else if std.text.is_ascii_digit(text.byte(was)) { t.clone() } else { return edited }
+        }
+        _ => return edited
+    }
+    let encoded = match value { .Num(n) => std.json.encode(n), .Text(t) => std.json.encode(t), _ => "" }
+    let .Some((_, at)) = place(edited, key) else { return edited }
+    if !edited[at..].starts_with(encoded) { return edited }
+    let result = "${edited[..at]}$plain${edited[at + encoded.len()..]}"
+    // Only how it is written may differ.
+    let (a, b) = (vault.parse(result).props, vault.parse(edited).props)
+    if a.len() != b.len() { return edited }
+    for i in 0..a.len() { if a[i].name != b[i].name || a[i].value != b[i].value { return edited } }
+    result
 }
 
 /// Add or remove one item of a list. The rest of the list stays as it is written, on one line or
@@ -150,18 +200,8 @@ priv fn written(item: str) -> Option<str> {
 }
 
 priv fn in_place(text: str, key: str, item: Item) -> Option<str> {
-    let start = (text.find("\n") ?? return .None) + 1
-    // The property's own line.
-    loop {
-        if start >= text.len() { return .None }
-        let line: view str = text[start..std.text.find_byte_in(text, start, text.len(), '\n')]
-        if line.trim_end_view() == "---" { return .None }
-        if line.starts_with("$key:") { break }
-        start += line.len() + 1
-    }
+    let (start, at) = place(text, key)?
     let end = std.text.find_byte_in(text, start, text.len(), '\n')
-    let at = start + key.len() + 1
-    while at < end && text.byte(at) == ' ' { at += 1 }
     if at < end && text.byte(at) == '[' { return flow(text, at, end, item) }
     if at < end && text.byte(at) != '\r' && text.byte(at) != '#' { return .None }
     // Items below it, one to a line.

@@ -383,6 +383,15 @@ priv fn save(mut s: State, mut out: Vec<Action>) {
     s.mode = .Value
 }
 
+/// Edit a field from outside the form, wherever it is folded away. False when there is no such field.
+pub fn open(mut s: State, key: str, mut out: Vec<Action>) -> bool {
+    let i = s.fields.find_index { f => f.key == key } ?? return false
+    s.collapsed = false
+    s.more = s.more || s.fields[i].more
+    reveal(mut s, i, mut out)
+    true
+}
+
 /// Go to a field the form has already.
 priv fn reveal(mut s: State, i: u64, mut out: Vec<Action>) {
     let key = s.fields[i].key.clone()
@@ -485,8 +494,8 @@ priv fn split(mut s: State, mut out: Vec<Action>) {
 pub fn on(mut s: State, move msg: Msg, mut out: Vec<Action>) {
     s.error = ""
     match move msg {
-        .Toggle => s.collapsed = !s.collapsed
-        .More => s.more = !s.more
+        .Toggle => { leave(mut s, mut out); s.collapsed = !s.collapsed }
+        .More => { leave(mut s, mut out); s.more = !s.more }
         .Begin(key, id, mode) => begin(mut s, key, id, mode, mut out)
         .Input(change) => {
             let _ = s.input.apply_change(change)

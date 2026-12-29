@@ -27,7 +27,7 @@ pub enum Error { Changed, BadHeader, Invalid, BadMedia, NotPicture, InvalidDate 
 
 pub fn apply(patch: Patch, text: str) -> str fails { Error } {
     if vault.Version.of(text) != patch.expected { fail .Changed }
-    let edited = if patch.item is .Some(item) { form.edit_list(text, patch.key, item) ?? fail .BadHeader } else { vault.set_property(text, patch.key, patch.value) ?? fail .BadHeader }
+    let edited = if patch.item is .Some(item) { form.edit_list(text, patch.key, item) ?? fail .BadHeader } else { form.put(text, patch.key, patch.value) ?? fail .BadHeader }
     if patch.slug == "" { return edited }
     vault.set_property(edited, "slug", .Text(patch.slug.clone())) ?? fail .BadHeader
 }
@@ -153,7 +153,7 @@ priv fn edit_event(mut s: State, move msg: Edit, mut out: Vec<Action>) {
                 ed.confirm = .Some(op)
                 ed.removing = false
                 ed.previous = if entry.snapshot is .Some(old) { .Some(old.file) } else { .None }
-            } else { ed.error = "Fix the problems below first" }
+            } else { blocked(mut ed, s, mut out) }
         }
         .Confirm => {
             if ed.removing {
@@ -183,6 +183,20 @@ priv fn edit_event(mut s: State, move msg: Edit, mut out: Vec<Action>) {
     s.editor = .Some(move ed)
 }
 
+/// Say what keeps an entry from being published, and go there.
+priv fn blocked(mut ed: Editor, s: State, mut out: Vec<Action>) {
+    ed.error = "This can't be published yet"
+    for prob in s.entries[ed.i].problems {
+        if prob.warning { continue }
+        let name = if (ed.fields.fields.find_index { f => f.key == prob.key }) is .Some(i) { ed.fields.fields[i].label.clone() } else { prob.key.clone() }
+        ed.error = if prob.message is "Required" | "Enter a value" { "$name is needed" } else { "$name: ${prob.message}" }
+        let first: Vec<form.Action> = []
+        if form.open(mut ed.fields, prob.key, mut first) { carry_out(mut ed, s, first, mut out) }
+        else { out.push(.Jump { path: ed.path.clone(), line: prob.line }) }
+        return
+    }
+}
+
 priv fn properties(s: State, i: u64, text: str, move spec: Schema, move data: Form) -> form.State {
     let entry: view Entry = s.entries[i]
     let known: Set<str> = Set.new()
@@ -192,7 +206,7 @@ priv fn properties(s: State, i: u64, text: str, move spec: Schema, move data: Fo
         // Properties the site doesn't know still belong to the note.
         if known.contains(prop.name) || prop.name == "publish" { continue }
         let (f, raw) = form.other(prop)
-        if prop.value is .Null { f.more = true }
+        if prop.value is .Null || prop.name == "published" { f.more = true }
         spec.fields.push(move f)
         data.values.insert(prop.name.clone(), move raw)
     }
@@ -210,7 +224,7 @@ priv fn properties(s: State, i: u64, text: str, move spec: Schema, move data: Fo
         }
         if f.key == "kind" { f.options = choices(entry.kind); f.closed = entry.kind == .CV }
         // Whatever has a value is shown, save for what only machines read.
-        let plumbing = match f.key { "slug" | "payloadId" | "order" | "logoSize" | "tmdbId" => true, _ => false }
+        let plumbing = match f.key { "slug" | "published" | "payloadId" | "order" | "logoSize" | "tmdbId" => true, _ => false }
         if f.more && filled.contains(f.key) && !plumbing { f.more = false }
         if f.problem != "" { f.more = false }
     }
@@ -264,6 +278,10 @@ priv fn forward(mut ed: Editor, s: State, move msg: form.Msg, mut out: Vec<Actio
     form.on(mut ed.fields, move msg, mut actions)
     ed.confirm = .None
     ed.removing = false
+    carry_out(mut ed, s, actions, mut out)
+}
+
+priv fn carry_out(mut ed: Editor, s: State, actions: Vec<form.Action>, mut out: Vec<Action>) {
     for action in actions {
         match action {
             .Focus(id) => out.push(.Focus(id))

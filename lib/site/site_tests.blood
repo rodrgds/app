@@ -214,3 +214,40 @@ test "Posts go by date alone, newest first, and a draft without one by the day i
     assert s.order.map { i => s.entries[i].title.clone() } == ["New", "Undated", "Old"]
     assert s.entries[s.order[0]].status == .Published
 }
+
+test "Publishing without something it needs names it and opens it" {
+    let s = new()
+    let _ = edit(mut s, "site/cv/a.md", "---\nkind: project\nname: A\nstartDate: 2025-03\n---\n")
+    let out: Vec<Action> = []
+    on(mut s, .Edit(.Ask(.Publish)), mut out)
+    let .Some(ed) = s.editor else { assert false; return }
+    assert ed.error == "Slug is needed" && ed.fields.active == "slug" && ed.confirm.is_none()
+    assert out.any { a => a is .FocusField }
+}
+
+test "The time something was published stays with what only machines read" {
+    let s = new()
+    let _ = edit(mut s, "site/uses/a.md", "---\nslug: a\nname: A\npublished: \"2026-03-16T23:59\"\nodd: x\n---\n")
+    let .Some(ed) = s.editor else { assert false; return }
+    let shown = (ed.fields.fields.filter { f => !f.more }).map { f => f.key.clone() }
+    assert !shown.contains("published") && shown.contains("odd") && ed.fields.fields.any { f => f.key == "published" }
+}
+
+test "Faves without any picture are rows, and arrows go between them and the shelf" {
+    let s = new()
+    let _ = s.files.insert("site/assets/a.jpg")
+    for i in 0..6 {
+        let film = i < 4
+        s.entries.push(Entry { path: "site/faves/$i.md", title: "Title $i", kind: .Fave, picture: if i == 1 { "site/assets/a.jpg" } else { "" },
+            group: if film { "movies" } else { "podcasts" }, rank: if film { 0 } else { 1 }, order: i.to_f64() })
+    }
+    resize(mut s, 640.0, 900.0)
+    show(mut s, "faves")
+    let tall = (s.rows.filter { r => r.count > 0 }).map { r => r.height > 100.0 }
+    assert tall == [true, false, false]
+    let out: Vec<Action> = []
+    for (key, at) in [(ui.KeyIn.Down, 0u64), (.Right, 1), (.Right, 2), (.Down, 4), (.Down, 5), (.Up, 4), (.Up, 0)] {
+        on(mut s, .Move(key), mut out)
+        assert s.cursor == at
+    }
+}
