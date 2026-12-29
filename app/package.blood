@@ -13,7 +13,9 @@ Package {
         Dep { name: "mark", source: .Path { path: "../lib/mark" } }
         Dep { name: "edit", source: .Path { path: "../lib/edit" } }
         Dep { name: "tasks", source: .Path { path: "../lib/tasks" } }
-        Dep { name: "base", source: .Path { path: "../lib/base" } }
+        Dep { name: "grid", source: .Path { path: "../lib/grid" } }
+        Dep { name: "year", source: .Path { path: "../lib/year" } }
+        Dep { name: "canvas", source: .Path { path: "../lib/canvas" } }
         Dep { name: "side", source: .Path { path: "../lib/side" } }
         Dep { name: "board", source: .Path { path: "../lib/board" } }
         Dep { name: "sync", source: .Path { path: "../lib/sync" } }

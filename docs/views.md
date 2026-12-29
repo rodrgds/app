@@ -1,0 +1,52 @@
+# Views
+
+rgo-app is a set of purpose-built views over plain files. Rodrigo never edits `.base` files and
+doesn't want to browse a file tree, so there is no Bases engine and the sidebar lists places, not
+files. A place is a view that knows its content.
+
+## Sidebar
+
+Short and flat: Tasks, Notes, People, Quarters, Daily, then Site with its own places (Posts, Pages,
+CV, Uses, Faves, Socials). No individual files, no Favorites copy of Notes, no Trips for now. The
+small calendar stays at the bottom. Its collapse button must not take a row of its own.
+
+## Places
+
+- **Notes** (`lib/grid`): a mosaic of cards like Google Keep, over `notes/` and `inbox/`. Pinned
+  first, then most recently changed. A card shows the title, a real preview of the text, checkboxes
+  and its first picture, and can have a background color or picture. New note is one key.
+- **People** (`lib/grid`): a grid of portraits and names, from notes tagged `person`. Initials until
+  there is a picture.
+- **Daily** (`lib/year`): one large scrolling calendar of every month of every year. A dot for a day
+  with a note, two when it holds a lot, like the small calendar.
+- **Quarters** (`lib/year`): a year as four quadrants with each quarter's goals, scrolling through
+  years. Goals can be ticked and added in place.
+- **Tasks** (`lib/board`): projects keep their logos, tasks their priorities.
+- **Canvas** (`lib/canvas`): the open JSON Canvas format, working like Obsidian's.
+- **Site** (`lib/site`): writing for rgo.pt. Posts at a glance with status, quick new post, an editor
+  that suits a post, pictures, preview, checks and publishing.
+
+## Metadata
+
+Pins, card backgrounds and portraits live in the note's own frontmatter (`pinned: true`,
+`color: orange`, `cover: "[[picture.jpg]]"`), so they sync and stay readable anywhere. Edit them with
+`vault.set_property`, which leaves every other byte alone.
+
+## Shortcuts
+
+His own: Cmd+P notes, Cmd+Shift+P commands, Cmd+Shift+F search everything, Cmd+Shift+E sidebar.
+Ctrl works in place of Cmd for these. Everything else is in `app/features.blood`.
+
+## Speed and memory
+
+These two goals outrank features. Measure them in a release build and put the numbers in the report.
+
+- Opening any place: under 16 ms of our own work. A keystroke or scroll: under 2 ms.
+- Whole app under 120 MB with pictures on screen, about 50 MB of which is the window itself.
+- Draw only what is visible. Do the work once in `refresh`, never in `draw`.
+- Keep in memory what is small and needed often (the index, card previews of a few hundred bytes).
+  Read the rest from disk when it is shown, and drop it when it isn't. Never keep every note's text
+  or any full-size picture around.
+- Decode pictures at the size they are shown, one per frame, through the shared cache in
+  `app/pictures.blood`. Views report which pictures they want and at what width.
+- Prefer one clear cache with an obvious rule for when it is stale over several clever ones.

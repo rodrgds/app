@@ -4,6 +4,8 @@ Rodrigo's personal notes app, written entirely in Blood 0.0.26. It opens an ordi
 vault: Markdown files and folders are the only source of truth, with no server and no private
 database. It replaces one person's Obsidian workflow, not Obsidian.
 
+What each view is for is in `docs/views.md`. Read it before touching any UI.
+
 ## Goals, in order
 
 1. Never lose or mangle a note. Writes are atomic and touch only what changed.
@@ -24,10 +26,12 @@ database. It replaces one person's Obsidian workflow, not Obsidian.
 | `edit` | the live-preview editor widget |
 | `tasks` | tasks, repeats, natural dates, calendar events (data, no UI) |
 | `board` | the Tasks & Goals views |
-| `base` | `.base` files: query engine and table view |
-| `side` | sidebar sections, tree and calendar |
+| `grid` | the Notes mosaic and the People grid |
+| `year` | the Daily calendar and the Quarters view |
+| `canvas` | JSON Canvas boards |
+| `side` | sidebar places and the small calendar |
 | `find` | quick switcher, command palette and global search modals |
-| `site` | website posts, checks and publishing for `site/` |
+| `site` | writing, checking and publishing the website in `site/` |
 | `sync` | LiveSync-compatible CouchDB replication |
 
 A package with UI always has the same four pieces, so a new feature is a new package plus one
