@@ -72,6 +72,13 @@ priv fn markdown_link(mut item: Entry, mut spans: Vec<Destination>, s: str, at: 
     end + 1
 }
 
+// Tables escape the alias separator. Both bytes belong to the delimiter,
+// so neither is part of the target or of its replacement span.
+priv fn alias_start(s: str, from: u64, end: u64) -> u64 {
+    let bar = std.text.find_byte_in(s, from, end, '|')
+    if bar < end && bar > from && s.byte(bar - 1) == '\\' { bar - 1 } else { bar }
+}
+
 priv fn inline_links(mut item: Entry, mut spans: Vec<Destination>, s: str, offset: u64, line: u64, in_yaml: bool) {
     let i: u64 = 0
     while i < s.len() {
@@ -94,7 +101,7 @@ priv fn inline_links(mut item: Entry, mut spans: Vec<Destination>, s: str, offse
             let embed = i > 0 && s.byte(i - 1) == '!'
             if i + 1 < s.len() && s.byte(i + 1) == '[' {
                 let end = s.find_from("]]", i + 2) ?? break
-                let to = std.text.find_byte_in(s, i + 2, end, '|')
+                let to = alias_start(s, i + 2, end)
                 add_link(mut item, mut spans, s, i + 2, to, offset, line, embed, false)
                 i = end + 2
             } else if !in_yaml { i = markdown_link(mut item, mut spans, s, i, offset, line, embed) }
@@ -109,6 +116,17 @@ priv fn inline_links(mut item: Entry, mut spans: Vec<Destination>, s: str, offse
         }
         i += 1
     }
+}
+
+priv fn list_item(s: str) -> bool {
+    let first = s.byte(0)
+    let end: u64 = 1
+    if std.text.is_ascii_digit(first) {
+        while end < s.len() && std.text.is_ascii_digit(s.byte(end)) { end += 1 }
+        if end > 9 || end == s.len() || (s.byte(end) != '.' && s.byte(end) != ')') { return false }
+        end += 1
+    } else if first != '-' && first != '*' && first != '+' { return false }
+    end < s.len() && std.text.is_ascii_space(s.byte(end))
 }
 
 priv fn scan_text(mut item: Entry, text: str) -> Vec<Destination> {
@@ -128,7 +146,7 @@ priv fn scan_text(mut item: Entry, text: str) -> Vec<Destination> {
         let s: view str = raw.trim_view()
         if pos < body {
             if raw.contains("[[") { inline_links(mut item, mut spans, raw, pos, line, true) }
-        } else if !s.is_empty() && !raw.starts_with("    ") && !raw.starts_with("\t") {
+        } else if !s.is_empty() && (!raw.starts_with("    ") && !raw.starts_with("\t") || list_item(s)) {
             let first = s.byte(0)
             let count = run_end(s, 0, first)
             if fence != 0 {

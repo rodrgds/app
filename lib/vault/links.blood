@@ -16,7 +16,7 @@ priv fn target_text(raw: str) -> str {
     let start: u64 = if s.starts_with("![[") { 3 } else if s.starts_with("[[") { 2 } else { 0 }
     let end = if start > 0 && s.ends_with("]]") { s.len() - 2 } else { s.len() }
     if start >= end { return "" }
-    let bar = std.text.find_byte_in(s, start, end, '|')
+    let bar = alias_start(s, start, end)
     let hash = std.text.find_byte_in(s, start, bar, '#')
     s[start..hash].trim()
 }

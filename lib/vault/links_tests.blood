@@ -27,3 +27,26 @@ test "resolve relative, shortest and qualified paths, aliases and canonically eq
         assert folded("a\u{301}\u{327}") == folded("á\u{327}")
     }
 }
+
+test "nested lists and table aliases contribute backlinks and rename only the target" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("tinta")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let root = t.path()
+        let _ = create(root, "Foo.md", "")?
+        let list = "- parent\n\t- [[Foo]] #one\n    2. [[Foo#Part]] #two\n\n    [[code]] #ignored"
+        let table = "| [[Foo\\|Alias]] | [[Foo#Part\\|Heading]] |"
+        let _ = create(root, "List.md", list)?
+        let _ = create(root, "Table.md", table)?
+        let index = open(root)?
+        let .Some(n) = lookup(index, "List.md") else { assert false; return }
+        assert n.links.len() == 2 && n.tags == ["one", "two"]
+        let .Some(row) = lookup(index, "Table.md") else { assert false; return }
+        assert row.links[0].target == "Foo" && row.links[1].heading == "Part"
+        assert resolve(index, "", "[[Foo\\|Alias]]") == .Some("Foo.md")
+        assert backlinks(index, "Foo.md") == ["List.md", "Table.md"]
+        rename(root, "Foo.md", "Bar.md")?
+        assert read(root, "List.md")?.text == list.replace("Foo", "Bar")
+        assert read(root, "Table.md")?.text == table.replace("Foo", "Bar")
+    }
+}
