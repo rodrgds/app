@@ -31,7 +31,7 @@ priv fn seed(root: str) needs { std.sys.Fs } fails { std.sys.IoError } {
         {"title":"Editorial review","calendarName":"Studio","start":"2026-12-28T10:00:00Z","end":"2026-12-28T10:30:00Z","allDay":false},
         {"title":"Winter break","calendarName":"School","start":"2026-12-29","end":"2026-12-30","allDay":true}
     ]}"#)?
-    std.sys.write_text("$root/.obsidian/plugins/belki-today/data.json", r#"{"settings":{"projectRegistry":["Studio","Field trips","Learning"],"projectIcons":{"Studio":"pen-tool","Field trips":"camera","Learning":"graduation-cap"}}}"#)?
+    std.sys.write_text("$root/.obsidian/plugins/belki-today/data.json", r#"{"settings":{"projectRegistry":["Studio","Field trips","Learning"],"projectIcons":{"Studio":"pen-line","Field trips":"plane","Learning":"graduation-cap"}}}"#)?
 }
 
 priv fn handle(mut d: Demo, move msg: board.Msg, mut cmds: ui.Cmds<board.Msg>) needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio } {

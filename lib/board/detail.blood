@@ -46,6 +46,7 @@ priv fn open_detail(mut s: State, store: tasks.Store, root: ui.Id, id: str, mut 
     d.project.set(t.project)
     d.labels.set(std.text.join(t.labels, ", "))
     s.detail = .Some(move d)
+    s.drop = .None
     s.quick = .None
     out.push(.Focus(card_id(root, "detail").child("form").child("title")))
 }
@@ -116,10 +117,7 @@ priv fn edit_task(mut s: State, store: tasks.Store, today: str, msg: EditMsg, mu
             }
         }
         .Delete => {
-            s.serial += 1
-            s.pending.push(Pending { token: s.serial, id: d.original.id.clone(), deferred: true, settled: true, deletion: true })
-            out.push(.After(4500, .Expire(s.serial)))
-            refresh(mut s, store, today)
+            delete_task(mut s, store, today, d.original.id, mut out)
             return
         }
     }
@@ -205,8 +203,8 @@ priv fn detail_modal(mut v: ui.View<Msg>, d: Detail, width: f32, p: look.Palette
                 look.icon_button(mut v, "close", p, "x", "Close details", .Dismiss)
             }
             edit_field(mut v, "title", "Title", d.title, .Title, p)
-            v.row("notes", ui.Box { h: .Fixed(34.0), align: .Center, gap: 12.0 }) { mut v =>
-                v.text_box("label", "Description", .Fixed(76.0), .Fixed(34.0), st)
+            v.col("notes", ui.Box { gap: 4.0 }) { mut v =>
+                v.text("label", "Description", st)
                 edit_field(mut v, "description", "Description", d.description, .Description, p)
             }
             dates(mut v, d, p)
@@ -226,14 +224,14 @@ priv fn detail_modal(mut v: ui.View<Msg>, d: Detail, width: f32, p: look.Palette
                 repeat_options(mut v, d, p)
             }
             if d.original.parent_id == "" { sublist(mut v, d, width, p) }
-            lookup_actions(mut v, d, p)
+            detail_actions(mut v, d, p)
         }
     }
 }
 
-priv fn lookup_actions(mut v: ui.View<Msg>, d: Detail, p: look.Palette) {
+priv fn detail_actions(mut v: ui.View<Msg>, d: Detail, p: look.Palette) {
     v.row("actions", ui.Box { h: .Fixed(40.0), align: .Center, gap: 8.0 }) { mut v =>
-        let danger = v.style(font(p.red, 13.0, ui.FACE_MEDIUM))
+        let danger = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(p.active), radius: look.RADIUS, ..font(p.red, 13.0, ui.FACE_MEDIUM) })
         v.button_box("delete", "Delete task", .Hug, .Fixed(30.0), danger, .Edit(.Delete))
         if d.error != "" { v.text("error", d.error, danger) }
         v.spacer("gap", .Fill, .Fill)

@@ -1,0 +1,122 @@
+namespace board
+
+@derive(Copy)
+pub enum Command { Today, Unschedule, Inbox, Delete }
+
+priv fn delete_task(mut s: State, store: tasks.Store, today: str, id: str, mut out: Vec<Action>) {
+    if (s.pending.any { x => x.id == id }) { return }
+    // Delete cannot be reversed by recreating a task: the new ID would break
+    // subtask references. Hide it now and commit only after the undo window.
+    s.serial += 1
+    s.pending.push(Pending { token: s.serial, id: id.clone(), deferred: true, settled: true, deletion: true })
+    out.push(.After(4500, .Expire(s.serial)))
+    refresh(mut s, store, today)
+}
+
+priv fn command_task(mut s: State, store: tasks.Store, today: str, command: Command, mut out: Vec<Action>) {
+    let id = std.mem.replace(mut s.more, "")
+    if id == "" { return }
+    let patch = match command {
+        .Today => tasks.Patch { due: .Some(today.clone()) }
+        .Unschedule => tasks.Patch { due: .Some("") }
+        .Inbox => tasks.Patch { project: .Some("") }
+        .Delete => { delete_task(mut s, store, today, id, mut out); return }
+    }
+    out.push(.Change(.Edit(id, move patch)))
+}
+
+priv fn more_actions(mut v: ui.View<Msg>, p: look.Palette) {
+    look.modal(mut v, "more", p, 260.0, .Dismiss) { mut v =>
+        v.col("commands", ui.Box { pad: ui.Insets.xy(8.0, 8.0) }) { mut v =>
+            look.nav_row(mut v, "today", p, "calendar", "Schedule for today", 0, false, .Command(.Today))
+            look.nav_row(mut v, "clear", p, "x", "Remove date", 0, false, .Command(.Unschedule))
+            look.nav_row(mut v, "inbox", p, "inbox", "Move to Inbox", 0, false, .Command(.Inbox))
+            look.divider(mut v, "rule", p)
+            look.nav_row(mut v, "delete", p, "trash-2", "Delete task", 0, false, .Command(.Delete))
+        }
+    }
+}
+
+priv fn shortcuts(mut v: ui.View<Msg>, root: ui.Id, room: f32) {
+    v.key(.Char { ch: 'q' }, ui.Mods {}, .Add(root, true, ""))
+    for key in [ui.KeyIn.Up, .Down, .Space, .Enter, .Escape, .Char { ch: 'j' }, .Char { ch: 'k' },
+                .Char { ch: 'x' }, .Char { ch: 'e' }, .Char { ch: 't' }] {
+        v.key(key, ui.Mods {}, .Key(root, key, room))
+    }
+}
+
+priv fn move_cursor(mut s: State, up: bool, room: f32) {
+    let at = if s.cursor >= s.rows.len() {
+        if up { s.rows.len().to_i64() } else { -1 }
+    } else { s.cursor.to_i64() }
+    loop {
+        at += if up { -1 } else { 1 }
+        if at < 0 || at >= s.rows.len().to_i64() { return }
+        let row = s.rows[at.to_u64()]
+        if row.kind is .Task | .Goal {
+            s.cursor = at.to_u64()
+            let offset = std.num.min(s.offset, std.num.max(0.0, s.height + 24.0 - room))
+            s.offset = std.num.min(row.top, std.num.max(offset, row.top + row.height - room))
+            return
+        }
+    }
+}
+
+priv fn navigate(mut s: State, store: tasks.Store, today: str, root: ui.Id, key: ui.KeyIn, room: f32, mut out: Vec<Action>) {
+    match key {
+        .Up | .Char { ch: 'k' } => { move_cursor(mut s, true, room); return }
+        .Down | .Char { ch: 'j' } => { move_cursor(mut s, false, room); return }
+        .Escape => { s.cursor = std.u64.MAX; return }
+        _ => ()
+    }
+    if s.cursor >= s.rows.len() { return }
+    let row = s.rows[s.cursor]
+    if row.kind is .Goal && key is .Space | .Enter | .Char { ch: 'x' } {
+        out.push(.Change(.ToggleGoal(store.goals[row.ix].clone())))
+        return
+    }
+    if !(row.kind is .Task) { return }
+    let id = store.tasks[row.ix].id
+    match key {
+        .Space | .Char { ch: 'x' } => toggle(mut s, store, today, id, mut out)
+        .Enter | .Char { ch: 'e' } => open_detail(mut s, store, root, id, mut out)
+        .Char { ch: 't' } => out.push(.Change(.Edit(id.clone(), tasks.Patch { due: .Some(today.clone()) })))
+        _ => ()
+    }
+}
+
+priv struct Drop { row: u64, date: str, before: str }
+
+priv fn destination(s: State, store: tasks.Store, today: str, y: f32) -> Option<Drop> {
+    if y < 0.0 || y >= s.height { return .None }
+    let i = visible(s, y, 1.0).first
+    let row = s.rows[i]
+    let before = ""
+    if row.kind is .Task {
+        let task = store.tasks[row.ix]
+        if task.due < today { return .None }
+        if y < row.top + row.height * 0.5 { before = task.id.clone() }
+        else if i + 1 < s.rows.len() && s.rows[i+1].kind is .Task {
+            before = store.tasks[s.rows[i+1].ix].id.clone()
+        }
+        return .Some(Drop { row: i, date: task.due.clone(), before })
+    }
+    let j = i
+    while j > 0 && !(s.rows[j].kind is .Heading) { j -= 1 }
+    if s.rows[j].date == "" { return .None }
+    .Some(Drop { row: i, date: s.rows[j].date.clone(), before })
+}
+
+priv fn drag_task(mut s: State, store: tasks.Store, today: str, i: u64, ev: ui.DragEvent, mut out: Vec<Action>) {
+    s.drop = .None
+    if !(s.page is .Upcoming) || i >= s.rows.len() || !(s.rows[i].kind is .Task) { return }
+    if ev.kind is .Start | .Cancel || ev.x < ev.rect.x || ev.x > ev.rect.x + ev.rect.w { return }
+    let row = s.rows[i]
+    let .Some(target) = destination(s, store, today, row.top + ev.y - ev.rect.y) else { return }
+    if target.row == i { return }
+    if ev.kind is .Move { s.drop = .Some(move target); return }
+    let id = store.tasks[row.ix].id
+    if target.before == id { return }
+    let ids = tasks.by_day(store, target.date).map { task => task.id.clone() }
+    out.push(.Change(.Move(id.clone(), target.date, move ids, target.before)))
+}

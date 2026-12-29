@@ -119,7 +119,11 @@ priv fn grid(mut v: ui.View<Msg>, pick: Picker, today: str, p: look.Palette) {
                     bg: .Some(if selected { p.accent } else { ui.Color.clear() })
                     radius: look.RADIUS, hover_bg: .Some(if selected { p.accent_hover } else { p.active }), ..base
                 })
-                v.button_box(d.key, d.label, .Fill, .Fill, st, .Date(.Select(d.key.clone())))
+                v.row(d.key, ui.Box { h: .Fill, align: .Center, justify: .Center, style: st }) { mut v =>
+                    let number = v.style(base)
+                    v.text("day", d.label, number)
+                }
+                v.on_click(.Date(.Select(d.key.clone())))
                 v.describe_label(d.key)
                 v.describe_radio(selected)
             }

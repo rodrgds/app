@@ -15,6 +15,9 @@ pub struct State {
     priv detail: Option<Detail> = .None
     priv picker: Option<Picker> = .None
     priv quick: Option<Quick> = .None
+    priv cursor: u64 = std.u64.MAX
+    priv more: str = ""
+    priv drop: Option<Drop> = .None
     priv rows: Vec<Row> = []
     priv height: f32 = 0.0
     priv offset: f32 = 0.0
@@ -24,6 +27,10 @@ pub struct State {
 
 pub enum Msg {
     Show(Page)
+    Key(ui.Id, ui.KeyIn, f32)
+    More(str)
+    Command(Command)
+    Drag(u64, ui.DragEvent)
     Add(ui.Id, bool, str)
     Open(ui.Id, str)
     Edit(EditMsg)
@@ -86,6 +93,10 @@ priv fn undo(mut s: State, store: tasks.Store, today: str, i: u64, mut out: Vec<
 
 pub fn on(mut s: State, store: tasks.Store, today: str, move msg: Msg, mut out: Vec<Action>) {
     match move msg {
+        .Key(root, key, room) => navigate(mut s, store, today, root, key, room, mut out)
+        .More(id) => s.more = id.clone()
+        .Command(command) => command_task(mut s, store, today, command, mut out)
+        .Drag(i, ev) => drag_task(mut s, store, today, i, ev, mut out)
         .Open(root, id) => open_detail(mut s, store, root, id, mut out)
         .Edit(edit) => edit_task(mut s, store, today, edit, mut out)
         .Date(date) => change_date(mut s, store, today, date, mut out)
@@ -105,15 +116,18 @@ pub fn on(mut s: State, store: tasks.Store, today: str, move msg: Msg, mut out: 
         .Submit => submit(mut s, mut out)
         .Dismiss => {
             if s.picker.is_some() { s.picker = .None }
+            else if s.more != "" { s.more = "" }
             else { s.detail = .None; s.quick = .None }
         }
         .Show(page) => {
             s.quick = .None
+            s.cursor = std.u64.MAX
             s.page = page.clone()
             s.offset = 0.0
             refresh(mut s, store, today)
         }
         .Quarter(delta) => {
+            s.cursor = std.u64.MAX
             s.quarter = std.num.clamp(s.quarter + delta, -400, 400)
             s.offset = 0.0
             refresh(mut s, store, today)
