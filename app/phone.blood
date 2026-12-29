@@ -76,10 +76,25 @@ fn shade(mut v: ui.View<Msg>, key: str, left: f32, much: f32, msg: Option<Msg>) 
     }
 }
 
+/// The shadow a page throws on the one below it while it slides away. Two strips next to its edge
+/// look the same as a blur around the whole page, which a phone would have to paint every frame.
+fn edge(x: f32, mut v: ui.View<Msg>) {
+    let clear = ui.Color.from_rgb(0x000000, 0.0)
+    let middle = ui.Color.from_rgb(0x000000, 0.06)
+    let dark = ui.Color.from_rgb(0x000000, 0.2)
+    let half: f32 = 12.0
+    v.row("edge", ui.Box { w: .Fixed(x), h: .Fill, pad: ui.Insets { left: x - 2.0 * half } }) { mut v =>
+        let far = v.style(ui.Style { overlay: true, blocks_input: false, gradient: .Some(ui.Gradient { from: clear, to: middle }) })
+        let near = v.style(ui.Style { overlay: true, blocks_input: false, gradient: .Some(ui.Gradient { from: middle, to: dark }) })
+        v.rect("far", ui.Box { w: .Fixed(half), h: .Fill, style: far })
+        v.rect("near", ui.Box { w: .Fixed(half), h: .Fill, style: near })
+        v.decorative()
+    }
+}
+
 fn phone(s: State, p: look.Palette, mut v: ui.View<Msg>) {
     let drawer = s.hand.drawer.x
     let back = s.hand.back.x
-    let sliding = drawer > 0.0 || back > 0.0
     if back > 0.0 {
         if s.hand.under is .Some(under) {
             // The page behind moves a third as far, so it seems to lie deeper.
@@ -89,11 +104,12 @@ fn phone(s: State, p: look.Palette, mut v: ui.View<Msg>) {
             }
         }
         shade(mut v, "behind", 0.0, 0.3 * (1.0 - back / s.w), .None)
+        edge(back, mut v)
     }
     let sheet = p.sheet
     let x = drawer + back
     v.row("root", ui.Box { w: .Fixed(s.w + x), h: .Fill, pad: ui.Insets { left: x } }) { mut v =>
-        let st = v.style(ui.Style { bg: .Some(p.bg), overlay: back > 0.0, blocks_input: false, clip_children: true, shadow_blur: if sliding { 24.0 } else { 0.0 }, shadow_alpha: if sliding { 0.4 } else { 0.0 } })
+        let st = v.style(ui.Style { bg: .Some(p.bg), overlay: back > 0.0, blocks_input: false, clip_children: true })
         v.col("main", ui.Box { w: .Fixed(s.w), h: .Fill, style: st }) { mut v =>
             header(s, s.tabs[s.at].page, p, mut v)
             pulled(s, p, mut v)
