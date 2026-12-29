@@ -29,12 +29,12 @@ fn State.picture_size(mut s: State, id: u32, w: f32, h: f32) needs { ui.WindowHo
         if im.id.raw == id { im.w = w; im.h = h; s.grid.dirty = true }
     }
     for path in s.site.images.keys() {
-        if s.site.images.get(path) is .Some(im) && im.id.raw == id { site.image_ready(mut s.site, path, site.Image { id: im.id, w, h }) }
+        if s.site.images.get_view(path) is .Some(im) && im.id.raw == id { site.image_ready(mut s.site, path, site.Image { id: im.id, w, h }) }
     }
     for n in mut s.notes {
         if std.mem.replace(mut n.form, .None) is .Some(f) {
             for key in f.thumbnails.keys() {
-                if f.thumbnails.get(key) is .Some(im) && im.id.raw == id { f.thumbnails.insert(key.clone(), form.Thumbnail { id: im.id, w, h }) }
+                if f.thumbnails.get_view(key) is .Some(im) && im.id.raw == id { f.thumbnails.insert(key.clone(), form.Thumbnail { id: im.id, w, h }) }
             }
             n.form = .Some(move f)
         }
