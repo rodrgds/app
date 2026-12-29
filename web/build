@@ -35,8 +35,9 @@ sed -n '/^\/\/ Reborrow/,$p' "$B/tools/ui-preview/frame.blood" | sed 's/<State>/
 rsync -rc --delete --exclude /package.lock "$next/" "$ws/"
 cd "$ws"
 blood pkg lock
-export BLOOD_CC=${BLOOD_CC:-/nix/store/qi3a6l96mgcxfnh7rgkpqk0bbjg8jgm7-clang-21.1.8/bin/clang}
-export BLOOD_WASM_LD=${BLOOD_WASM_LD:-/nix/store/3kb21ph38y9adpidyan9h37x4mqwh3mv-lld-21.1.8/bin/wasm-ld}
+# Plain LLVM 21: Nix wraps its clang with flags for the machine it runs on, which Wasm can't use.
+export BLOOD_CC=${BLOOD_CC:-$(nix build --no-link --print-out-paths nixpkgs#llvmPackages_21.clang-unwrapped^out)/bin/clang}
+export BLOOD_WASM_LD=${BLOOD_WASM_LD:-$(nix build --no-link --print-out-paths nixpkgs#llvmPackages_21.lld^out)/bin/wasm-ld}
 blood --db "$out/db" --all-errors build app --emit cdylib --target wasm32 --opt z --lto full -o "$out/static/app.wasm"
 
 cd "$out/../.."

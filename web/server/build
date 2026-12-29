@@ -32,8 +32,8 @@ case ${1:-native} in
         RGO_GCC_DIR=${dirs[0]}
       fi
       export BLOOD_MUSL_SYSROOT RGO_GCC_DIR
-      export PATH=${RGO_LLD_BIN:-/nix/store/3kb21ph38y9adpidyan9h37x4mqwh3mv-lld-21.1.8/bin}:$PATH
-      export RGO_CLANG=${RGO_CLANG:-/nix/store/qi3a6l96mgcxfnh7rgkpqk0bbjg8jgm7-clang-21.1.8/bin/clang}
+      export PATH=${RGO_LLD_BIN:-$(nix build --no-link --print-out-paths nixpkgs#llvmPackages_21.lld^out)/bin}:$PATH
+      export RGO_CLANG=${RGO_CLANG:-$(nix build --no-link --print-out-paths nixpkgs#llvmPackages_21.clang-unwrapped^out)/bin/clang}
       export BLOOD_CC="${BLOOD_CC:-$out/../../web/server/clang}"
       test -f "$RGO_GCC_DIR/crtbeginT.o"
     fi

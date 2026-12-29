@@ -4,10 +4,10 @@ One browser tab runs the same Blood `State`, `draw` and `on` as the Mac app. The
 
 ## Build and run locally
 
-Run from the repository root on the Mac. Use Blood 0.0.26 and a matching source checkout for the UI bindings. The scripts use Bash, sed, rsync, Python 3 and macOS sips. Set `BLOOD_CC` and `BLOOD_WASM_LD` for alternative unwrapped Clang and wasm-ld paths. The defaults use the local Nix LLVM 21 tools.
+Run from the repository root on the Mac. Use Blood 0.0.26 and a matching source checkout for the UI bindings. The scripts use Bash, sed, rsync, Python 3 and macOS sips. Set `BLOOD_CC` and `BLOOD_WASM_LD` for alternative unwrapped Clang and wasm-ld paths. By default they come from Nix (LLVM 21).
 
 ```sh
-export PATH=/nix/store/lcf1zmi4wp6449si2lrm458qy8gffwma-blood-0.0.26/bin:$PATH
+git clone --depth 1 --branch v0.0.26 https://github.com/anomalyco/blood ~/.cache/rgo-app/blood-src
 export BLOOD_SRC="$HOME/.cache/rgo-app/blood-src"
 timeout 600 web/build
 timeout 600 web/server/build native

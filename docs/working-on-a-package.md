@@ -5,8 +5,7 @@ You own one folder in `lib/`. Several people work in `~/dev/rgo-app` at once, on
 - Start with `AGENTS.md`. Then learn Blood from `~/.cache/rgo-app/blood-src`: read
   `skills/blood/SKILL.md`, then `skills/blood/references/traps.md`, `blood guide ui` for views,
   and the source and tests of any package you use. Blood is new. Look things up, don't guess.
-- Put the toolchain on PATH:
-  `export PATH=/nix/store/lcf1zmi4wp6449si2lrm458qy8gffwma-blood-0.0.26/bin:$PATH`
+- The Devenv shell puts Blood 0.0.26 on PATH.
 - Edit only `lib/NAME/`. Check with `tools/pkg NAME check|lint|test|run|build`. It compiles your
   working copy against the committed version of everything else, so others can't block you.
 - Commit often, only your own folder, and only when `check` passes:
