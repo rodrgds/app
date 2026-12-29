@@ -132,10 +132,9 @@ fn body(s: State, page: Page, p: look.Palette, mut v: ui.View<Msg>) {
             let .Some(i) = s.find_note(path) else { return }
             if s.notes[i].conflict { conflict(s.phone(), s.strip_h(), p, mut v) }
             if s.notes[i].board is .Some(b) { canvas.draw(b, p, mut v) { move m => Msg.Canvas(move m) } } else {
-                let p = s.sheet_of(page, p)
+                let p = s.page_palette(page, p)
                 let clip = v.style(ui.Style { bg: .Some(p.bg), clip_children: true })
                 v.stack("note", ui.Box { w: .Fill, h: .Fill, style: clip }) { mut v =>
-                    s.scene_behind(path, p, mut v)
                     edit.draw(s.notes[i].e, p, mut v) { move m => Msg.Edit(move m) }
                     head(s, s.notes[i], p, mut v)
                     if s.naming is .Some(n) && n.here && s.notes[i].e.title_box() is .Some(r) { title_field(n, r, p, mut v) }

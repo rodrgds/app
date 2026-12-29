@@ -19,7 +19,7 @@ test "choosing a color and a drawing writes just those properties, and the panel
     }
 }
 
-test "an open note takes its color, and lists only the properties that say something else" {
+test "an open note has a hint of its color, the window's bar none, and it lists only the properties that say something else" {
     provide { std.sys.Host, ui.WindowHost, Chooser.Nothing } {
         let t = std.r#test.TempDir.with_prefix("rgo-app")?
         defer std.r#test.TempDir.close_quiet(move t)
@@ -32,7 +32,11 @@ test "an open note takes its color, and lists only the properties that say somet
         r.s.fit()
         let i = r.s.current() ?? { assert false; return }
         assert r.s.notes[i].form is .None && r.s.notes[i].worn
-        assert r.s.status_rgb() == 0x76202F
+        assert r.s.status_rgb() == 0
+        r.s.w = 390.0
+        r.s.mobile.touch = true
+        assert r.s.status_rgb() == 0x1A1112
+        r.s.mobile.touch = false
         // The text is still all there, so saving it loses nothing.
         assert r.s.notes[i].text() == "---\ncolor: red\npinned: true\n---\nText\n"
         dispatch(mut r, .OpenPath("notes/Odd.md"))

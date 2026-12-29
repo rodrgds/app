@@ -39,6 +39,17 @@ pub fn note_palette(p: Palette, color: str, scene: str) -> Palette {
     if sheet_rgb(color, scene, p.dark) is .Some(rgb) { on_paper(p, ui.Color.from_rgb(rgb, 1.0)) } else { p }
 }
 
+/// The open note's page as 0xRRGGBB: the app's own with only a breath of the note's color, so nothing
+/// pulls the eye from the text.
+pub fn page_rgb(color: str, scene: str, dark: bool) -> Option<u32> {
+    let sheet = sheet_rgb(color, scene, dark)?
+    .Some(if dark { blend(0x100F0F, sheet, 0.1) } else { blend(0xFFFCF0, sheet, 0.16) })
+}
+
+pub fn page_palette(p: Palette, color: str, scene: str) -> Palette {
+    if page_rgb(color, scene, p.dark) is .Some(rgb) { Palette { bg: ui.Color.from_rgb(rgb, 1.0), ..p } } else { p }
+}
+
 fn part(a: u32, b: u32, shift: u32, k: f32) -> u32 {
     let from = ((a >> shift) & 255).to_f32()
     let to = ((b >> shift) & 255).to_f32()

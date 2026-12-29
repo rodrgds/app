@@ -1,4 +1,4 @@
-/// The color and the drawing of a note's sheet: where the open note gets them from, and the panel that
+/// The color and the drawing of a note's sheet: the hint of them on the open note, and the panel that
 /// chooses them. Both are properties of the note. A choice shows at once and leaves the panel open.
 namespace app
 
@@ -12,77 +12,42 @@ fn State.dress(s: State, path: str) -> (str, str) { if vault.lookup(s.index, pat
 /// Whether a note can have a sheet: those with a card on the Notes page.
 fn dresses(path: str) -> bool { (path.starts_with("notes/") || path.starts_with("inbox/")) && ends_in(path, "md") }
 
-/// The palette of a page: a note's own sheet, or the app's.
-fn State.sheet_of(s: State, page: Page, p: look.Palette) -> look.Palette {
-    if !(page is .Note(_)) { return p }
+/// The palette of a page. A note's own has a hint of its color.
+fn State.page_palette(s: State, page: Page, p: look.Palette) -> look.Palette {
     let .Note(path) = page else { return p }
     let (color, scene) = s.dress(path)
-    look.note_palette(p, color, scene)
+    look.page_palette(p, color, scene)
 }
 
-/// The sheet of the page on screen as 0xRRGGBB, or 0. The phone's status bar takes it.
+/// The page on screen as 0xRRGGBB, for the phone's status bar above it, or 0 for the app's own color.
+/// On a desktop the window's bar belongs to the app and never changes.
 pub fn State.status_rgb(s: State) -> u32 {
     let .Note(path) = s.tabs[s.at].page else { return 0 }
+    if !s.phone() { return 0 }
     let (color, scene) = s.dress(path)
-    look.sheet_rgb(color, scene, s.dark) ?? 0
+    look.page_rgb(color, scene, s.dark) ?? 0
 }
 
-struct Art { key: str, scene: str, color: str, w: f32 }
+fn tile_key(scene: str, dark: bool) -> str { "$scene:$dark" }
 
-fn State.scene_width(s: State) -> f32 { if s.phone() { s.w } else { std.num.min(520.0, s.page_width() * 0.6) } }
-
-fn tile_key(scene: str, dark: bool) -> str { "tile:$scene:$dark" }
-fn page_key(scene: str, color: str, dark: bool, w: f32) -> str { "page:$scene:$color:$dark:${w.to_u64()}" }
-
-/// The drawings the page needs now.
-fn State.arts_wanted(s: State) -> Vec<Art> {
-    let out: Vec<Art> = []
-    if s.menu is .Some(m) && m.of is .Paper(_) {
-        for name in look.SCENES { out.push(Art { key: tile_key(name, s.dark), scene: name.clone(), color: "", w: 72.0 }) }
-    }
-    if s.tabs[s.at].page is .Note(path) {
-        let (color, scene) = s.dress(path)
-        // It is soft and lies behind text, so it doesn't need every pixel of the screen.
-        if !scene.is_empty() { out.push(Art { key: page_key(scene, color, s.dark, s.scene_width()), scene: move scene, color: move color, w: s.scene_width() * 0.75 }) }
-    }
-    out
-}
-
-/// Draw the next one that is missing and let go of those nobody shows any more.
+/// Draw the panel's next missing picture, and let go of them all once it is closed.
 fn State.next_art(mut s: State) -> bool needs { std.sys.Fs, ui.WindowHost, Thumbnails } {
-    let want = s.arts_wanted()
-    if want.is_empty() && s.arts.is_empty() { return false }
+    let open = s.menu is .Some(m) && m.of is .Paper(_)
     let gone: Vec<ui.ImageId> = []
     for key in s.arts.keys() {
-        if want.any({ a => a.key == key }) { continue }
+        if open && key.ends_with(":${s.dark}") { continue }
         if s.arts.remove(key) is .Some(id) { gone.push(id) }
     }
     release(s.host, gone)
-    for a in want {
-        if s.arts.contains(a.key) { continue }
-        let (id, _) = s.upload(look.scene(a.scene, a.color, s.dark), ui.Size { w: a.w, h: a.w * look.SCENE_RATIO }) ?? (ui.ImageId { raw: 0 }, ui.Size { w: 0.0, h: 0.0 })
-        s.arts.insert(a.key.clone(), id)
+    if !open { return false }
+    for name in look.SCENES {
+        let key = tile_key(name, s.dark)
+        if s.arts.contains(key) { continue }
+        let (id, _) = s.upload(look.scene(name, "", s.dark), ui.Size { w: 72.0, h: 72.0 * look.SCENE_RATIO }) ?? (ui.ImageId { raw: 0 }, ui.Size { w: 0.0, h: 0.0 })
+        s.arts.insert(move key, id)
         return true
     }
     false
-}
-
-/// The drawing at the bottom of the open note, behind its text.
-fn State.scene_behind(s: State, path: str, p: look.Palette, mut v: ui.View<Msg>) {
-    let (color, scene) = s.dress(path)
-    if scene.is_empty() || s.mobile.keyboard > 0.0 { return }
-    let w = s.scene_width()
-    let id = s.arts.get(page_key(scene, color, s.dark, w)) ?? return
-    if id.raw == 0 { return }
-    let h = w * look.SCENE_RATIO
-    v.row("scene", ui.Box { w: .Fill, h: .Fill, align: .End, justify: .End }) { mut v =>
-        v.stack("art", ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
-            v.image("image", ui.Size { w, h }, id)
-            // On a wide page it ends somewhere: there it fades into the sheet.
-            if w < s.page_width() { v.rect("fade", ui.Box { w: .Fixed(w * 0.4), h: .Fill, style: v.style(ui.Style { gradient: .Some(ui.Gradient { from: p.bg, to: p.bg.with_alpha(0.0) }) }) }) }
-        }
-        v.decorative()
-    }
 }
 
 /// The size of one drawing in the panel, for the room it has across.

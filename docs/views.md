@@ -17,8 +17,9 @@ bar and stays there when the sidebar is hidden.
   first, then most recently changed. A card shows the title, a real preview of the text, checkboxes
   and its first picture. New note is one key.
 - A note's **sheet** has one of the colors in `lib/look/paper.blood` and one of the drawings in
-  `lib/look/scene.blood`, or neither. The open note has the same sheet as its card, and the panel that
-  chooses it (`app/papers.blood`) stays open while trying. Draw everything on a sheet with the palette
+  `lib/look/scene.blood`, or neither. That is for its card: the open note keeps the app's page with only
+  a hint of the color (`look.page_palette`), since more distracts from the text. The panel that chooses
+  it (`app/papers.blood`) stays open while trying. Draw everything on a sheet with the palette
   from `look.note_palette`, never with the page's. `app/scene_demo.blood` writes the drawings to a
   folder to look at.
 - **People** (`lib/grid`): a grid of portraits and names, from notes tagged `person`. Initials until
