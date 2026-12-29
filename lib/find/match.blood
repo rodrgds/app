@@ -64,6 +64,14 @@ priv fn fold(text: str) -> Fold {
 priv struct Hit { score: i64, marks: Vec<Span> = [] }
 
 priv fn fuzzy_hit(mut m: fuzzy.Matcher, query: str, text: str) -> Option<Hit> {
+    // Reject ASCII misses before allocating a lowercase copy. An accented
+    // spelling can match a letter that isn't present in the original bytes.
+    if !query.is_empty() {
+        let c = query.byte(0)
+        if text.find_byte_in(0, text.len(), c) == text.len() &&
+            text.find_byte_in(0, text.len(), std.text.ascii_upper(c)) == text.len() &&
+            std.text.is_ascii(text) { return .None }
+    }
     let f = fold(text)
     let hit = m.match_indices(query, f.text)?
     let bonus: i64 = if f.text == query { 64 } else if f.text.starts_with(query) { 12 } else { 0 }
