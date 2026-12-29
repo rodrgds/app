@@ -1,32 +1,42 @@
 namespace mac
 
-/// Links that opened the app, waiting to be read. macOS hands each one to an object and a method
-/// of our choice, and a plain list with `addObject:` is all that takes.
-pub linear struct Links { priv raw: Obj }
+/// Links that open the app. macOS hands each to an object of a class made here; its text waits in
+/// the main thread's dictionary until the app asks. A newer link replaces one not read yet.
+const KEY: str = "rgo-app-link"
 
-/// Start before the window opens, so the link that launched the app isn't missed.
-pub fn Links.listen() -> Option<Links> needs { Sys, objc.Runtime } {
-    if !(std.os.target() is .MacOs) { return .None }
-    let raw = pooled() {
-        let list = Sys.init(Sys.alloc(Sys.list_class()))
-        // 'GURL' is both the event's class and its id.
-        Sys.listen(Sys.events(Sys.events_class()), list, objc.Runtime.sel_register(std.ffi.cstr_static("addObject:")), 0x4755524C, 0x4755524C)
-        list
-    }
-    .Some(Links { raw })
-}
-
-/// The oldest link not read yet.
-pub fn Links.next(l: Links) -> Option<str> needs { Sys, objc.Runtime } {
+/// Call once, before the window opens, so the link that launched the app isn't missed.
+pub fn listen_for_links() needs { Sys, objc.Runtime } {
+    if !(std.os.target() is .MacOs) { return }
     pooled() {
-        let event = Sys.first(l.raw)?
-        let found: Option<str> = .None
-        // '----' is the event's main value.
-        if Sys.param(event, 0x2D2D2D2D) is .Some(value) && Sys.value(value) is .Some(text) && Sys.utf8(text) is .Some(c) { found = .Some(c.to_str() ?? "") }
-        Sys.drop_at(l.raw, 0)
-        found
+        let sel = objc.Runtime.sel_register(std.ffi.cstr_static("opened:reply:"))
+        let .Some(class) = Sys.new_class(Sys.object_class(), std.ffi.cstr_static("RgoAppLinks"), 0) else { return }
+        let _ = Sys.add_method(class, sel, Sys.opened_fn(), std.ffi.cstr_static("v@:@@"))
+        Sys.register(class)
+        // 'GURL' is both the event's class and its id. The system keeps calling this object.
+        Sys.listen(Sys.events(Sys.events_class()), Sys.init(Sys.alloc(class)), sel, 0x4755524C, 0x4755524C)
     }
 }
 
-/// The list stays registered with the system, so it is never freed.
-pub fn Links.close(move l: Links) { let Links { raw } = move l; let _ = raw }
+/// The event dies when this returns, so its text is taken out here.
+@c_fn("rgo_app_opened")
+pub fn opened(_this: Obj, _cmd: objc.ObjcSel, event: Obj, _reply: Obj) {
+    provide { Sys } {
+        // '----' is the event's main value.
+        if Sys.param(event, 0x2D2D2D2D) is .Some(value) && Sys.value(value) is .Some(text) && string(KEY) is .Some(key) {
+            Sys.put(Sys.notes(Sys.main_thread(Sys.thread_class())), text, key)
+        }
+    }
+}
+
+/// The link that opened the app since the last call.
+pub fn next_link() -> Option<str> needs { Sys, objc.Runtime } {
+    if !(std.os.target() is .MacOs) { return .None }
+    pooled() {
+        let key = string(KEY)?
+        let notes = Sys.notes(Sys.main_thread(Sys.thread_class()))
+        let text = Sys.get(notes, key)?
+        let link: Option<str> = if Sys.utf8(text) is .Some(c) { .Some(c.to_str() ?? "") } else { .None }
+        Sys.remove(notes, key)
+        link
+    }
+}

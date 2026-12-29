@@ -33,8 +33,7 @@ pub fn main() -> u8 {
 
         let watcher: Option<vault.native.Watcher> = .None
         defer { if move watcher is .Some(w) { w.close() } }
-        let links = mac.Links.listen()
-        defer { if move links is .Some(l) { l.close() } }
+        mac.listen_for_links()
         let pane = Pane.new(settings.preview)
         defer pane.close()
         let r = ui.app.Runner.open<ui.app.Main, Msg>()
@@ -63,7 +62,7 @@ pub fn main() -> u8 {
             frames += 1
             if frames == 1 { mac.compact_bar() }
             // A link may name a note, so it waits until they are read.
-            if !reading && links is .Some(l) && l.next() is .Some(url) {
+            if !reading && mac.next_link() is .Some(url) {
                 let _ = r.send(mut s, ui.app.MAIN, .Link(url), { mut s, move m, mut cmds => on(mut s, move m, mut cmds) })
                 r.invalidate_all()
                 r.wake_now()

@@ -6,7 +6,7 @@ const SITE: str = "https://rgo.pt/"
 
 /// An Objective-C object. Its owner is whoever's comment says so.
 @derive(Copy, Eq)
-@repr(transparent) priv struct Obj { priv raw: u64 }
+@repr(transparent) pub struct Obj { priv raw: u64 }
 
 @target(os: "macos")
 pub extern service Sys {
@@ -42,11 +42,20 @@ pub extern service Sys {
     @objc("title") priv fn title(view: Obj) -> Option<Obj>
     @objc("evaluateJavaScript:completionHandler:") priv fn eval(view: Obj, js: Obj, done: Option<Obj>)
 
-    @objc_class("NSMutableArray") priv fn list_class() -> objc.ObjcClass
+    @objc_class("NSObject") priv fn object_class() -> objc.ObjcClass
+    @objc_class("NSThread") priv fn thread_class() -> objc.ObjcClass
     @objc_class("NSAppleEventManager") priv fn events_class() -> objc.ObjcClass
     @objc("sharedAppleEventManager") priv fn events(c: objc.ObjcClass) -> Obj
     @objc("setEventHandler:andSelector:forEventClass:andEventID:") priv fn listen(events: Obj, to: Obj, sel: objc.ObjcSel, class: u32, id: u32)
     @objc("paramDescriptorForKeyword:") priv fn param(event: Obj, key: u32) -> Option<Obj>
     @objc("stringValue") priv fn value(descriptor: Obj) -> Option<Obj>
-    @objc("removeObjectAtIndex:") priv fn drop_at(list: Obj, i: u64)
+    @objc("mainThread") priv fn main_thread(c: objc.ObjcClass) -> Obj
+    @objc("threadDictionary") priv fn notes(thread: Obj) -> Obj
+    @objc("setObject:forKey:") priv fn put(notes: Obj, value: Obj, key: Obj)
+    @objc("objectForKey:") priv fn get(notes: Obj, key: Obj) -> Option<Obj>
+    @objc("removeObjectForKey:") priv fn remove(notes: Obj, key: Obj)
+    @c_symbol("rgo_app_opened") priv fn opened_fn() -> std.ffi.CFn<fn(Obj, objc.ObjcSel, Obj, Obj) -> ()>
+    priv fn new_class(parent: objc.ObjcClass, name: std.ffi.CStr, extra: u64) -> Option<objc.ObjcClass> = "objc_allocateClassPair"
+    priv fn add_method(c: objc.ObjcClass, sel: objc.ObjcSel, f: std.ffi.CFn<fn(Obj, objc.ObjcSel, Obj, Obj) -> ()>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    priv fn register(c: objc.ObjcClass) = "objc_registerClassPair"
 }
