@@ -181,7 +181,7 @@ fn offers(s: State, p: look.Palette, mut v: ui.View<Msg>) {
 fn icon_of(page: Page) -> str {
     match page {
         .Note(path) => find.icon_of(path)
-        .View(id) => { for g in places() { for x in g.places { if x.id == id { return x.icon.clone() } } }; "file-text" }
+        .View(id) => if place_info(id) is .Some(p) { p.icon.clone() } else { "file-text" }
         .Empty => "plus"
     }
 }

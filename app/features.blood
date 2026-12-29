@@ -5,34 +5,39 @@ namespace app
 /// The file the Tasks page opens as.
 pub const TASKS: str = "tasks"
 
-fn at(id: str, label: str, icon: str) -> side.Place { side.Place { id: id.clone(), label: label.clone(), icon: icon.clone() } }
+const PAGES: [side.Place; 5] = [
+    side.Place { id: TASKS, label: "Tasks", icon: "list-checks" }
+    side.Place { id: "notes", label: "Notes", icon: "notebook-text" }
+    side.Place { id: "people", label: "People", icon: "users" }
+    side.Place { id: "daily", label: "Daily", icon: "calendar-days" }
+    side.Place { id: "quarters", label: "Quarters", icon: "target" }
+]
 
-/// The sidebar. Each id is a `Page.View`, drawn in `shell.page`.
+const SITE_PAGES: [side.Place; 6] = [
+    side.Place { id: "posts", label: "Posts", icon: "pen-line" }
+    side.Place { id: "pages", label: "Pages", icon: "globe" }
+    side.Place { id: "cv", label: "CV", icon: "briefcase" }
+    side.Place { id: "uses", label: "Uses", icon: "laptop" }
+    side.Place { id: "faves", label: "Faves", icon: "heart" }
+    side.Place { id: "socials", label: "Socials", icon: "at-sign" }
+]
+
+/// The sidebar. Each id is a Page.View, drawn in shell.page.
 pub fn places() -> Vec<side.Group> {
-    [
-        side.Group { places: [
-            at(TASKS, "Tasks", "list-checks")
-            at("notes", "Notes", "notebook-text")
-            at("people", "People", "users")
-            at("daily", "Daily", "calendar-days")
-            at("quarters", "Quarters", "target")
-        ] }
-        side.Group { name: "Site", places: [
-            at("posts", "Posts", "pen-line")
-            at("pages", "Pages", "globe")
-            at("cv", "CV", "briefcase")
-            at("uses", "Uses", "laptop")
-            at("faves", "Faves", "heart")
-            at("socials", "Socials", "at-sign")
-        ] }
-    ]
+    let pages: Vec<side.Place> = []
+    let site: Vec<side.Place> = []
+    for p in PAGES { pages.push(p.clone()) }
+    for p in SITE_PAGES { site.push(p.clone()) }
+    [side.Group { places: move pages }, side.Group { name: "Site", places: move site }]
 }
 
-/// A place's name, if the id is one.
-pub fn place_name(id: str) -> Option<str> {
-    for g in places() { for p in g.places { if p.id == id { return .Some(p.label.clone()) } } }
+fn place_info(id: str) -> Option<side.Place> {
+    for p in PAGES { if p.id == id { return .Some(p.clone()) } }
+    for p in SITE_PAGES { if p.id == id { return .Some(p.clone()) } }
     .None
 }
+
+pub fn place_name(id: str) -> Option<str> { .Some(place_info(id)?.label) }
 
 @derive(Copy, Eq)
 pub enum Command {
@@ -61,7 +66,7 @@ pub enum Command {
 
 pub struct Entry { pub cmd: Command, pub name: str, pub key: ui.KeyIn, pub mods: ui.Mods }
 
-pub fn commands() -> Vec<Entry> {
+pub fn commands() -> [Entry; 21] {
     let cmd = ui.Mods { cmd: true }
     let shift = ui.Mods { cmd: true, shift: true }
     [
