@@ -105,6 +105,18 @@ pub fn edit(mut s: State, path: str, text: str) -> u64 {
 
 pub fn close(mut s: State) { s.editor = .None }
 
+/// An order right after or before this one, short of the next entry of the kind. The site puts a
+/// heading wherever the section changes, so an entry must not land among another section's.
+priv fn slot(s: State, k: Kind, order: f64, after: bool) -> f64 {
+    let next: Option<f64> = .None
+    for e in s.entries {
+        if e.kind != k || e.order >= UNORDERED || (if after { e.order <= order } else { e.order >= order }) { continue }
+        if next is .Some(best) && (if after { e.order >= best } else { e.order <= best }) { continue }
+        next = .Some(e.order)
+    }
+    if next is .Some(best) { (order + best) / 2.0 } else if after { std.f64.floor(order) + 1.0 } else { order - 1.0 }
+}
+
 /// Move an entry one place among the ones it is listed with, by giving it an order between two others.
 priv fn shift(mut ed: Editor, s: State, up: bool, mut out: Vec<Action>) {
     let entry: view Entry = s.entries[ed.i]
@@ -118,13 +130,12 @@ priv fn shift(mut ed: Editor, s: State, up: bool, mut out: Vec<Action>) {
     if up && at == 0 || !up && at + 1 >= peers.len() { return }
     let to = if up { at - 1 } else { at + 1 }
     let target = s.entries[peers[to]].order
-    let value = if up { target - 1.0 } else { target + 1.0 }
     let end = if up { to == 0 } else { to + 1 >= peers.len() }
-    let other = if end { value } else { s.entries[peers[if up { to - 1 } else { to + 1 }]].order }
-    if !end { value = (target + other) / 2.0 }
+    let other = if end { target } else { s.entries[peers[if up { to - 1 } else { to + 1 }]].order }
+    let value = slot(s, entry.kind, target, !up)
     let between = if up { value < target && (end || value > other) } else { value > target && (end || value < other) }
-    if between && target < UNORDERED && other < UNORDERED { forward(mut ed, s, .Set("order", std.json.encode(value)), mut out); return }
-    // No room between them, or some have no order yet. Number the list as it should be, up to the last that moved.
+    if between && target < UNORDERED { forward(mut ed, s, .Set("order", std.json.encode(value)), mut out); return }
+    // No room between them, or some have no order yet. Number the ones that need it, up to the last that moved.
     let moving = peers[at]
     peers[at] = peers[to]
     peers[to] = moving
@@ -135,11 +146,17 @@ priv fn shift(mut ed: Editor, s: State, up: bool, mut out: Vec<Action>) {
         if k > std.num.max(at, to) && e.order >= UNORDERED { break }
         let fits = if last is .Some(before) { e.order > before } else { true }
         if fits && e.order < UNORDERED { last = .Some(e.order); continue }
-        let next = if last is .Some(before) { std.f64.floor(before) + 1.0 } else { 1.0 }
+        let next = slot(s, entry.kind, last ?? highest(s, entry.kind), true)
         let .Some(digest) = e.digest else { ed.error = "Still reading the others. Try again."; out.clear(); return }
         out.push(.Property(Patch { path: e.path.clone(), key: "order", value: .Num(next), expected: digest }))
         last = .Some(next)
     }
+}
+
+priv fn highest(s: State, k: Kind) -> f64 {
+    let top: f64 = 0.0
+    for e in s.entries { if e.kind == k && e.order < UNORDERED && e.order > top { top = e.order } }
+    top
 }
 
 priv fn can_publish(e: Entry) -> bool {

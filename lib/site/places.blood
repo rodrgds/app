@@ -284,18 +284,29 @@ priv fn visit(s: State, i: u64, new_tab: bool, mut out: Vec<Action>) {
 priv fn create(mut s: State, group: str, mut out: Vec<Action>) {
     let folder = if s.page == .CV && group == "Skills" { "cv-skills" } else { s.place.clone() }
     let variant = if s.page == .Use && group == "Unsorted" { "" } else { group.clone() }
-    let .Some(d) = draft(New { place: folder.clone(), title: "", day: s.today.clone(), variant }) else { return }
+    let .Some(d) = draft(New { place: folder.clone(), title: "", day: s.today.clone(), variant: variant.clone() }) else { return }
     let n: u64 = 1
     let path = d.path.clone()
     while s.files.contains(path) {
-        if s.paths.get_view(path) is .Some(i) && s.entries[i].digest == .Some(vault.Version.of(d.text)) { out.push(.Start(path)); return }
+        if s.paths.get_view(path) is .Some(i) && s.entries[i].digest == .Some(vault.Version.of(ordered(d.text, s.entries[i].order))) { out.push(.Start(path)); return }
         n += 1
         path = "site/$folder/untitled-$n.md"
         d.text = d.text.replace("slug: ${if n == 2 { "untitled" } else { "untitled-${n - 1}" }}\n", "slug: untitled-$n\n")
     }
     let _ = s.auto_slug.insert(path.clone())
-    out.push(.Create { path: path.clone(), text: d.text })
+    // A new item goes last in its section, not after all the others.
+    let last: Option<f64> = .None
+    if s.page == .Use && variant != "" {
+        for e in s.entries { if e.kind == .Use && e.group == variant && e.parent == "" && e.order < UNORDERED && e.order > (last ?? 0.0) { last = .Some(e.order) } }
+    }
+    let text = if last is .Some(order) { ordered(d.text, slot(s, .Use, order, true)) } else { d.text.clone() }
+    out.push(.Create { path: path.clone(), text })
     out.push(.Start(path))
+}
+
+priv fn ordered(text: str, order: f64) -> str {
+    if order >= UNORDERED { return text.clone() }
+    form.put(text, "order", .Num(order)) ?? text.clone()
 }
 
 pub fn on(mut s: State, move msg: Msg, mut out: Vec<Action>) {
