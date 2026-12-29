@@ -7,13 +7,13 @@ priv fn font(ink: ui.Color, pt: f32, face: u8 = ui.FACE_REGULAR) -> ui.Style {
 priv fn icon(ty: Type) -> str {
     match ty {
         .Day | .Month => "calendar"
-        .List | .Links | .Episodes => "list"
+        .List | .Links | .Episodes => "tag"
         .Number | .Rating | .Integer => "hash"
         .Choice => "chevron-down"
         .Switch => "square-check"
         .Url | .Link => "link"
         .Picture => "image"
-        _ => "type"
+        _ => "pen-line"
     }
 }
 
@@ -43,7 +43,7 @@ pub fn height(s: State, width: f32) -> f32 {
 
 priv fn small(mut v: ui.View<Msg>, key: str, text: str, p: look.Palette, move msg: Msg) {
     let base = font(p.side_muted, 13.0, ui.FACE_MEDIUM)
-    let style = v.style(ui.Style { hover_bg: .Some(p.active), pad: ui.Insets.xy(6.0, 0.0), radius: look.RADIUS, ..base })
+    let style = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(p.active), pad: ui.Insets.xy(6.0, 0.0), radius: look.RADIUS, ..base })
     v.button_box(key, text, .Hug, .Fixed(28.0), style, move msg)
 }
 
@@ -70,7 +70,7 @@ priv fn input(mut v: ui.View<Msg>, s: State, key: str, ty: Type, p: look.Palette
 }
 
 priv fn well(mut v: ui.View<Msg>, s: State, key: str, p: look.Palette) {
-    let st = v.style(ui.Style { bg: .Some(p.hover), hover_bg: .Some(p.active), radius: 8.0, clip_children: true })
+    let st = v.style(ui.Style { bg: .Some(p.bg), hover_bg: .Some(p.active), radius: 8.0, clip_children: true })
     let raw = value(s, key)
     v.row("well", ui.Box { h: .Fixed(96.0), align: .Center, justify: .Center, gap: 12.0, style: st }) { mut v =>
         if s.thumbnails.get_view(key) is .Some(pic) && pic.h > 0.0 && pic.w > 0.0 {
@@ -78,7 +78,7 @@ priv fn well(mut v: ui.View<Msg>, s: State, key: str, p: look.Palette) {
             v.image("thumb", ui.Size { w: pic.w * k, h: pic.h * k }, pic.id)
         } else { look.icon(mut v, "icon", "image", 24.0, p.muted) }
         v.col("actions", ui.Box { w: .Hug, h: .Fill, justify: .Center }) { mut v =>
-            v.text("pick", if raw == "" { "Choose a picture" } else { "Replace picture" }, v.style(font(p.text, look.UI_PT, ui.FACE_MEDIUM)))
+            v.text("pick", if raw == "" { "Choose or drop a picture" } else { "Replace picture" }, v.style(font(p.text, look.UI_PT, ui.FACE_MEDIUM)))
             v.row("actions", ui.Box { w: .Hug, h: .Fixed(30.0), align: .Center }) { mut v =>
                 small(mut v, "paste", "Paste", p, .Image(key.clone(), .Paste))
                 if raw != "" { small(mut v, "clear", "Clear", p, .Set(key.clone(), "")) }
@@ -127,7 +127,7 @@ priv fn control(mut v: ui.View<Msg>, s: State, f: Field, w: f32, title: bool, p:
         chips(mut v, raw, p, w)
         v.on_click(move begin)
     } else {
-        let text = if raw == "" { if title { f.label.clone() } else { "Add ${f.label.lower()}" } } else { raw.clone() }
+        let text = if raw == "" { if title { f.label.clone() } else if f.ty == .Url { "Add URL" } else { "Add ${f.label.lower()}" } } else { raw.clone() }
         let base = font(if raw == "" { p.muted } else { p.text }, if title { 28.0 } else { look.UI_PT }, if title { look.SERIF } else { ui.FACE_REGULAR })
         let st = v.style(ui.Style { hover_bg: .Some(p.hover), radius: look.RADIUS, pad: ui.Insets.xy(4.0, 0.0), ..base })
         v.text_box("value", text, .Fill, .Fixed(if title { 40.0 } else { 28.0 }), st)
@@ -135,7 +135,7 @@ priv fn control(mut v: ui.View<Msg>, s: State, f: Field, w: f32, title: bool, p:
     }
     v.describe_click_label("Edit ${f.label}")
     if f.ty == .Picture { look.icon_button(mut v, "picture", p, "image", "Choose picture", .Image(f.key.clone(), .Pick)) }
-    if f.ty == .Url && raw != "" { look.icon_button(mut v, "url", p, "arrow-up-right", "Open link", .OpenUrl(raw.clone())) }
+    if f.ty == .Url && raw != "" { look.icon_button(mut v, "url", p, "external-link", "Open link", .OpenUrl(raw.clone())) }
 }
 
 priv fn suggestions(mut v: ui.View<Msg>, s: State, p: look.Palette, w: f32) {
@@ -169,7 +169,7 @@ priv fn row(mut v: ui.View<Msg>, s: State, i: u64, p: look.Palette, w: f32) {
         if editing { input(mut v, s, f.key, f.ty, p, w) }
         else {
             control(mut v, s, f, w, title, p)
-            if !s.named { look.icon_button(mut v, "remove", p, "minus", "Remove ${f.label}", .Begin(f.key.clone(), target, .Remove)) }
+            if !s.named { look.icon_button(mut v, "remove", p, "trash-2", "Remove ${f.label}", .Begin(f.key.clone(), target, .Remove)) }
         }
     }
     if editing && !s.suggestions.is_empty() && s.mode == .Value { suggestions(mut v, s, p, w) }

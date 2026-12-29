@@ -186,7 +186,7 @@ pub fn on(mut s: State, move msg: Msg, mut out: Vec<Action>) {
             s.input = ui.TextField {}
             s.input.set(if mode == .Rename { key.clone() } else { value(s, key) })
             s.input.select_all()
-            s.active = move key
+            s.active = if mode == .Add { "+property" } else { move key }
             suggest(mut s)
             if mode != .Remove { out.push(.Focus(id)) }
         }
