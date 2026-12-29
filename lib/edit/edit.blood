@@ -612,7 +612,7 @@ pub fn on(mut s: edit.State, move msg: edit.Msg, mut out: Vec<edit.Action>) need
     s.suggesting = false
     match move msg {
         .Wheel { dy, dx, y } => { if check { out.push(.Suggest(.None)) }; if dx != 0.0 { s.slide(y, -dx) }; s.off -= dy; s.settle(s.width, s.height); return }
-        .Focus => { s.focused = true; s.blink = true; moved = false }
+        .Focus => { s.focused = true; s.blink = true; s.suggesting = check; s.settle(s.width, s.height); return }
         .Blur => { s.focused = false; s.composing = ""; moved = false }
         .Hover(g) => { s.suggesting = check; s.hovered = g; return }
         .Gallery(line, action) => {

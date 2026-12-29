@@ -65,6 +65,9 @@ test "inserting and extending a gallery asks for images and preserves surroundin
         assert s.doc.text() == "top\r\n> [!gallery]\r\n> ![[]]\r\ntail"
         let .Some(q) = s.query() else { assert false; return }
         assert q.kind == 'P'
+        edit.on(mut s, .Focus, mut out)
+        edit.on(mut s, .Text("pic"), mut out)
+        assert s.suggesting
         s.accept(q.from, "pic.jpg]]")
         edit.on(mut s, .Gallery(1, .Add), mut out)
         assert s.doc.text() == "top\r\n> [!gallery]\r\n> ![[pic.jpg]]\r\n> ![[]]\r\ntail"
