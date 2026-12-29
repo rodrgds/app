@@ -765,6 +765,7 @@ fn State.press(mut s: edit.State, key: ui.KeyIn, m: ui.Mods, mut out: Vec<edit.A
             s.insert("")
         }
         .Tab => {
+            if a.line == b.line && s.table_tab(m.shift) { return true }
             let _ = mark.line(s.doc.lines[a.line].text, s.doc.lines[a.line].state, mut s.doc.scratch)
             let list = s.doc.scratch.block is .Bullet || s.doc.scratch.block is .Ordered || s.doc.scratch.block is .Task { .. }
             if m.shift || list || a.line != b.line { s.indent(m.shift) } else { s.insert("\t") }

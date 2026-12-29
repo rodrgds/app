@@ -1,0 +1,19 @@
+namespace edit
+
+test "Tab moves among table cells, skips the rule, and extends the last row" {
+    provide { look.Metrics.Fixed } {
+        let table = "| City | Stop |\r\n| --- | --- |\r\n| São | A\\|B |"
+        let s = at(table, 0, 3)
+        press_all(mut s, [.Tab])
+        assert s.doc.text() == table && s.caret == edit.Pos { line: 0, col: 9 }
+        press_all(mut s, [.Tab])
+        assert s.caret == edit.Pos { line: 2, col: 2 }
+        let _ = keyed(mut s, .Tab, ui.Mods { shift: true })
+        assert s.caret == edit.Pos { line: 0, col: 9 }
+        press_all(mut s, [.Tab, .Tab, .Tab])
+        assert s.doc.text() == "$table\r\n|  |  |"
+        assert s.caret == edit.Pos { line: 3, col: 2 }
+        typed(mut s, "A")
+        assert s.doc.lines[3].text == "| A |  |"
+    }
+}

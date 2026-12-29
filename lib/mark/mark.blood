@@ -298,7 +298,7 @@ fn block(t: str, n: u64, state: mark.State, mut out: mark.Line) -> mark.State {
             let x = t.byte(i)
             if x != '|' && x != '-' && x != ':' && !is_space(x) { rule = false }
         }
-        if rule && last > at + 1 {
+        if rule && last > at + 1 && t.contains("-") {
             out.block = .TableRule
             out.paint(0, n, SYNTAX)
         } else {

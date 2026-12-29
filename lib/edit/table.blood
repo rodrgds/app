@@ -1,0 +1,58 @@
+namespace edit
+
+/// The same separators used by layout, with escaped pipes left inside cells.
+fn State.cells_in(mut s: edit.State, line: u64) -> Vec<u64> {
+    if line >= s.doc.lines.len() || !table_line(s.doc.lines[line].text) { return [] }
+    let _ = mark.line(s.doc.lines[line].text, s.doc.lines[line].state, mut s.doc.scratch)
+    if !(s.doc.scratch.block is .TableRow { .. }) { return [] }
+    let cuts = pipes(s.doc.lines[line].text)
+    if cuts.len() < 2 { return [] }
+    cuts
+}
+
+fn State.table_rule(mut s: edit.State, line: u64) -> bool {
+    if line >= s.doc.lines.len() || !table_line(s.doc.lines[line].text) { return false }
+    let _ = mark.line(s.doc.lines[line].text, s.doc.lines[line].state, mut s.doc.scratch)
+    s.doc.scratch.block is .TableRule
+}
+
+fn State.new_row(mut s: edit.State, line: u64, cuts: Vec<u64>) {
+    let end = edit.Pos { line, col: s.doc.lines[line].text.len() }
+    let row = if s.doc.eol == .CrLf { "\r\n" } else { "\n" }
+    row.push(s.doc.lines[line].text[..cuts[0]])
+    row.push("|")
+    for _ in 1..cuts.len() { row.push("  |") }
+    s.doc.seal()
+    let _ = s.doc.replace(end, end, row, s.caret)
+    s.move_to(edit.Pos { line: line + 1, col: cuts[0] + 2 }, false)
+}
+
+fn State.table_tab(mut s: edit.State, back: bool) -> bool {
+    let line = s.caret.line
+    let cuts = s.cells_in(line)
+    if cuts.is_empty() { return false }
+    let cell: u64 = 0
+    while cell + 2 < cuts.len() && cuts[cell + 1] < s.caret.col { cell += 1 }
+    if back && cell > 0 { cell -= 1 }
+    else if !back && cell + 2 < cuts.len() { cell += 1 }
+    else if back {
+        if line <= s.body { return true }
+        line -= 1
+        if line > s.body && s.table_rule(line) { line -= 1 }
+        cuts = s.cells_in(line)
+        if cuts.is_empty() { return true }
+        cell = cuts.len() - 2
+    } else {
+        if s.table_rule(line + 1) { line += 1 }
+        let next = s.cells_in(line + 1)
+        if next.is_empty() { s.new_row(line, cuts); return true }
+        line += 1
+        cuts = move next
+        cell = 0
+    }
+    let col = cuts[cell] + 1
+    let end = cuts[cell + 1]
+    while col + 1 < end && std.text.is_ascii_space(s.doc.lines[line].text.byte(col)) { col += 1 }
+    s.move_to(edit.Pos { line, col }, false)
+    true
+}
