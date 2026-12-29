@@ -1,4 +1,5 @@
 import {EV, ROLE} from "./abi.js";
+import {fling, speed} from "./fling.js";
 
 const keys = {Tab:9,Enter:13,Escape:27,Backspace:127,ArrowUp:63232,ArrowDown:63233,ArrowLeft:63234,ArrowRight:63235,Delete:63272,Home:63273,End:63275,PageUp:63276,PageDown:63277};
 const mods = e => (e.metaKey || e.ctrlKey ? 1:0)|(e.shiftKey?2:0)|(e.altKey?4:0);
@@ -11,7 +12,7 @@ export function input(canvas,send,host,frame,ask,schedule) {
   const point = (e,kind) => send(kind,e.mods,e.x*16,e.y*16);
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
   const pointers = new Map();
-  let hover=null, wheel=null, coasting=null, stretch=0, composing=false, typed="";
+  let hover=null, wheel=null, coasting=null, pulled=0, composing=false, typed="";
   const clear=()=>{ typed=editor.value=""; };
   function commit(text) {
     if (text) { host.text=text; send(104); }
@@ -33,39 +34,51 @@ export function input(canvas,send,host,frame,ask,schedule) {
     const before=frame().runs;
     const after=send(EV.scroll,precise,dx*16,dy*16).runs;
     const moved=before.length!==after.length || after.some((r,i)=>r.y!==before[i].y || r.x!==before[i].x);
-    if (!moved && dragging && !reduced.matches && Math.abs(dy)>1) {
-      stretch=Math.max(-36,Math.min(36,stretch+dy*.28));
-      canvas.style.transform="translateY("+stretch+"px)";
-    }
+    if (!moved && dragging && !reduced.matches && Math.abs(dy)>1) pull(dy);
     return moved;
   }
+  // A page pulled past its end follows less and less, and never more than 48 px.
+  const give=()=>Math.sign(pulled)*48*(1-1/(Math.abs(pulled)*.55/48+1));
+  function pull(dy) {
+    pulled+=dy;
+    canvas.style.transform=pulled ? "translateY("+give()+"px)" : "";
+  }
   function release() {
-    if (!stretch) return;
-    canvas.animate([{transform:"translateY("+stretch+"px)"},{transform:"none"}],{duration:210,easing:"ease-out"});
-    stretch=0;
+    if (!pulled) return;
+    canvas.animate([{transform:"translateY("+give()+"px)"},{transform:"none"}],{duration:210,easing:"ease-out"});
+    pulled=0;
     canvas.style.transform="";
   }
   function glide(now) {
-    const c=coasting, dt=Math.max(1,Math.min(32,now-c.last));
-    c.last=now;
-    const drag=Math.exp(-dt/280);
-    c.vx*=drag; c.vy*=drag;
-    if (Math.hypot(c.vx,c.vy)>.035 && scroll(c.vx*dt,c.vy*dt,false)) schedule();
-    else coasting=null;
+    const c=coasting, [x,y,more]=c.way(now-c.start), dx=x-c.x, dy=y-c.y;
+    c.v=Math.hypot(dx,dy)/Math.max(1,now-c.last)*1000;
+    c.x=x; c.y=y; c.last=now;
+    // The first frame may come before any time has passed.
+    if ((scroll(dx,dy,false) || Math.hypot(dx,dy)<1) && more) schedule(); else coasting=null;
   }
   function follow(s) {
     const e=s.next;
     s.next=null;
     if (!e || touch(e,s,2)) return;
     if (s.holding) { point(e,EV.move); return; }
-    const dx=e.x-s.x,dy=e.y-s.y;
-    if (!s.drag && Math.hypot(dx,dy)<6) return;
-    clearTimeout(s.timer);
-    if (!s.drag) { s.drag=true; point(e,EV.move); }
-    const dt=Math.max(5,e.time-s.at);
-    s.vx=.55*s.vx+.45*dx/dt; s.vy=.55*s.vy+.45*dy/dt;
-    s.x=e.x; s.y=e.y; s.at=e.time;
-    scroll(dx,dy,true);
+    let dx=e.x-s.x,dy=e.y-s.y;
+    if (!s.drag) {
+      if (Math.hypot(dx,dy)<6) return;
+      clearTimeout(s.timer);
+      s.drag=true;
+      point(e,EV.move);
+      // The page starts from here. Going back to where the finger went down would be a jump, and
+      // Android only tells about a finger once it is 15 px away.
+      dx=dy=0;
+    }
+    s.x=e.x; s.y=e.y;
+    // Turning around first gives back what was pulled past the end.
+    if (pulled && dy && Math.sign(dy)!==Math.sign(pulled)) {
+      const back=Math.min(Math.abs(dy),Math.abs(pulled))*Math.sign(dy);
+      pull(back);
+      dy-=back;
+    }
+    if (dx || dy) scroll(dx,dy,true);
   }
   function gather(now) {
     if (hover) { const e=hover; hover=null; point(e,EV.move); }
@@ -78,15 +91,17 @@ export function input(canvas,send,host,frame,ask,schedule) {
     canvas.setPointerCapture(event.pointerId);
     menu.hidden=true;
     clear();
-    coasting=null;
     const e=read(event);
+    // Touching a page that still glides stops it, and does nothing else. The header isn't the page.
+    const caught=coasting && coasting.v>30 && e.y>(host.insets?.[0] ?? 0)+44 ? coasting : null;
+    coasting=null;
     if (event.pointerType!=="touch") { gather(e.time); point(e,EV.down); return; }
-    const s={x:e.x,y:e.y,at:e.time,vx:0,vy:0,next:null};
+    const s={x:e.x,y:e.y,caught,seen:[[e.time,event.clientX,event.clientY]],next:null};
     pointers.set(e.id,s);
     if (touch(e,s,1)) return;
     s.timer=setTimeout(()=>{
       follow(s);
-      if (s.used || s.drag || pointers.size!==1) return;
+      if (s.used || s.drag || s.caught || pointers.size!==1) return;
       navigator.vibrate?.(8);
       if (!touch(e,s,5) && host.typing) { s.holding=true; point(e,EV.down); }
     },460);
@@ -94,7 +109,12 @@ export function input(canvas,send,host,frame,ask,schedule) {
   canvas.onpointermove = e=>{
     if (e.pointerType!=="touch") { hover=read(e); schedule(); return; }
     const s=pointers.get(e.pointerId);
-    if (s) { s.next=read(e); schedule(); }
+    if (!s) return;
+    s.next=read(e);
+    const all=e.getCoalescedEvents?.() ?? [];
+    for (const m of all.length ? all : [e]) s.seen.push([m.timeStamp,m.clientX,m.clientY]);
+    if (s.seen.length>48) s.seen.splice(0,24);
+    schedule();
   };
   function finish(event,cancel) {
     const e=read(event);
@@ -117,9 +137,16 @@ export function input(canvas,send,host,frame,ask,schedule) {
     }
     if (cancel) { send(EV.blur); return; }
     if (s.drag) {
-      if (e.time-s.at<80 && !reduced.matches) { coasting={vx:s.vx,vy:s.vy,last:performance.now()}; schedule(); }
+      if (reduced.matches) return;
+      let [vx,vy]=speed(s.seen,e.time);
+      // Flicking on while the page still glides adds to its speed, like every list on a phone.
+      const c=s.caught;
+      if (c && e.time-s.seen[0][0]<400 && vy*c.vy>0 && Math.min(Math.abs(vy),c.v)>350) vy+=Math.sign(vy)*c.v;
+      const way=fling(vx,vy), start=performance.now();
+      if (way) { coasting={way,vy,v:Math.hypot(vx,vy),x:0,y:0,start,last:start}; schedule(); }
       return;
     }
+    if (s.caught) return;
     if (!s.holding) point(e,EV.down);
     point(e,EV.up);
     focus();

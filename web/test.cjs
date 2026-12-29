@@ -313,6 +313,51 @@ async function phone(br) {
   console.log("Phone tap focused the keyboard and saved Unicode input");
 }
 
+// A page starts where the finger is, glides on like an Android list, and a tap only stops it.
+async function flick(br) {
+  const {fling,speed}=await import("./static/fling.js");
+  const rest=v=>{ let t=0; const f=fling(0,v); while (f(t)[2]) t++; return [Math.round(f(t)[1]),t]; };
+  assert.deepEqual([rest(800),rest(3000)],[[132,472],[1309,1247]]);
+  assert.equal(fling(0,40),null);
+  assert.deepEqual(speed([[0,0,0],[10,0,-10],[20,0,-20]],25),[0,-1000]);
+  assert.deepEqual(speed([[0,0,0],[10,0,-10]],80),[0,0]);
+  fs.writeFileSync(path.join(vault,"notes/Long.md"),Array.from({length:400},(_,i)=>"Row "+i+" end").join("\n"));
+  const ctx=await br.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:2});
+  const page=await ctx.newPage();
+  await page.addInitScript(()=>{
+    const proto=CanvasRenderingContext2D.prototype, fill=proto.fillText;
+    proto.fillText=function(text,x,y,...args){
+      const row=/^Row (\d+) end/.exec(text);
+      if (row) (window.rows??={})[row[1]]=y;
+      return fill.call(this,text,x,y,...args);
+    };
+  });
+  await page.goto(origin+"/#notes%2FLong.md");
+  await page.waitForFunction(()=>window.rows?.[12],null,{timeout:5000});
+  const cdp=await ctx.newCDPSession(page);
+  const finger=(type,y)=>cdp.send("Input.dispatchTouchEvent",{type,touchPoints:type==="touchEnd"?[]:[{x:200,y,id:1}]});
+  const row=()=>page.evaluate(()=>window.rows[12]);
+  const start=await row();
+  // Android tells about a finger once it is some way off already.
+  await finger("touchStart",700); await finger("touchMove",680); await delay(50);
+  assert.ok(Math.abs(await row()-start)<1,"the page jumped to where the finger went down");
+  for (let y=670;y>=600;y-=10) { await finger("touchMove",y); await delay(8); }
+  await delay(30);
+  assert.ok(Math.abs(await row()-start+80)<1,"the page doesn't follow the finger");
+  for (let y=570;y>=300;y-=30) { await finger("touchMove",y); await delay(6); }
+  await finger("touchEnd");
+  await delay(60);
+  await finger("touchStart",400); await finger("touchEnd");
+  await delay(50);
+  const seen=()=>page.evaluate(()=>JSON.stringify(window.rows));
+  const stopped=await seen();
+  await delay(150);
+  assert.equal(await seen(),stopped,"the page still glides under a finger");
+  assert.notEqual(await page.evaluate(()=>document.activeElement.tagName),"TEXTAREA");
+  await ctx.close();
+  console.log("A flick glides like Android and a tap only stops it");
+}
+
 // Load only the data bridge. Pause specific responses without disturbing
 // Chromium's cache or the application's real rendering tests above.
 async function sync(br) {
@@ -511,6 +556,7 @@ async function run() {
     await sync(br);
     await browser(br);
     await phone(br);
+    await flick(br);
   } finally {
     await br?.close();
     if (server.exitCode===null) server.kill();
