@@ -54,6 +54,8 @@ pub struct Entry {
     pub group: str = ""
     pub picture: str = ""
     pub url: str = ""
+    /// A canvas. It has no properties to check and isn't published from here.
+    pub board: bool = false
     pub order: f64 = 9007199254740991.0
     pub status: Status = .Draft
     pub problems: Vec<Problem> = []
@@ -125,6 +127,10 @@ priv fn catalog(mut s: State, entries: [vault.Entry]) -> Vec<str> {
     else { s.media_problems.push("Missing $MEDIA") }
     for file in entries {
         if !file.path.starts_with("site/") { continue }
+        if file.path.starts_with("site/pages/") && file.path.ends_with(".canvas") && !file.path.contains("/.") {
+            s.entries.push(Entry { path: file.path.clone(), kind: .Page, title: file.name.clone(), search: file.name.lower(), board: true, loaded: true })
+            continue
+        }
         let k = kind(file.path) ?? continue
         let snap = snapshot_path(file.path) ?? continue
         let exists = s.files.contains(snap)
@@ -132,7 +138,7 @@ priv fn catalog(mut s: State, entries: [vault.Entry]) -> Vec<str> {
         s.paths.insert(file.path.clone(), s.entries.len())
         s.entries.push(Entry { path: file.path.clone(), kind: k, title: file.name.clone(), exists })
     }
-    for item in s.entries { paths.push(item.path.clone()) }
+    for item in s.entries { if !item.board { paths.push(item.path.clone()) } }
     paths
 }
 

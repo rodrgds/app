@@ -37,6 +37,8 @@ struct Card {
     picture: str = ""
     color: str = ""
     pinned: bool = false
+    /// A canvas has no frontmatter, so it can't be pinned or colored.
+    board: bool = false
     when: i64
     modified: i64
     changed: i64
@@ -115,7 +117,7 @@ fn prop(e: vault.Entry, name: str) -> Option<view vault.Value> from { e } {
 }
 
 fn belongs(kind: Kind, e: vault.Entry) -> bool {
-    if e.ext != "md" { return false }
+    if e.ext != "md" && !(e.ext == "canvas" && kind is .Notes) { return false }
     let person = e.tags.contains("person")
     match kind {
         .People => person
@@ -160,6 +162,11 @@ pub fn refresh(mut s: State, index: vault.Index) {
         let cover = picture_of(index, e)
         if !cover.is_empty() && cover != c.picture { c.picture = move cover; c.laid = 0.0 }
         c.names = e.aliases.clone()
+        if e.ext == "canvas" {
+            if !c.board { c.lines = [Line { shape: .Text, text: "Canvas" }]; c.laid = 0.0 }
+            c.board = true
+            c.stale = false
+        }
         c.matches = found(c, query)
         s.cards.push(move c)
     }

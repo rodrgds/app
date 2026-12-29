@@ -66,10 +66,16 @@ fn State.selected(s: State) -> bool {
     false
 }
 
+/// The buttons to zoom. A finger needs more room than a pointer.
+fn State.panel(s: State) -> ui.Rect {
+    if s.phone { ui.Rect.new(16.0, s.height - s.foot - 192.0, 44.0, 176.0) } else { ui.Rect.new(s.width - 56.0, s.height - 156.0, 40.0, 140.0) }
+}
+
 fn State.controls(mut s: State, p: ui.canvas.Pt, mut out: Vec<Action>) -> bool {
-    if p.x >= s.width - 56.0 && p.x < s.width - 16.0 && p.y >= s.height - 156.0 && p.y < s.height - 16.0 {
+    let panel = s.panel()
+    if panel.contains(p.x, p.y) {
         let mid = ui.canvas.Pt.new(s.width / 2.0, s.height / 2.0)
-        match ((p.y - s.height + 156.0) / 35.0).to_u64() {
+        match ((p.y - panel.y) / (panel.h / 4.0)).to_u64() {
             0 => s.scale_at(mid, s.zoom * 1.25)
             1 => s.scale_at(mid, s.zoom / 1.25)
             2 => s.fit(false)

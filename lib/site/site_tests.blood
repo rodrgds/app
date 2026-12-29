@@ -128,3 +128,11 @@ test "Confirmation is bound to the exact draft shown to the author" {
     assert out.is_empty()
     w.close()
 }
+
+test "A canvas is listed among the pages and opens like any file, unread" {
+    let s = State {}
+    let paths = catalog(mut s, [file("site/pages/about.md"), file("site/pages/edu.canvas"), file("site/assets/x.canvas")])
+    assert !paths.contains("site/pages/edu.canvas")
+    show(mut s, "pages")
+    assert s.order.len() == 2 && s.entries.any { e => e.path == "site/pages/edu.canvas" && e.board }
+}

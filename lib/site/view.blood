@@ -14,7 +14,7 @@ priv fn tone(status: Status, p: look.Palette) -> ui.Color {
 
 priv fn badge(mut v: ui.View<Msg>, e: Entry, p: look.Palette, small: bool = false) {
     let n = e.problems.len()
-    if e.status == .Published && n == 0 && !e.hidden { return }
+    if e.board || (e.status == .Published && n == 0 && !e.hidden) { return }
     let label = if n > 0 { if n == 1 { "1 problem" } else { "$n problems" } }
         else if e.hidden { if e.kind == .Post { "Unlisted" } else { "Hidden" } }
         else { status_name(e.status) }
@@ -43,7 +43,7 @@ priv fn picture(mut v: ui.View<Msg>, s: State, e: Entry, p: look.Palette) {
             let end = std.text.next_grapheme(e.title, 0)
             v.text("initial", e.title[..end], v.style(font(p.muted, 44.0, look.SERIF)))
         } else {
-            let icon = match e.kind { .Social => "at-sign", .Use => "wrench", .CV => "briefcase", .Skills => "list-checks", _ => "file-text" }
+            let icon = if e.board { "layout-grid" } else { match e.kind { .Social => "at-sign", .Use => "wrench", .CV => "briefcase", .Skills => "list-checks", _ => "file-text" } }
             look.icon(mut v, "icon", icon, look.ICON_PT, p.muted)
         }
     }

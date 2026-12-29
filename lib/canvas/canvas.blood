@@ -47,6 +47,9 @@ pub struct State {
     pub read_only: bool = false
     pub width: f32 = 1000.0
     pub height: f32 = 720.0
+    /// On a phone the corner on the right belongs to the round button, and this much of the bottom to the system.
+    pub phone: bool = false
+    pub foot: f32 = 0.0
     pub zoom: f32 = 1.0
     pub left: f32 = 0.0
     pub top: f32 = 0.0

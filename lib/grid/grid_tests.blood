@@ -125,3 +125,12 @@ test "the filter still finds text in a preview far below the screen" {
         assert wants(s).is_empty()
     }
 }
+
+test "a canvas has a card among the notes, which asks for no text" {
+    let index = sample()
+    index.entries.push(vault.Entry { name: "Plan", ext: "canvas", ..entry("notes/Plan.canvas", 7) })
+    let s = new(.Notes)
+    refresh(mut s, index)
+    assert names(s).contains("notes/Plan.canvas")
+    assert !(wants(s).any { c => c.path == "notes/Plan.canvas" })
+}

@@ -23,6 +23,9 @@ small calendar stays at the bottom. Its collapse button must not take a row of i
   years. Goals can be ticked and added in place.
 - **Tasks** (`lib/board`): projects keep their logos, tasks their priorities.
 - **Canvas** (`lib/canvas`): the open JSON Canvas format, working like Obsidian's.
+  Canvases are listed with everything else: in Notes, or in Pages when they are in `site/pages/`.
+- **Diagrams** (`lib/diagram`): a ```mermaid block in a note shows as the diagram it describes, drawn
+  by the app itself. With the caret inside, the text shows with the diagram under it.
 - **Site** (`lib/site`): writing for rgo.pt. Posts at a glance with status, quick new post, an editor
   that suits a post, pictures, preview, checks and publishing.
 

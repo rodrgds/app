@@ -3,6 +3,8 @@ namespace app
 
 fn State.fit_board(mut s: State, i: u64, w: f32, h: f32) needs { ui.WindowHost } {
     let .Some(b) = std.mem.replace(mut s.notes[i].board, .None) else { return }
+    b.phone = s.phone()
+    b.foot = std.num.max(s.mobile.bottom, 8.0)
     provide { look.Metrics.Host(s.host) } {
         if s.notes[i].placed { b.settle(w, h) } else {
             b.width = w
