@@ -1,0 +1,102 @@
+namespace site
+
+/// Fold Latin accents and compatibility characters before joining runs.
+priv fn letter(c: u32) -> u32 {
+    match c {
+        'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' | 'ā' | 'ă' | 'ą' | 'ǎ' | 'ª' => 'a'
+        'ç' | 'ć' | 'č' | 'ĉ' | 'ċ' => 'c'
+        'ď' => 'd'
+        'è' | 'é' | 'ê' | 'ë' | 'ē' | 'ĕ' | 'ė' | 'ę' | 'ě' => 'e'
+        'ğ' | 'ĝ' | 'ġ' | 'ģ' => 'g'
+        'ĥ' => 'h'
+        'ì' | 'í' | 'î' | 'ï' | 'ĩ' | 'ī' | 'ĭ' | 'į' | 'İ' => 'i'
+        'ĵ' => 'j'
+        'ķ' => 'k'
+        'ĺ' | 'ļ' | 'ľ' => 'l'
+        'ñ' | 'ń' | 'ņ' | 'ň' => 'n'
+        'ò' | 'ó' | 'ô' | 'õ' | 'ö' | 'ō' | 'ŏ' | 'ő' | 'º' => 'o'
+        'ŕ' | 'ŗ' | 'ř' => 'r'
+        'ś' | 'ŝ' | 'ş' | 'š' | 'ș' => 's'
+        'ţ' | 'ť' | 'ț' => 't'
+        'ù' | 'ú' | 'û' | 'ü' | 'ũ' | 'ū' | 'ŭ' | 'ů' | 'ű' | 'ų' => 'u'
+        'ŵ' => 'w'
+        'ý' | 'ÿ' | 'ŷ' => 'y'
+        'ź' | 'ż' | 'ž' => 'z'
+        _ => if c >= 65281 && c <= 65374 { c - 65248 } else { c }
+    }
+}
+
+pub fn slugify(title: str) -> str {
+    let result = ""
+    let space = false
+    for cp in title.lower().chars() {
+        if cp >= 768 && cp <= 879 { continue }
+        let c = letter(cp)
+        if c > 127 || !std.text.is_ascii_alnum(c.to_u8()) { space = true; continue }
+        if space && !result.is_empty() { result.push("-") }
+        result.push_char(std.text.Char(c))
+        space = false
+    }
+    result
+}
+
+priv fn scalar(s: str) -> str {
+    if s == "" || !(std.text.is_ascii_alnum(s.byte(0)) || s.byte(0) == '_') { return std.json.encode(s) }
+    let numeric = true
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if !std.text.is_ascii_digit(c) && c != '.' && c != '-' { numeric = false }
+        if !std.text.is_ascii_alnum(c) && c != '_' && c != ' ' && c != '.' && c != ',' && c != 39 &&
+            c != '(' && c != ')' && c != '&' && c != '+' && c != '/' && c != '-' { return std.json.encode(s) }
+    }
+    if numeric { return std.json.encode(s) }
+    match s.lower() {
+        "true" | "false" | "null" | "yes" | "no" => std.json.encode(s)
+        _ => s.clone()
+    }
+}
+
+pub struct Draft { pub path: str, pub text: str }
+
+/// Day is UTC, matching the plugin. Pages, socials and skill groups have
+/// no plugin template, so start with the fields their schemas require.
+pub struct New { pub place: str, pub title: str, pub day: str, pub variant: str = "" }
+
+pub fn draft(input: New) -> Option<Draft> {
+    let id = input.place
+    let day = input.day
+    let title = input.title
+    let variant = input.variant
+    let k = kind("site/$id/x.md") ?? return .None
+    if id.contains("/") || !valid_date(day, false) || title.trim_view() == "" { return .None }
+    let slug = slugify(title)
+    if slug == "" { slug = "untitled" }
+    let name = scalar(title)
+    let text = "---\n"
+    if k != .Page { text.push("slug: ${scalar(slug)}\n") }
+    let body = ""
+    match k {
+        .Post => {
+            text.push("title: $name\ndescription: \npublishedAt: ${day[..10]}\ntags: []\n")
+            body = "Write the post here.\n"
+        }
+        .CV => {
+            let category = if choices(k).contains(variant) { variant.clone() } else { "experience" }
+            text.push("kind: $category\nname: $name\ntagline: \nstartDate: ${day[..7]}\nendDate: \ntags: []\nbullets: []\n")
+            body = "What it is, what you did, and what came of it.\n"
+        }
+        .Fave => {
+            let category = if variant == "" { "movies" } else { scalar(variant) }
+            text.push("kind: $category\ntitle: $name\ncreator: \nyear: \nrating: \nurl: \ncomment: \n")
+        }
+        .Use => {
+            let section = if variant == "" { "" } else { scalar(variant) }
+            text.push("name: $name\nsection: $section\ndescription: \nurl: \n")
+        }
+        .Page => text.push("title: $name\n")
+        .Skills => text.push("label: $name\nitems: []\n")
+        .Social => text.push("label: $name\nhandle: \"\"\nurl: \"\"\n")
+    }
+    text.push("---\n\n$body")
+    .Some(Draft { path: "site/$id/$slug.md", text: move text })
+}

@@ -41,3 +41,44 @@ test "A changed note can still refer to published notes. Images need both a file
     assert entry.problems[0].line == 6 && entry.problems[0].warning
     assert entry.problems[1].line == 7
 }
+
+test "New post makes a valid draft from one title and opens that exact path" {
+    let s = new()
+    s.today = "2026-03-15"
+    let out: Vec<Action> = []
+    on(mut s, .New(ui.key("input"), ""), mut out)
+    on(mut s, .Title(ui.FieldChange { operation: .Type, selection: ui.TextField {}.selection, text: "Olá, Mundo! 2026" }), mut out)
+    on(mut s, .Submit, mut out)
+    assert out.len() == 3 && out[0] is .Focus
+    let .Create { path, text } = out[1] else { assert false; return }
+    assert path == "site/posts/ola-mundo-2026.md"
+    assert text == "---\nslug: ola-mundo-2026\ntitle: \"Olá, Mundo! 2026\"\ndescription: \npublishedAt: 2026-03-15\ntags: []\n---\n\nWrite the post here.\n"
+    assert check(path, text).is_empty()
+    assert out[2] is .Open("site/posts/ola-mundo-2026.md")
+}
+
+priv fn draw_test(s: State, mut v: ui.View<Msg>) {
+    draw(s, look.dark(), mut v) { move msg => move msg }
+}
+
+test "The shelf mounts only visible rows and moves the requested pictures with the cursor" {
+    let s = new()
+    for i in 0..100 {
+        let path = "site/assets/$i.jpg"
+        let _ = s.files.insert(path.clone())
+        s.entries.push(Entry { path: "site/faves/$i.md", title: "Title $i", kind: .Fave, picture: path, group: "movies", order: i.to_f64() })
+    }
+    resize(mut s, 640.0, 550.0)
+    show(mut s, "faves")
+    let w = ui.Scene.open<Msg>(512, 640.0, 550.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_test)
+    let requests = wanted(s)
+    assert requests.len() == 8 && requests[0].path == "site/assets/0.jpg"
+    let out: Vec<Action> = []
+    for _i in 0..4 { on(mut s, .Move(.Down), mut out) }
+    on(mut s, .Choose, mut out)
+    assert out[0] is .Read("site/faves/12.md")
+    assert wanted(s)[0].path != requests[0].path
+    w.close()
+}

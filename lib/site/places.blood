@@ -1,0 +1,262 @@
+namespace site
+
+priv const TOP: f32 = 112.0
+priv struct Row { top: f32, height: f32, start: u64, count: u64, label: str = "" }
+
+@derive(Copy)
+pub struct Image { pub id: ui.ImageId, pub w: f32, pub h: f32 }
+pub struct Picture { pub path: str, pub size: ui.Size }
+
+pub enum Action {
+    Open(str)
+    OpenUrl(str)
+    /// Return the current note to the in-place editor.
+    Read(str)
+    Create { path: str, text: str }
+    Focus(ui.Id)
+}
+
+pub enum Msg {
+    Show(str)
+    OpenUrl(str)
+    Focus(ui.Id)
+    New(ui.Id, str)
+    Cancel
+    Title(ui.FieldChange)
+    Submit
+    Filter(ui.FieldChange)
+    Move(ui.KeyIn)
+    Choose
+    Visit(u64)
+    Scroll(f32)
+}
+
+priv fn panel(k: Kind) -> bool { k is .Fave | .Use | .Social }
+
+priv fn compare(a: Entry, b: Entry) -> std.Ordering {
+    if a.kind == .Post {
+        if a.status == .Draft && b.status != .Draft { return .Less }
+        if b.status == .Draft && a.status != .Draft { return .Greater }
+    }
+    if a.rank != b.rank { return if a.rank < b.rank { .Less } else { .Greater } }
+    if a.kind == .Social && a.primary != b.primary { return if a.primary { .Less } else { .Greater } }
+    if (a.kind is .Post | .CV) && a.date != b.date { return std.text.cmp(b.date, a.date) }
+    if a.order != b.order { return if a.order < b.order { .Less } else { .Greater } }
+    std.text.cmp(a.path, b.path)
+}
+
+priv fn children(entries: [Entry], groups: Map<str, Vec<u64>>, mut seen: Set<u64>, mut order: Vec<u64>,
+    mut depths: Vec<u64>, i: u64, depth: u64) {
+    if depth > 32 || !seen.insert(i) { return }
+    order.push(i)
+    depths.push(depth)
+    if groups.get_view(basename(entries[i].path)) is .Some(items) {
+        for child in items { children(entries, groups, mut seen, mut order, mut depths, child, depth + 1) }
+    }
+}
+
+priv fn inventory(mut s: State) {
+    let groups = Map.new<str, Vec<u64>>()
+    for i in s.order {
+        if s.entries[i].parent != "" { groups.push_entry(s.entries[i].parent.clone(), i) }
+    }
+    let seen = Set.new<u64>()
+    let tree: Vec<u64> = []
+    let depths: Vec<u64> = []
+    for i in s.order {
+        if s.entries[i].parent == "" { children(s.entries, groups, mut seen, mut tree, mut depths, i, 0) }
+    }
+    // Orphans and cycles must stay editable.
+    for i in s.order { children(s.entries, groups, mut seen, mut tree, mut depths, i, 0) }
+    for j in 0..tree.len() { s.entries[tree[j]].depth = depths[j] }
+    s.order = move tree
+}
+
+priv fn width(s: State) -> f32 { std.num.clamp(s.width - 40.0, 180.0, look.LINE_WIDTH) }
+priv fn room(s: State) -> f32 { std.num.max(40.0, s.height - TOP) }
+priv fn columns(s: State) -> u64 { if s.page == .Fave { std.num.max(1, (width(s) / 140.0).to_u64()) } else { 1 } }
+priv fn limit(s: State) -> f32 { std.num.max(0.0, s.total + 30.0 - room(s)) }
+
+priv fn layout(mut s: State) {
+    s.rows.clear()
+    let n = columns(s)
+    let height: f32 = match s.page {
+        .Fave => 236.0
+        .Post => 98.0
+        .Use => 60.0
+        .Social => 74.0
+        _ => 70.0
+    }
+    let top: f32 = 0.0
+    let previous = ""
+    for i in 0..s.order.len() {
+        let e: view Entry = s.entries[s.order[i]]
+        let heading = if e.kind == .Social { if e.primary { "Primary" } else { "More accounts" } }
+            else if e.kind == .Use && e.depth > 0 { previous.clone() }
+            else { e.group.clone() }
+        if heading != previous && heading != "" {
+            s.rows.push(Row { top, height: 46.0, start: i, count: 0, label: heading.clone() })
+            top += 46.0
+        } else if n > 1 && !s.rows.is_empty() && s.rows[s.rows.len() - 1].count < n {
+            let last = s.rows.len() - 1
+            s.rows[last].count += 1
+            continue
+        }
+        previous = move heading
+        s.rows.push(Row { top, height, start: i, count: 1 })
+        top += height
+    }
+    s.total = top
+    s.offset = std.num.min(s.offset, limit(s))
+}
+
+pub fn resize(mut s: State, w: f32, h: f32) {
+    let old = columns(s)
+    s.width = w
+    s.height = h
+    if old != columns(s) { layout(mut s) }
+    s.offset = std.num.min(s.offset, limit(s))
+}
+
+priv fn list(mut s: State) {
+    let order: Vec<u64> = []
+    let q = s.filter.value.trim().lower()
+    for i in 0..s.entries.len() {
+        let e: view Entry = s.entries[i]
+        if e.kind != s.page && !(s.page == .CV && e.kind == .Skills) { continue }
+        if q == "" || e.search.contains(q) || status_name(e.status).lower().contains(q) { order.push(i) }
+    }
+    order.sort_by { a, b => compare(s.entries[a], s.entries[b]) }
+    s.order = move order
+    if s.page == .Use { inventory(mut s) }
+    s.cursor = std.num.min(s.cursor, s.order.len().saturating_sub(1))
+    layout(mut s)
+}
+
+pub fn show(mut s: State, id: str) {
+    let k = kind("site/$id/x.md") ?? return
+    let spec = schema(k)
+    s.page = k
+    s.place = id.clone()
+    s.heading = spec.title
+    s.singular = spec.singular
+    s.filter = ui.TextField {}
+    s.cursor = 0
+    s.selected = false
+    s.creating = false
+    s.offset = 0.0
+    s.error = ""
+    list(mut s)
+}
+
+priv fn visible(s: State) -> ui.ListAt {
+    if s.rows.is_empty() { return ui.ListAt.none() }
+    let lo: u64 = 0
+    let hi = s.rows.len()
+    while hi - lo > 1 {
+        let mid = lo + (hi - lo) / 2
+        if s.rows[mid].top <= s.offset { lo = mid } else { hi = mid }
+    }
+    let end = lo + 1
+    while end < s.rows.len() && s.rows[end].top < s.offset + room(s) { end += 1 }
+    ui.ListAt { first: lo, anchor: lo, end, top: s.rows[lo].top - s.offset, count: s.rows.len(), sticky: .None }
+}
+
+priv fn picture_size(k: Kind) -> ui.Size {
+    match k {
+        .Fave => ui.Size { w: 132.0, h: 164.0 }
+        .Post => ui.Size { w: 100.0, h: 68.0 }
+        .Use => ui.Size { w: 28.0, h: 28.0 }
+        _ => ui.Size { w: 38.0, h: 38.0 }
+    }
+}
+
+/// Point sizes. Decode at the display scale and feed IDs back through images.
+/// Keep IDs only as long as the shared cache owns the matching textures.
+pub fn wanted(s: State) -> Vec<Picture> {
+    let requests: Vec<Picture> = []
+    let at = visible(s)
+    for i in at.first..at.end {
+        let row = s.rows[i]
+        for j in row.start..row.start + row.count {
+            let e: view Entry = s.entries[s.order[j]]
+            if e.picture != "" && !s.images.contains(e.picture) && s.files.contains(e.picture) {
+                requests.push(Picture { path: e.picture.clone(), size: picture_size(e.kind) })
+            }
+        }
+    }
+    requests
+}
+
+priv fn navigate(mut s: State, key: ui.KeyIn) {
+    if s.order.is_empty() { return }
+    let step = columns(s)
+    if s.selected {
+        s.cursor = match key {
+            .Up => s.cursor.saturating_sub(step)
+            .Down => std.num.min(s.order.len() - 1, s.cursor + step)
+            .Left => s.cursor.saturating_sub(1)
+            .Right => std.num.min(s.order.len() - 1, s.cursor + 1)
+            _ => s.cursor
+        }
+    }
+    s.selected = true
+    for row in s.rows {
+        if s.cursor < row.start || s.cursor >= row.start + row.count { continue }
+        s.offset = std.num.max(0.0, std.num.min(row.top, std.num.max(s.offset, row.top + row.height - room(s))))
+        break
+    }
+}
+
+priv fn visit(s: State, path: str, mut out: Vec<Action>) {
+    if panel(s.page) { out.push(.Read(path.clone())) }
+    else { out.push(.Open(path.clone())) }
+}
+
+pub fn on(mut s: State, move msg: Msg, mut out: Vec<Action>) {
+    match move msg {
+        .Show(id) => show(mut s, id)
+        .Focus(id) => out.push(.Focus(id))
+        .OpenUrl(url) => if url.starts_with("https://") || url.starts_with("http://") { out.push(.OpenUrl(move url)) }
+        .New(id, group) => {
+            s.creating = true
+            s.title = ui.TextField {}
+            s.variant = move group
+            s.error = ""
+            out.push(.Focus(id))
+        }
+        .Cancel => {
+            s.creating = false
+            s.error = ""
+            s.filter = ui.TextField {}
+            list(mut s)
+        }
+        .Title(change) => { let _ = s.title.apply_change(change); s.error = "" }
+        .Submit => {
+            if !s.creating { return }
+            let .Some(d) = draft(New { place: s.place.clone(), title: s.title.value.trim(), day: s.today.clone(), variant: s.variant.clone() }) else {
+                s.error = if s.today == "" { "Set today’s date first" } else { "Enter a title" }
+                return
+            }
+            if s.files.contains(d.path) { s.error = "That file already exists"; return }
+            s.creating = false
+            out.push(.Create { path: d.path.clone(), text: d.text })
+            visit(s, d.path, mut out)
+        }
+        .Filter(change) => {
+            let _ = s.filter.apply_change(change)
+            s.cursor = 0
+            s.selected = true
+            s.offset = 0.0
+            list(mut s)
+        }
+        .Move(key) => navigate(mut s, key)
+        .Choose => if s.cursor < s.order.len() { visit(s, s.entries[s.order[s.cursor]].path, mut out) }
+        .Visit(i) => if i < s.entries.len() { visit(s, s.entries[i].path, mut out) }
+        .Scroll(offset) => s.offset = std.num.clamp(offset, 0.0, limit(s))
+    }
+}
+
+pub fn status_name(status: Status) -> str {
+    match status { .Draft => "Draft", .Published => "Published", .Changed => "Changed" }
+}

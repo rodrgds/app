@@ -52,6 +52,12 @@ pub struct Entry {
     pub order: f64 = 9007199254740991.0
     pub status: Status = .Draft
     pub problems: Vec<Problem> = []
+    pub parent: str = ""
+    pub primary: bool = false
+    pub hidden: bool = false
+    pub rating: str = ""
+    priv rank: u64 = 0
+    priv depth: u64 = 0
     priv search: str = ""
     priv snapshot: Option<[u8; 32]> = .None
     priv exists: bool = false
@@ -59,6 +65,25 @@ pub struct Entry {
 }
 
 pub struct State {
+    pub today: str = ""
+    pub place: str = "posts"
+    pub width: f32 = 900.0
+    pub height: f32 = 760.0
+    pub images: Map<str, Image> = Map.new()
+    priv page: Kind = .Post
+    priv heading: str = "Posts"
+    priv singular: str = "post"
+    priv filter: ui.TextField = ui.TextField {}
+    priv creating: bool = false
+    priv title: ui.TextField = ui.TextField {}
+    priv variant: str = ""
+    priv error: str = ""
+    priv cursor: u64 = 0
+    priv selected: bool = false
+    priv order: Vec<u64> = []
+    priv rows: Vec<Row> = []
+    priv total: f32 = 0.0
+    priv offset: f32 = 0.0
     pub entries: Vec<Entry> = []
     pub media_problems: Vec<str> = []
     priv paths: Map<str, u64> = Map.new()
@@ -138,12 +163,20 @@ priv fn summarize(s: State, i: u64, spec: Schema, f: Form, text: str) -> Entry {
     } else if value(f, "publish") == "true" {
         warn(mut e, "publish", f.lines.get("publish") ?? 0, "Legacy publishing is on. Edits may already be live.")
     }
+    e.primary = value(f, "primary") == "true"
+    e.hidden = value(f, "hidden") == "true" || value(f, "unlisted") == "true"
+    e.rating = value(f, "rating")
     if e.kind == .Skills { e.group = "Skills" }
     if e.kind == .Use {
         let sub = value(f, "subsection")
-        let parent = basename(link_name(value(f, "parent")))
+        e.parent = basename(link_name(value(f, "parent")))
         if sub != "" { e.group.push(" / $sub") }
-        if parent != "" && e.detail == "" { e.detail = move parent }
+        if e.group == "" && e.parent == "" { e.group = "Unsorted" }
+    }
+    if e.kind is .CV | .Fave | .Skills {
+        let options = choices(e.kind)
+        e.rank = options.find_index { choice => choice == e.group } ?? options.len()
+        if e.kind == .Skills { e.rank = 100 }
     }
     if e.kind == .CV && e.detail == "" { e.detail = value(f, "role") }
     if e.kind == .Fave && e.detail == "" { e.detail = value(f, "comment") }
@@ -179,3 +212,5 @@ pub fn put(mut s: State, path: str, text: str) {
     let entry = summarize(s, i, spec, f, text)
     s.entries[i] = move entry
 }
+
+pub fn new() -> State { State {} }
