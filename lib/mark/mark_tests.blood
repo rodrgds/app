@@ -116,3 +116,7 @@ test "spans cover any line in order on character boundaries" (seed: u64, mut tap
         assert at.to_u64() == t.len()
     }
 }
+
+test "escapes inside a link's text are syntax" {
+    assert shown("[a \\[b\\]](https://a.b)", .Body) == "${URL}:a |${URL}:[b|${URL}:]|"
+}

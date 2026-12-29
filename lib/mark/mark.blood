@@ -427,7 +427,7 @@ fn is_trail(c: u8, t: str, from: u64, end: u64) -> bool {
 }
 
 /// Start of a trailing ` ^block-id`, or `n`.
-fn block_id(t: str, from: u64, n: u64) -> u64 {
+pub fn block_id(t: str, from: u64, n: u64) -> u64 {
     let e = n
     while e > from && is_space(t.byte(e - 1)) { e -= 1 }
     let i = e
@@ -435,8 +435,7 @@ fn block_id(t: str, from: u64, n: u64) -> u64 {
     if i == e || i < from + 1 || t.byte(i - 1) != '^' { return n }
     let s = i - 1
     if s > from && !is_space(t.byte(s - 1)) { return n }
-    while s > from && is_space(t.byte(s - 1)) { s -= 1 }
-    s
+    if s > from { s - 1 } else { s }
 }
 
 /// Style a link or embed at `i` and return the byte after it.
@@ -487,6 +486,7 @@ fn link(t: str, i: u64, end: u64, mut out: mark.Line) -> Option<u64> {
     let g = out.target(t[e + 2..stop].clone())
     out.paint(i, o + 1, SYNTAX)
     out.paint(o + 1, e, URL | extra)
+    for k in o + 1..e { if t.byte(k) == '\\' && k + 1 < e && is_punct(t.byte(k + 1)) && t.byte(k - 1) != '\\' { out.paint(k, k + 1, SYNTAX) } }
     out.paint(e, q + 1, SYNTAX)
     out.aim(i, q + 1, g)
     .Some(q + 1)

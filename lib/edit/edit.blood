@@ -17,6 +17,10 @@ pub struct State {
     pub text_pt: f32 = 17.0
     /// Shown above the text, scrolling with it.
     pub title: str = ""
+    /// The title broken into rows, and what for.
+    title_rows: Vec<str> = []
+    title_of: str = ""
+    title_w: f32 = 0.0
     /// Height of the panel the app draws between title and text for the note's properties. The
     /// frontmatter is hidden and can't be typed in while this is set.
     head: Option<f32> = .None
@@ -45,7 +49,9 @@ pub struct State {
 @derive(Copy, Eq)
 enum Drag { None, Chars, Words { a: edit.Pos, b: edit.Pos }, Lines { line: u64 } }
 
+/// Height of a title on one row, and of each row more.
 pub const TITLE_H: f32 = 66.0
+const TITLE_ROW: f32 = 42.0
 /// Space above the first line and below the last.
 pub const PAD_TOP: f32 = 28.0
 
@@ -141,6 +147,13 @@ pub fn State.settle(mut s: edit.State, width: f32, height: f32) needs { look.Met
     s.width = width
     s.height = height
     s.hide_front()
+    if !s.title.is_empty() && (s.title_w != width || s.title_of != s.title) {
+        let was = head_h(s)
+        s.title_rows = look.wrap(s.title, s.text_pt * 2.0, look.SERIF, width, 4)
+        if s.top == 0 && s.off < 0.0 { s.off -= head_h(s) - was }
+        s.title_of = s.title.clone()
+        s.title_w = width
+    }
     s.top = std.num.min(s.top, s.doc.lines.len() - 1)
     s.lay(s.top)
     while s.off < 0.0 && s.top > 0 {
@@ -175,7 +188,7 @@ pub fn State.settle(mut s: edit.State, width: f32, height: f32) needs { look.Met
     s.kept_to = high
 }
 
-fn head_h(s: edit.State) -> f32 { PAD_TOP + (if s.title.is_empty() { 0.0 } else { TITLE_H }) + (s.head ?? 0.0) }
+fn head_h(s: edit.State) -> f32 { PAD_TOP + (if s.title.is_empty() { 0.0 } else { TITLE_H + TITLE_ROW * s.title_rows.len().saturating_sub(1).to_f32() }) + (s.head ?? 0.0) }
 
 /// Give the properties panel its height. What is on screen moves with it.
 pub fn State.set_head(mut s: edit.State, head: Option<f32>) {
@@ -308,7 +321,7 @@ fn State.vertical(mut s: edit.State, down: bool, extend: bool, rows: u64) needs 
             row = s.doc.lines[line].laid.rows - 1
         } else { edge = true }
     }
-    let col = if edge { if down { s.doc.lines[line].text.len() } else { s.doc.lines[line].laid.from.to_u64() } } else { s.doc.lines[line].laid.byte_at(row, x - s.doc.lines[line].laid.left) }
+    let col = if edge { if down { s.doc.lines[line].laid.tail.to_u64() } else { s.doc.lines[line].laid.from.to_u64() } } else { s.doc.lines[line].laid.byte_at(row, x - s.doc.lines[line].laid.left) }
     s.move_to(edit.Pos { line, col }, extend)
     s.goal = .Some(x)
 }
@@ -417,6 +430,14 @@ fn State.continuation(mut s: edit.State, line: u64) -> str {
 
 fn State.enter(mut s: edit.State) needs { look.Metrics } {
     let (a, b) = s.selection()
+    // A block id stays with its line.
+    s.lay(a.line)
+    if a == b && a.col == s.doc.lines[a.line].laid.tail.to_u64() {
+        a.col = s.doc.lines[a.line].text.len()
+        b = a
+        s.caret = a
+        s.anchor = a
+    }
     let more = if a.col >= s.home(a.line) { s.continuation(a.line) } else { "" }
     s.doc.seal()
     if !more.is_empty() && a == b && s.doc.lines[a.line].text.len() == s.home(a.line) {
@@ -607,7 +628,10 @@ fn State.press(mut s: edit.State, key: ui.KeyIn, m: ui.Mods, mut out: Vec<edit.A
         }
         .PageUp | .PageDown => s.vertical(key is .PageDown, m.shift, std.num.max(s.height / (s.text_pt * look.LINE_HEIGHT) - 3.0, 1.0).to_u64())
         .Home => s.move_to(edit.Pos { line: s.caret.line, col: s.home(s.caret.line) }, m.shift)
-        .End => s.move_to(edit.Pos { line: s.caret.line, col: s.doc.lines[s.caret.line].text.len() }, m.shift)
+        .End => {
+            s.lay(s.caret.line)
+            s.move_to(edit.Pos { line: s.caret.line, col: s.doc.lines[s.caret.line].laid.tail.to_u64() }, m.shift)
+        }
         .Enter => if m.cmd { s.toggle_task(s.caret.line) } else { s.enter() }
         .Backspace => s.backspace(m.opt, m.cmd)
         .Delete => {
@@ -643,7 +667,6 @@ fn State.press(mut s: edit.State, key: ui.KeyIn, m: ui.Mods, mut out: Vec<edit.A
             }
             else if ch == 'b' { s.wrap("**") }
             else if ch == 'i' { s.wrap("*") }
-            else if ch == 'e' { s.wrap("`") }
             else { return false }
         }
         _ => return false
@@ -654,7 +677,7 @@ fn State.press(mut s: edit.State, key: ui.KeyIn, m: ui.Mods, mut out: Vec<edit.A
 /// Shortcuts the editor claims while focused. Everything else goes to the app.
 pub fn claims(key: ui.KeyIn, m: ui.Mods) -> bool {
     match key {
-        .Char { ch } => if m.cmd { !m.opt && !m.ctrl && (ch == 'z' || (!m.shift && (ch == 'a' || ch == 'c' || ch == 'x' || ch == 'v' || ch == 'b' || ch == 'i' || ch == 'e'))) } else { m.ctrl && !m.shift && (ch == 'a' || ch == 'e') }
+        .Char { ch } => if m.cmd { !m.opt && !m.ctrl && (ch == 'z' || (!m.shift && (ch == 'a' || ch == 'c' || ch == 'x' || ch == 'v' || ch == 'b' || ch == 'i'))) } else { m.ctrl && !m.shift && (ch == 'a' || ch == 'e') }
         .Escape | .F { .. } | .Hotkey { .. } | .Insert => false
         .Tab => !m.ctrl && !m.cmd
         .Left | .Right => !(m.cmd && m.opt)

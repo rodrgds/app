@@ -281,3 +281,33 @@ test "hidden properties can't be reached or removed by typing" {
         }
     }
 }
+
+test "a block id stays hidden and with its line while typing at the end" {
+    provide { look.Metrics.Fixed } {
+        let s = at("- [ ] Call mum ^task-1", 0, 8)
+        s.settle(700.0, 600.0)
+        let _ = keyed(mut s, .End, ui.Mods {})
+        assert s.caret.col == 14
+        typed(mut s, " now")
+        assert s.doc.lines[0].text == "- [ ] Call mum now ^task-1"
+        press_all(mut s, [.Enter])
+        assert s.doc.lines[0].text == "- [ ] Call mum now ^task-1"
+        assert s.doc.lines[1].text == "- [ ] "
+    }
+}
+
+test "a wide table keeps its narrow columns whole" {
+    assert edit.share([100.0, 100.0], 400.0) == [200.0, 200.0]
+    assert edit.share([60.0, 500.0, 700.0], 660.0) == [60.0, 300.0, 300.0]
+}
+
+test "a long title takes the rows it needs" {
+    provide { look.Metrics.Fixed } {
+        let s = edit.State.open("one", "A title that is much too long to fit on a single row of the page")
+        s.settle(600.0, 600.0)
+        s.rewind()
+        s.settle(600.0, 600.0)
+        assert s.title_rows.len() == 2
+        assert s.line_y(0) == PAD_TOP + TITLE_H + 42.0
+    }
+}

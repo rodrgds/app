@@ -49,7 +49,6 @@ fn State.paint_line<M>(s: edit.State, i: u64, x0: f32, below: f32, p: look.Palet
             let cx = x + r.w / 2.0
             let cy = y0 + r.h / 2.0
             fill(mut v, cx - 21.0, cy - 21.0, 42.0, 42.0, p.bg, 21.0)
-            write(mut v, "▶", cx - 7.0, cy - 12.0, 24.0, 24.0, p.text, 17.0, ui.FACE_REGULAR)
         }
     }
     // Surfaces behind the text.
@@ -60,25 +59,22 @@ fn State.paint_line<M>(s: edit.State, i: u64, x0: f32, below: f32, p: look.Palet
             fill(mut v, x0, y0, s.width, o.h, p.raised, if open || shut { 6.0 } else { 0.0 })
             if open && !shut { fill(mut v, x0, y0 + 8.0, s.width, o.h - 8.0, p.raised, 0.0) }
             if shut && !open { fill(mut v, x0, y0, s.width, o.h - 8.0, p.raised, 0.0) }
-            if o.block is .Fence && open && o.cells.len() == 1 && !o.kind.is_empty() {
-                write(mut v, o.kind, x0 + s.width - 16.0 - o.kind.len().to_f32() * 7.0, y0, 200.0, o.h, p.faint, 12.0, look.MONO)
+            if o.block is .Fence && o.cells.len() == 1 && !o.kind.is_empty() {
+                let _ = v.paint_text(o.kind, ui.PaintText { at: rect(x0, y0 + 6.0, s.width - 14.0, 18.0), color: p.muted, font: ui.Font { align: .Right, ..ui.Font.sized(11.5, look.MONO) } })
             }
         }
         .Quote => if !gallery {
             if s.callout_of(i) is .Some(kind) {
-                let tint = callout_color(kind, p)
-                fill(mut v, x0, y0, s.width, o.h, ui.Color.over_srgb(p.bg, tint, 0.06), 0.0)
-                fill(mut v, x0, y0, 2.0, o.h, tint, 0.0)
+                s.callout_box(i, kind, x0, y0, p, mut v)
             } else {
                 for d in 0..o.depth.to_u64() { fill(mut v, x0 + 20.0 * d.to_f32(), y0, 2.0, o.h, p.active, 0.0) }
             }
         }
         .Callout => if !gallery {
-            fill(mut v, x0, y0, s.width, o.h, ui.Color.over_srgb(p.bg, callout_color(o.kind, p), 0.12), 0.0)
-            fill(mut v, x0, y0, 2.0, o.h, callout_color(o.kind, p), 0.0)
+            s.callout_box(i, o.kind, x0, y0, p, mut v)
         }
         .Rule => if o.cells.len() == 1 { fill(mut v, x0, y0 + std.f32.round(o.h / 2.0), s.width, 1.0, p.active, 0.0) }
-        .TableRow { .. } => fill(mut v, x0, y0 + o.h - 1.0, s.width, 1.0, p.line, 0.0)
+        .TableRow { header } => fill(mut v, x0, y0 + o.h - 1.0, s.width, 1.0, if header { p.faint } else { p.line }, 0.0)
         .FrontmatterRule => if i > 0 { fill(mut v, x0, y0 + 6.0, s.width, 1.0, p.line, 0.0) }
         _ => {}
     }
@@ -109,7 +105,6 @@ fn State.paint_line<M>(s: edit.State, i: u64, x0: f32, below: f32, p: look.Palet
             let by = mid - 7.5
             if done {
                 fill(mut v, bx, by, 15.0, 15.0, p.accent, 4.0)
-                write(mut v, "✓", bx + 2.5, by - 1.0, 14.0, 17.0, p.bg, 11.0, ui.FACE_BOLD)
             } else {
                 let _ = v.paint_rect(ui.PaintRect { at: rect(bx, by, 15.0, 15.0), fill: ui.Color.clear(), radius: 4.0, border_w: 1.25, border_color: p.faint })
             }
@@ -120,8 +115,10 @@ fn State.paint_line<M>(s: edit.State, i: u64, x0: f32, below: f32, p: look.Palet
         // Obsidian allows options after a bar, like [!gallery|row].
         let kind = o.kind[..o.kind.find("|") ?? o.kind.len()]
         let name = "${std.text.upper(kind[..kind.floor_char_boundary(1)])}${kind[kind.floor_char_boundary(1)..]}"
-        write(mut v, name, x, y, s.width - 40.0, o.row_h, callout_color(o.kind, p), o.size, look.SERIF)
+        write(mut v, name, x, y, s.width - 40.0, o.row_h, callout_color(o.kind, p), o.size, look.SERIF_BOLD)
     }
+    if !(o.block is .Code) { o.paint_code(x, y, p, mut v) }
+    let boxed = o.block is .Quote && !gallery && s.callout_of(i) is .Some
     // Text, one run per style and row.
     let k: u64 = 0
     for g in o.segs {
@@ -134,17 +131,88 @@ fn State.paint_line<M>(s: edit.State, i: u64, x0: f32, below: f32, p: look.Palet
             let rx = x + o.cells[k].x
             let rw = o.cells[j].x + o.cells[j].w - o.cells[k].x
             let ry = y + row.to_f32() * o.row_h
-            let ink = color_of(g, o, p)
+            let ink = if boxed && (g.flags & (mark.SYNTAX | mark.HIDDEN | mark.TAG)) == 0 { p.text } else { color_of(g, o, p) }
             if (g.flags & mark.HIGHLIGHT) != 0 { fill(mut v, rx, ry + 3.0, rw, o.row_h - 6.0, p.highlight, 2.0) }
-            if (g.flags & mark.CODE) != 0 && !(o.block is .Code) { fill(mut v, rx - 3.0, ry + 4.0, rw + 6.0, o.row_h - 8.0, p.raised, 4.0) }
             write(mut v, s.doc.lines[i].text[from..to], rx, ry, rw, o.row_h, ink, g.size, g.face)
             let base = ry + std.f32.round(o.row_h * 0.5 + g.size * 0.42)
-            if (g.flags & (mark.LINK | mark.URL)) != 0 && (g.flags & mark.SYNTAX) == 0 { fill(mut v, rx, base, rw, 1.0, ui.Color.over_srgb(p.bg, p.accent, 0.65), 0.0) }
+            if (g.flags & (mark.LINK | mark.URL)) != 0 && (g.flags & mark.SYNTAX) == 0 { fill(mut v, rx, base, if to > from && s.doc.lines[i].text.byte(to - 1) == ' ' { o.cells[j].x - o.cells[k].x } else { rw }, 1.0, ui.Color.over_srgb(p.bg, p.accent, 0.65), 0.0) }
             let struck = (g.flags & mark.STRIKE) != 0 || o.block is .Task { done: true }
             if struck { fill(mut v, rx, ry + std.f32.round(o.row_h * 0.52), rw, 1.0, p.muted, 0.0) }
             k = j + 1
         }
     }
+}
+
+/// One background behind each stretch of inline code, with its backticks when they show.
+fn Laid.paint_code<M>(o: edit.Laid, x: f32, y: f32, p: look.Palette, mut v: ui.View<M>) {
+    let g: u64 = 0
+    while g < o.segs.len() {
+        if (o.segs[g].flags & mark.CODE) == 0 { g += 1; continue }
+        let from = o.segs[g].start
+        let to = o.segs[g].end
+        while g + 1 < o.segs.len() && (o.segs[g + 1].flags & mark.CODE) != 0 && o.segs[g + 1].start == to { g += 1; to = o.segs[g].end }
+        g += 1
+        let k = 0
+        while k < o.cells.len() {
+            if o.cells[k].at < from || o.cells[k].at >= to { k += 1; continue }
+            let row = o.cells[k].row
+            let left = o.cells[k].x
+            let right = left
+            while k < o.cells.len() && o.cells[k].at < to && o.cells[k].row == row { right = o.cells[k].x + o.cells[k].w; k += 1 }
+            fill(mut v, x + left - 3.0, y + row.to_f32() * o.row_h + 4.0, right - left + 6.0, o.row_h - 8.0, p.raised, 4.0)
+        }
+    }
+}
+
+/// A line's part of the tinted box around a callout.
+fn State.callout_box<M>(s: edit.State, i: u64, kind: str, x: f32, y: f32, p: look.Palette, mut v: ui.View<M>) {
+    let h = s.doc.lines[i].laid.h
+    let first = s.doc.lines[i].laid.block is .Callout
+    let last = i + 1 == s.doc.lines.len() || !is_quote(s.doc.lines[i + 1].text)
+    let tint = ui.Color.over_srgb(p.bg, callout_color(kind, p), if p.dark { 0.09 } else { 0.07 })
+    fill(mut v, x, y, s.width, h, tint, if first || last { 8.0 } else { 0.0 })
+    // Square off the side that goes on.
+    if first && !last { fill(mut v, x, y + 10.0, s.width, h - 10.0, tint, 0.0) }
+    if last && !first { fill(mut v, x, y, s.width, h - 10.0, tint, 0.0) }
+}
+
+fn callout_icon(kind: str) -> str {
+    match kind {
+        "warning" | "caution" | "attention" | "danger" | "error" | "bug" | "failure" | "fail" | "missing" => "triangle-alert"
+        "tip" | "hint" | "important" => "lightbulb"
+        "success" | "check" | "done" => "circle-check"
+        "example" => "list-checks"
+        "quote" | "cite" => "quote"
+        "todo" => "square-check"
+        _ => "info"
+    }
+}
+
+/// The icon a line shows, if any: name, box inside the line, and color.
+fn State.mark_of(s: edit.State, i: u64, p: look.Palette) -> Option<(str, ui.Rect, ui.Color)> {
+    let o: view edit.Laid = s.doc.lines[i].laid
+    let mid = o.top + std.f32.round(o.row_h / 2.0)
+    if o.tile is .Some(r) {
+        if tile_of(s.doc.lines[i].text) is .Some(.Video) { return .Some(("play", rect(o.left + r.w / 2.0 - 8.0, r.h / 2.0 - 9.0, 18.0, 18.0), p.text)) }
+        return .None
+    }
+    match o.block {
+        .Task { done: true } => .Some(("check", rect(o.left - 20.5, mid - 6.0, 12.0, 12.0), p.bg))
+        .Callout => if s.gallery_at(i) is .None { .Some((callout_icon(o.kind), rect(o.left - CALLOUT_ICON, mid - 9.0, 18.0, 18.0), callout_color(o.kind, p))) } else { .None }
+        _ => .None
+    }
+}
+
+/// Where in the note the screen is. Heights are only known near the screen, so lines are counted.
+fn State.scroll_thumb(s: edit.State, end: u64) -> Option<ui.Rect> {
+    let all = (s.doc.lines.len() - s.body).to_f32()
+    let into = if s.off > 0.0 { s.off / std.num.max(s.doc.lines[s.top].laid.h, 1.0) } else { 0.0 }
+    let before = s.top.saturating_sub(s.body).to_f32() + into
+    let shown = std.num.min(end.saturating_sub(std.num.max(s.top, s.body)).to_f32(), all)
+    if all < 1.0 || (before == 0.0 && shown >= all) { return .None }
+    let h = std.num.max(s.height * shown / all, 36.0)
+    let y = (s.height - h - 8.0) * std.num.clamp(before / std.num.max(all - 1.0, 1.0), 0.0, 1.0) + 4.0
+    .Some(rect(s.left * 2.0 + s.width - 9.0, y, 5.0, h))
 }
 
 /// The kind of the callout a quoted line belongs to.
@@ -189,7 +257,8 @@ pub fn draw<M: std.Clone + std.Storable>(s: edit.State, p: look.Palette, mut v: 
     v.stack("editor", ui.Box { w: .Fill, h: .Fill, style: box }) { mut v =>
         let y = -s.off
         if s.top == 0 && !s.title.is_empty() {
-            write(mut v, s.title, s.left, y - TITLE_H - (s.head ?? 0.0), s.width, 48.0, p.text, s.text_pt * 2.0, look.SERIF)
+            let top = y - head_h(s) + PAD_TOP
+            for k in 0..s.title_rows.len() { write(mut v, s.title_rows[k], s.left, top + TITLE_ROW * k.to_f32(), s.width, 48.0, p.text, s.text_pt * 2.0, look.SERIF) }
         }
         let i = s.top
         while i < s.doc.lines.len() && y - s.doc.lines[i].laid.lift < s.height {
@@ -197,6 +266,7 @@ pub fn draw<M: std.Clone + std.Storable>(s: edit.State, p: look.Palette, mut v: 
             y += s.doc.lines[i].laid.h
             i += 1
         }
+        if s.scroll_thumb(i) is .Some(t) { fill(mut v, t.x, t.y, t.w, t.h, p.active, 2.5) }
         if s.caret_box() is .Some(c) {
             if !s.composing.is_empty() {
                 fill(mut v, c.x, c.y, s.composing.len().to_f32() * 9.0, c.h, p.bg, 0.0)
@@ -211,6 +281,9 @@ pub fn draw<M: std.Clone + std.Storable>(s: edit.State, p: look.Palette, mut v: 
         i = s.top
         while i < s.doc.lines.len() && y - s.doc.lines[i].laid.lift < s.height {
             let o: view edit.Laid = s.doc.lines[i].laid
+            if s.mark_of(i, p) is .Some(m) {
+                v.col_ix(i, ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: s.left + m.1.x, top: y - o.lift + m.1.y, right: 0.0, bottom: 0.0 } }) { mut v => look.icon(mut v, "icon", m.0, m.1.w, m.2) }
+            }
             if o.block is .Embed && o.cells.len() == 1 && o.targets.len() > 0 {
                 if s.image(o.targets[0]) is .Some(im) && im.id.raw != 0 {
                     let w = std.num.min(im.w, s.width)

@@ -133,6 +133,17 @@ fn Doc.restate(mut d: edit.Doc, from: u64, through: u64) {
 fn Doc.swap(mut d: edit.Doc, a: edit.Pos, b: edit.Pos, text: str) -> edit.Pos {
     let tail_len = d.lines[b.line].text.len()
     let tail = d.lines[b.line].text[b.col..tail_len].clone()
+    // Typing in a line keeps the buffers of its layout.
+    if a.line == b.line && !text.contains("\n") {
+        let whole = d.lines[a.line].text[0..a.col].clone()
+        whole.push(text)
+        whole.push(tail)
+        d.lines[a.line].text = move whole
+        d.lines[a.line].laid.key = 0
+        d.restate(a.line, a.line + 1)
+        d.rev += 1
+        return edit.Pos { line: a.line, col: a.col + text.len() }
+    }
     let last_eol = d.lines[b.line].eol
     let fresh = split(text)
     let count = fresh.len()
