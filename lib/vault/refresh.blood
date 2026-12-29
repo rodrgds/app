@@ -78,10 +78,18 @@ pub fn refresh(mut index: Index, paths: Vec<str>) needs { std.sys.Fs } fails { E
         } else if st.kind is .File { updates.entries.push(entry(path, st)) }
     }
     for item in mut updates.entries { fill(index.root, mut item)? }
+    let complete = index.next_entry == index.entries.len()
     index.entries.retain { file => !affected(branches, file.path) }
     index.folders.retain { folder => !affected(branches, folder) }
     index.entries.append_move(move updates.entries)
     index.folders.append_move(move updates.folders)
     sort_index(mut index)
-    link_index(mut index)
+    if complete {
+        index.next_entry = index.entries.len()
+        link_index(mut index)
+    } else {
+        // Sorting can move an unparsed file before the old cursor. Until
+        // completion resolve_key scans entries, including newly parsed aliases.
+        index.next_entry = 0
+    }
 }

@@ -51,3 +51,29 @@ test "reject absolute paths, traversal, symlink files and symlink ancestors" {
         assert std.sys.Fs.read_text("$tmp/a.md")? == "outside"
     }
 }
+
+test "bounded parsing resumes after a refresh and publishes aliases when complete" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("tinta-slices")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let root = t.path()
+        let _ = create(root, "A.md", "#first")?
+        let _ = create(root, "B.md", "---\naliases: [Bee]\n---\n#second")?
+        let _ = create(root, "C.md", "[[Bee]]")?
+        let index = list(root)?
+        assert !parse_some(mut index, 0)?
+        assert index.entries[0].tags.is_empty()
+        assert !parse_some(mut index, 1)?
+        assert index.entries[0].tags == ["first"] && index.entries[1].tags.is_empty()
+        trash(root, "A.md")?
+        refresh(mut index, ["A.md"])?
+        assert !parse_some(mut index, 1)?
+        assert resolve(index, "", "Bee") == .Some("B.md")
+        assert parse_some(mut index, 1)?
+        assert backlinks(index, "B.md") == ["C.md"]
+        std.sys.write_text("$root/B.md", "#changed")?
+        assert parse_some(mut index, 1)? && index.entries[0].tags == ["second"]
+        parse_all(mut index)?
+        assert index.entries[0].tags == ["changed"] && resolve(index, "", "Bee").is_none()
+    }
+}

@@ -70,9 +70,26 @@ priv fn fill(root: str, mut item: Entry) needs { std.sys.Fs } fails { Error } {
     parse(mut item, text)
 }
 
-pub fn parse_all(mut index: Index) needs { std.sys.Fs } fails { Error } {
-    for item in mut index.entries { fill(index.root, mut item)? }
+/// Parse at most budget entries from a listing. Returns true once all files
+/// and aliases are indexed. Further calls are a no-op until a new listing.
+pub fn parse_some(mut index: Index, budget: u64) -> bool needs { std.sys.Fs } fails { Error } {
+    let count = index.entries.len()
+    if index.next_entry == count { return true }
+    let stop = index.next_entry + std.num.min(budget, count - index.next_entry)
+    while index.next_entry < stop {
+        fill(index.root, mut index.entries[index.next_entry])?
+        index.next_entry += 1
+    }
+    if index.next_entry < count { return false }
     link_index(mut index)
+    true
+}
+
+/// Force a complete pass, even if an earlier pass finished.
+pub fn parse_all(mut index: Index) needs { std.sys.Fs } fails { Error } {
+    index.next_entry = 0
+    index.candidates.clear()
+    let _ = parse_some(mut index, std.u64.MAX)?
 }
 
 pub fn open(root: str) -> Index needs { std.sys.Fs } fails { Error } {

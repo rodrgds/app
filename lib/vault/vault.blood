@@ -59,4 +59,6 @@ pub struct Index {
     pub folders: Vec<str>
     /// Leaf and alias candidates. Positions refer to the current sorted entries.
     pub candidates: Map<str, Vec<u64>> = Map.new()
+    /// First unparsed entry during incremental loading.
+    priv next_entry: u64 = 0
 }
