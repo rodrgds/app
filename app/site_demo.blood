@@ -24,19 +24,87 @@ priv struct Demo {
     light: bool = false
     failed: Set<str> = Set.new()
     last: u32 = 0
+    host: u64 = 0
+    body: Option<edit.State> = .None
+    path: str = ""
+    source: str = ""
+    start: u64 = 0
+    restore: Option<str> = .None
+    memory: Map<str, str> = Map.new()
 }
 
-priv fn draw(d: Demo, mut v: ui.View<site.Msg>) {
+pub enum Msg { Site(site.Msg), Body(edit.Msg), Back }
+
+priv fn width(d: Demo) -> f32 { std.num.clamp(d.s.width - 80.0, 200.0, look.LINE_WIDTH) }
+
+priv fn draw(d: Demo, mut v: ui.View<Msg>) {
     let p = if d.light { look.light() } else { look.dark() }
-    site.draw(d.s, p, mut v) { move msg => move msg }
+    if d.body is .Some(body) {
+        let w = width(d)
+        let bg = v.style(ui.Style { bg: .Some(p.bg) })
+        v.col("note", ui.Box { h: .Fill, align: .Center, style: bg }) { mut v =>
+            v.col("column", ui.Box { w: .Fixed(w), pad: ui.Insets { top: 12.0 } }) { mut v =>
+                site.header(d.s, w, p, mut v) { move msg => Msg.Site(move msg) }
+            }
+            edit.draw(body, p, mut v) { move msg => Msg.Body(move msg) }
+            v.key(.Escape, ui.Mods {}, .Back)
+        }
+    } else { site.draw(d.s, p, mut v) { move msg => Msg.Site(move msg) } }
 }
 
-priv fn handle(mut d: Demo, move msg: site.Msg, mut cmds: ui.Cmds<site.Msg>) {
-    let out: Vec<site.Action> = []
-    site.on(mut d.s, move msg, mut out)
-    for act in out {
-        if act is .Focus(id) { cmds.focus(id) }
+priv fn fit(mut d: Demo) needs { ui.WindowHost } {
+    if d.host == 0 { return }
+    let w = width(d)
+    if std.mem.replace(mut d.body, .None) is .Some(body) {
+        body.left = (d.s.width - w) / 2.0
+        provide { look.Metrics.Host(d.host) } { body.settle(w, std.num.max(36.0, d.s.height - 12.0 - site.header_height(d.s, w))) }
+        d.body = .Some(move body)
     }
+}
+
+priv fn open(mut d: Demo, path: str, panel: bool) needs { std.sys.Fs, ui.WindowHost } {
+    d.path = path.clone()
+    d.source = if d.memory.get_view(path) is .Some(t) { t.to_owned() } else { (vault.read(d.root, path) ?? return).text }
+    d.start = site.edit(mut d.s, path, d.source, panel)
+    if !panel {
+        d.body = .Some(edit.State.open(d.source[d.start..], ""))
+        fit(mut d)
+    }
+}
+
+priv fn handle(mut d: Demo, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, ui.WindowHost } {
+    let out: Vec<site.Action> = []
+    match move msg {
+        .Site(m) => site.on(mut d.s, move m, mut out)
+        .Back => { site.close(mut d.s); d.body = .None }
+        .Body(m) => {
+            if std.mem.replace(mut d.body, .None) is .Some(body) {
+                let actions: Vec<edit.Action> = []
+                provide { look.Metrics.Host(d.host) } { edit.on(mut body, move m, mut actions) }
+                if actions.any({ a => a is .Changed }) {
+                    d.source = "${d.source[..d.start]}${body.doc.text()}"
+                    d.start = site.edit(mut d.s, d.path, d.source)
+                    d.memory.insert(d.path.clone(), d.source.clone())
+                }
+                d.body = .Some(move body)
+            }
+        }
+    }
+    for act in out {
+        match act {
+            .Focus(id) => cmds.focus(id)
+            .Read(path) => open(mut d, path, true)
+            .Open(path) => open(mut d, path, false)
+            .Create { path, text } => d.memory.insert(path.clone(), text.clone())
+            .Property(patch) => {
+                d.source = site.apply(patch, d.source) ?? continue
+                d.memory.insert(d.path.clone(), d.source.clone())
+                d.start = site.edit(mut d.s, d.path, d.source, d.body.is_none())
+            }
+            _ => ()
+        }
+    }
+    fit(mut d)
 }
 
 priv fn load(d: Demo, req: site.Picture, host: u64, id: u32) -> Option<site.Image> needs { std.sys.Fs, ui.WindowHost } {
@@ -64,29 +132,54 @@ priv fn next_image(mut d: Demo, host: u64) -> bool needs { std.sys.Fs, ui.Window
     for req in wanted {
         if d.failed.contains(req.path) { continue }
         d.last += 1
-        if load(d, req, host, d.last) is .Some(pic) { d.s.images.insert(req.path.clone(), pic) }
+        if load(d, req, host, d.last) is .Some(pic) { site.image_ready(mut d.s, req.path, pic) }
         else { let _ = d.failed.insert(req.path.clone()) }
         return true
     }
     false
 }
 
-priv fn pose(mut d: Demo, name: str) {
-    site.show(mut d.s, name)
+priv fn pose(mut d: Demo, name: str) needs { std.sys.Fs, ui.WindowHost } {
+    d.body = .None
+    if std.mem.replace(mut d.restore, .None) is .Some(original) {
+        site.put(mut d.s, d.path, original)
+    }
+    if name == "header" || name == "confirm" {
+        site.show(mut d.s, "posts")
+        let i = d.s.entries.find_index { e => e.kind == .Post && (if name == "confirm" { e.status == .Draft } else { e.status == .Published }) } ?? return
+        let path = d.s.entries[i].path.clone()
+        open(mut d, path, false)
+        if name == "confirm" {
+            d.restore = .Some(d.source.clone())
+            d.source = "---\nslug: winter-light\ntitle: Winter light\ndescription: Photographing the coast on the shortest day of the year.\npublishedAt: 2026-12-21\ntags: [photography, travel]\n---\n\nI packed the camera before breakfast. By the time the train reached the coast, the sun was already low over the water."
+            d.start = site.edit(mut d.s, path, d.source)
+            d.body = .Some(edit.State.open(d.source[d.start..], ""))
+            let out: Vec<site.Action> = []
+            site.on(mut d.s, .Edit(.Ask(.Publish)), mut out)
+            fit(mut d)
+        }
+    } else if name == "panel" {
+        site.show(mut d.s, "faves")
+        let i = d.s.entries.find_index { e => e.kind == .Fave && e.picture != "" } ?? return
+        let path = d.s.entries[i].path.clone()
+        open(mut d, path, true)
+    } else { site.show(mut d.s, name) }
 }
 
-priv fn window(mut d: Demo, shots: str) needs { std.sys.Fs, ui.WindowHost } {
-    let r = ui.app.Runner.open<ui.app.Main, site.Msg>()
+priv fn window(mut d: Demo, shots: str) needs { std.sys.Fs, ui.WindowHost, std.sys.Stdio } {
+    let r = ui.app.Runner.open<ui.app.Main, Msg>()
     defer r.close()
     r.set_fonts(look.faces())
-    let pages = ["posts", "cv", "faves", "uses", "socials"]
+    let pages = ["posts", "cv", "faves", "uses", "socials", "header", "confirm", "panel"]
     let at: u64 = 0
     let frames: u64 = 0
     pose(mut d, pages[0])
-    while r.next(mut d, { _d, mut sh => sh.window(ui.app.MAIN, "Tinta · Site", 900.0, 800.0) },
+    while r.next(mut d, { _d, mut sh => sh.window(ui.app.MAIN, "Tinta · Site", 840.0, 740.0) },
         { _id, d, mut v => draw(d, mut v) }, { mut d, move m, mut cmds => handle(mut d, move m, mut cmds) }) {
+        d.host = r.window_handle(ui.app.MAIN)
         if r.window(ui.app.MAIN) is .Some(info) && (info.w != d.s.width || info.h != d.s.height) {
             site.resize(mut d.s, info.w, info.h)
+            fit(mut d)
             r.invalidate_all()
         }
         if next_image(mut d, r.window_handle(ui.app.MAIN)) { r.invalidate_all(); r.wake_now(); continue }
@@ -95,8 +188,11 @@ priv fn window(mut d: Demo, shots: str) needs { std.sys.Fs, ui.WindowHost } {
         if frames >= 6 {
             frames = 0
             let theme = if d.light { "light" } else { "dark" }
+            if std.perf.rss_bytes() is .Some(bytes) { std.sys.Stdio.eprintln("${pages[at]} RSS $bytes B") }
             let path = "$shots-$theme-${pages[at]}.png"
-            r.with_window(ui.app.MAIN) { mut w => let _ = w.screenshot(path) }
+            if shots != "memory" { r.with_window(ui.app.MAIN) { mut w => let _ = w.screenshot(path) } }
+            for pic in d.s.images.values_view() { let _ = ui.WindowHost.release_image(d.host, pic.id.raw.to_u64()) }
+            d.s.images.clear()
             at += 1
             if at == pages.len() {
                 if d.light { r.request_quit(); break }
@@ -115,11 +211,61 @@ pub fn main() fails { vault.Error, std.sys.IoError } {
         let root = std.sys.Env.arg(0) ?? return
         let index = vault.list(root)?
         let s = site.new()
+        s.today = std.time.format_date(std.time.utc(std.sys.Clock.wall()).date)
         let paths = site.refresh(mut s, index)
         for path in paths { site.put(mut s, path, vault.read(root, path)?.text) }
         let mode = std.sys.Env.arg(1) ?? ""
+        if mode == "bench" { benchmark(); return }
         if mode == "audit" { audit(s)?; return }
         let d = Demo { s: move s, root: move root }
         window(mut d, mode)
     }
+}
+
+priv fn paint(s: site.State, mut v: ui.View<site.Msg>) {
+    site.draw(s, look.dark(), mut v) { move msg => move msg }
+}
+
+priv fn times(label: str, mut samples: Vec<u64>) needs { std.sys.Stdio } {
+    samples.sort()
+    let n = samples.len()
+    std.sys.Stdio.eprintln("$label ($n), us median ${samples[n / 2] / 1000}, p95 ${samples[n * 95 / 100] / 1000}, max ${samples[n - 1] / 1000}")
+}
+
+priv fn benchmark() needs { std.sys.Stdio, std.sys.Clock } {
+    let index = vault.Index { root: "", entries: [], folders: [] }
+    let source = "---\ntitle: Winter light\nslug: winter-light\ndescription: Photographing the coast on the shortest day of the year.\npublishedAt: 2026-12-21\ntags: [photography, travel]\n---\n\nA paragraph.\n"
+    for i in 0..500 {
+        let path = "site/posts/post-${1000+i}.md"
+        index.entries.push(vault.Entry { path, name: "post-$i", folder: "site/posts", ext: "md", size: source.len(),
+            mtime_ms: 0, ctime_ms: 0, props: [], tags: [], aliases: [], links: [], headings: [] })
+    }
+    let s = site.new()
+    let begin = std.sys.Clock.now()
+    let paths = site.refresh(mut s, index)
+    for path in paths { site.put(mut s, path, source) }
+    std.sys.Stdio.eprintln("500 notes, refresh + put ${(std.sys.Clock.now() - begin) / 1000} us")
+    let w = ui.Scene.open<site.Msg>(512, 900.0, 760.0)
+    defer w.close()
+    let sh = ui.FakeShell {}
+    let opens: Vec<u64> = []
+    let scrolls: Vec<u64> = []
+    let out: Vec<site.Action> = []
+    for _i in 0..100 {
+        let start = std.sys.Clock.now()
+        site.show(mut s, "posts")
+        w.invalidate()
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, paint)
+        opens.push(std.sys.Clock.now() - start)
+    }
+    for i in 0..400 {
+        let start = std.sys.Clock.now()
+        site.on(mut s, .Scroll(i.to_f32() * 100.0), mut out)
+        let _ = site.wanted(s)
+        w.invalidate()
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, paint)
+        scrolls.push(std.sys.Clock.now() - start)
+    }
+    times("show and layout", mut opens)
+    times("wheel and layout", mut scrolls)
 }
