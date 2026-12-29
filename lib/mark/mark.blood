@@ -78,7 +78,7 @@ pub enum State {
     Start
     Body
     Frontmatter
-    Fence { tick: u8, len: u8 }
+    Fence { tick: u8, len: u8, lang: mark.Language, carry: mark.Carry }
     Quote
     Table
 }
@@ -116,7 +116,7 @@ fn starts_at(t: str, at: u64, end: u64, what: str) -> bool {
     true
 }
 
-priv fn Line.paint(mut o: mark.Line, from: u64, to: u64, flag: u16) {
+fn Line.paint(mut o: mark.Line, from: u64, to: u64, flag: u16) {
     for i in from..to { o.flags[i] = o.flags[i] | flag }
 }
 
@@ -181,7 +181,7 @@ fn block(t: str, n: u64, state: mark.State, mut out: mark.Line) -> mark.State {
     let last = n
     while last > 0 && is_space(t.byte(last - 1)) { last -= 1 }
     match state {
-        .Fence { tick, len } => {
+        .Fence { tick, len, lang, carry } => {
             let at: u64 = 0
             while at < n && is_space(t.byte(at)) { at += 1 }
             let r = run_len(t, at, n, tick)
@@ -192,7 +192,7 @@ fn block(t: str, n: u64, state: mark.State, mut out: mark.Line) -> mark.State {
             }
             out.block = .Code
             out.paint(0, n, CODE)
-            return state
+            return .Fence { tick, len, lang, carry: tokenize(t, lang, carry, mut out) }
         }
         .Frontmatter => {
             let rule = t.trim_end_view()
@@ -236,7 +236,7 @@ fn block(t: str, n: u64, state: mark.State, mut out: mark.Line) -> mark.State {
             out.block = .Fence
             out.kind = std.text.trim(t[at + r..n])
             out.paint(0, n, SYNTAX)
-            return .Fence { tick: c, len: std.num.min(r, 255).to_u8() }
+            return .Fence { tick: c, len: std.num.min(r, 255).to_u8(), lang: language(out.kind), carry: .None }
         }
     }
     if c == '#' {

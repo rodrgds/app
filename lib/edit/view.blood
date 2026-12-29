@@ -25,6 +25,10 @@ fn callout_color(kind: str, p: look.Palette) -> ui.Color {
 
 fn color_of(g: edit.Seg, o: edit.Laid, p: look.Palette) -> ui.Color {
     if (g.flags & (mark.SYNTAX | mark.HIDDEN)) != 0 { return p.faint }
+    if (g.flags & mark.COMMENT) != 0 { return p.muted }
+    if (g.flags & mark.STRING) != 0 { return p.green }
+    if (g.flags & mark.NUMBER) != 0 { return p.blue }
+    if (g.flags & mark.KEYWORD) != 0 { return p.purple }
     if (g.flags & mark.TAG) != 0 { return p.accent }
     match o.block {
         .Quote => p.muted

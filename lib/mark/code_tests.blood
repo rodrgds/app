@@ -1,0 +1,30 @@
+namespace mark
+
+test "fenced code separates literals and carries block comments across lines" {
+    let l = mark.Line {}
+    let s = mark.line("```ts", .Body, mut l)
+    s = mark.line("const p = \"//\" + 12.5 /* open", s, mut l)
+    assert l.spans.len() == 7
+    assert l.spans[0].flags == (CODE | KEYWORD) && l.spans[2].flags == (CODE | STRING)
+    assert l.spans[4].flags == (CODE | NUMBER) && l.spans[6].flags == (CODE | COMMENT)
+    s = mark.line("closed */ return p", s, mut l)
+    assert l.spans.len() == 4 && l.spans[0].flags == (CODE | COMMENT) && l.spans[2].flags == (CODE | KEYWORD)
+    s = mark.line("```", s, mut l)
+    assert s == .Body
+    s = mark.line("```unknown", s, mut l)
+    assert shown("const p = 2", s) == "16:const p = 2|"
+}
+
+test "fenced strings, comments and keyword conventions depend on language" {
+    let l = mark.Line {}
+    let s = mark.line("```python", .Body, mut l)
+    s = mark.line("x = \"\"\"hi", s, mut l)
+    s = mark.line("#still quoted\"\"\" # comment", s, mut l)
+    assert l.spans[0].flags == (CODE | STRING) && l.spans[2].flags == (CODE | COMMENT)
+    for (lang, text) in [("html", "<aside>"), ("css", "font-size: 4px"), ("yaml", "key: 'value'"), ("json", "false"), ("js", "const value"), ("go", "func main()"), ("rust", "impl View"), ("blood", "fn main()"), ("bash", "echo 1"), ("nix", "inherit abc"), ("sql", "SELECT id")] {
+        s = mark.line("```$lang", .Body, mut l)
+        let _ = mark.line(text, s, mut l)
+        let found = for sp in l.spans { if (sp.flags & KEYWORD) != 0 { break true } } else { false }
+        assert found
+    }
+}

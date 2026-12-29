@@ -1,0 +1,113 @@
+/// Fenced code uses the same byte flags as inline Markdown. Only the language
+/// and an unfinished comment or string cross a source line boundary.
+namespace mark
+
+pub const COMMENT: u16 = 4096
+pub const STRING: u16 = 8192
+pub const NUMBER: u16 = 16384
+pub const KEYWORD: u16 = 32768
+
+@derive(Copy, Eq, Show)
+pub enum Language { Plain, Script, Html, Css, Json, Shell, Python, Go, Rust, Blood, Nix, Sql, Yaml }
+
+@derive(Copy, Eq, Show)
+pub enum Carry { None, Comment, String { quote: u8, count: u8 } }
+
+fn language(info: str) -> mark.Language {
+    let n: u64 = 0
+    while n < info.len() && !is_space(info.byte(n)) { n += 1 }
+    match std.text.lower(info[..n]) {
+        "js" | "jsx" | "ts" | "tsx" | "javascript" | "typescript" => .Script
+        "html" => .Html
+        "css" => .Css
+        "json" => .Json
+        "bash" | "sh" | "shell" | "zsh" => .Shell
+        "python" | "py" => .Python
+        "go" => .Go
+        "rust" | "rs" => .Rust
+        "blood" => .Blood
+        "nix" => .Nix
+        "sql" => .Sql
+        "yaml" | "yml" => .Yaml
+        _ => .Plain
+    }
+}
+
+fn keyword(lang: mark.Language, t: str, a: u64, b: u64) -> bool {
+    if lang == .Html { return a > 0 && (t.byte(a - 1) == '<' || t.byte(a - 1) == '/') }
+    if lang is .Css | .Yaml && b < t.len() && t.byte(b) == ':' { return true }
+    let word: view str = t[a..b]
+    if lang == .Sql {
+        return match std.text.lower(word) {
+            "select" | "from" | "where" | "as" | "order" | "group" | "by" | "limit" | "having" | "asc" | "desc" | "join" | "on" | "with" | "union" | "distinct" | "create" | "table" | "insert" | "into" | "values" | "update" | "set" | "delete" | "and" | "or" | "not" | "is" | "null" | "true" | "false" => true
+            _ => false
+        }
+    }
+    if word == "true" || word == "false" || word == "null" { return true }
+    if lang is .Json | .Yaml | .Css { return false }
+    match word {
+        "if" | "else" | "for" | "in" | "while" | "do" | "break" | "continue" | "return" | "switch" | "case" | "default" | "try" | "catch" | "throw" | "match" | "as" | "is" | "and" | "or" | "not" | "yield" => true
+        "let" | "var" | "const" | "fn" | "func" | "function" | "def" | "class" | "struct" | "enum" | "interface" | "type" | "new" | "this" | "self" | "async" | "await" | "pub" | "mut" | "impl" | "use" | "import" | "from" | "export" | "package" | "namespace" | "needs" | "provide" | "move" => true
+        "then" | "fi" | "done" | "elif" | "echo" | "local" | "pass" | "except" | "lambda" | "with" | "inherit" | "rec" | "assert" | "nil" | "undefined" | "True" | "False" | "None" => true
+        _ => false
+    }
+}
+
+fn tokenize(t: str, lang: mark.Language, state: mark.Carry, mut l: mark.Line) -> mark.Carry {
+    if lang == .Plain { return .None }
+    let n = t.len()
+    let i: u64 = 0
+    let carry = state
+    let slash = lang is .Script | .Go | .Rust | .Blood
+    let hash = lang is .Shell | .Python | .Nix | .Yaml
+    while i < n {
+        let start = i
+        let c = t.byte(i)
+        if carry is .None {
+            if (hash && c == '#') || (slash && starts_at(t, i, n, "//")) || (lang == .Sql && starts_at(t, i, n, "--")) {
+                l.paint(i, n, COMMENT)
+                break
+            }
+            if (slash || lang is .Css | .Nix | .Sql) && starts_at(t, i, n, "/*") {
+                carry = .Comment
+                i += 2
+            } else if lang == .Html && starts_at(t, i, n, "<!--") {
+                carry = .Comment
+                i += 4
+            } else if c == '"' || c == '\'' || (c == '`' && lang is .Script | .Shell | .Go | .Sql) {
+                let count: u64 = 1
+                if lang == .Python && run_len(t, i, n, c) >= 3 { count = 3 }
+                if lang == .Nix && c == '\'' && run_len(t, i, n, c) >= 2 { count = 2 }
+                carry = .String { quote: c, count: count.to_u8() }
+                i += count
+            } else if is_digit(c) {
+                i += 1
+                while i < n && (is_word(t.byte(i)) || (t.byte(i) == '.' && i + 1 < n && is_digit(t.byte(i + 1)))) { i += 1 }
+                l.paint(start, i, NUMBER)
+            } else if is_word(c) {
+                i += 1
+                while i < n && (is_word(t.byte(i)) || ((lang is .Css | .Yaml | .Html) && t.byte(i) == '-')) { i += 1 }
+                if keyword(lang, t, start, i) { l.paint(start, i, KEYWORD) }
+            } else { i += 1 }
+        }
+        if carry is .Comment {
+            let close = if lang == .Html { "-->" } else { "*/" }
+            while i < n && !starts_at(t, i, n, close) { i += 1 }
+            if i < n { i += close.len(); carry = .None }
+            l.paint(start, i, COMMENT)
+        } else if carry is .String { quote, count } {
+            while i < n {
+                if t.byte(i) == '\\' && i + 1 < n { i += 2; continue }
+                if t.byte(i) == quote && run_len(t, i, n, quote) >= count.to_u64() {
+                    i += count.to_u64()
+                    carry = .None
+                    break
+                }
+                i += 1
+            }
+            if count == 1 && quote != '`' && !(lang is .Shell | .Sql | .Nix | .Html) { carry = .None }
+            l.paint(start, i, STRING)
+        }
+    }
+    carry
+}
