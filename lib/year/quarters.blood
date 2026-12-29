@@ -1,6 +1,7 @@
 /// Four quarters to a year, each with its goals.
 namespace year
 
+const YEAR_ROW: f32 = 62.0
 const QUAD_PAD: f32 = 18.0
 const QUAD_HEAD: f32 = 62.0
 const QUAD_FOOT: f32 = 44.0
@@ -80,8 +81,8 @@ pub fn Quarters.settle(mut s: Quarters, width: f32, height: f32) needs { look.Me
     s.bands = []
     let y = HEAD - 14.0
     for year in first..=last {
-        s.bands.push(Band { year, quads: [], y, h: YEAR_HEAD - 8.0 })
-        y += YEAR_HEAD - 8.0
+        s.bands.push(Band { year, quads: [], y, h: YEAR_ROW - 8.0 })
+        y += YEAR_ROW - 8.0
         let n: u64 = 1
         while n <= 4 {
             let band = Band { year, quads: [], y, h: 0.0 }
@@ -136,7 +137,8 @@ pub fn Quarters.on(mut s: Quarters, move msg: QuarterMsg, mut out: Vec<QuarterAc
 }
 
 fn Quarters.quad(s: Quarters, q: Quad, w: f32, h: f32, now: bool, p: look.Palette, mut v: ui.View<QuarterMsg>) {
-    let st = v.style(ui.Style { bg: .Some(if now { ui.Color.over_srgb(p.bg, p.accent, 0.05) } else { p.bg }), radius: 12.0, border_w: 1.0, border: .Some(if now { ui.Color.over_srgb(p.bg, p.accent, 0.55) } else { p.active }) })
+    let paper = if now { ui.Color.over_srgb(p.bg, p.accent, 0.05) } else { p.bg }
+    let st = v.style(ui.Style { bg: .Some(paper), radius: 12.0, border_w: 1.0, border: .Some(if now { ui.Color.over_srgb(p.bg, p.accent, 0.55) } else { p.active }) })
     v.col(q.name, ui.Box { w: .Fixed(w), h: .Fixed(h), style: st }) { mut v =>
         let months = ["January to March", "April to June", "July to September", "October to December"]
         write(mut v, months[q.n - 1], rect(QUAD_PAD + 40.0, 22.0, 200.0, 18.0), p.muted, 12.5, ui.FACE_REGULAR)
@@ -153,7 +155,7 @@ fn Quarters.quad(s: Quarters, q: Quad, w: f32, h: f32, now: bool, p: look.Palett
             }
             y += l.h
         }
-        let name = v.style(ui.Style { color: .Some(if now { p.accent } else { p.text }), hover_color: .Some(p.accent_hover), font: ui.Font.sized(22.0, look.SERIF), pad: ui.Insets.xy(0.0, 0.0) })
+        let name = v.style(ui.Style { bg: .Some(paper), color: .Some(if now { p.accent } else { p.text }), hover_color: .Some(p.accent_hover), font: ui.Font.sized(22.0, look.SERIF), pad: ui.Insets.xy(0.0, 0.0) })
         v.row("top", ui.Box { h: .Fixed(QUAD_HEAD), pad: ui.Insets { left: QUAD_PAD, top: 14.0 } }) { mut v =>
             v.button_box("name", "Q${q.n}", .Hug, .Fixed(30.0), name, .Open(q.name.clone()))
         }
@@ -168,7 +170,7 @@ fn Quarters.quad(s: Quarters, q: Quad, w: f32, h: f32, now: bool, p: look.Palett
                 v.on_key(.Enter, ui.Mods {}, .Commit)
                 v.on_key(.Escape, ui.Mods {}, .Dismiss)
             } else {
-                let quiet = v.style(ui.Style { color: .Some(p.muted), hover_color: .Some(p.text), hover_bg: .Some(p.hover), radius: look.RADIUS, font: ui.Font.sized(13.0, ui.FACE_REGULAR), text_trim: .Cap, pad: ui.Insets.xy(8.0, 0.0) })
+                let quiet = v.style(ui.Style { bg: .Some(paper), color: .Some(p.muted), hover_color: .Some(p.text), hover_bg: .Some(p.hover), radius: look.RADIUS, font: ui.Font.sized(13.0, ui.FACE_REGULAR), text_trim: .Cap, pad: ui.Insets.xy(8.0, 0.0) })
                 let here = v.scope_id()
                 v.button_box("add", "+ Add goal", .Hug, .Fixed(28.0), quiet, .Add(q.name.clone(), here.child("goal")))
             }

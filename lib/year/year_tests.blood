@@ -1,0 +1,25 @@
+namespace year
+
+fn day(y: i32, m: u8, d: u8) -> std.time.Date { std.time.Date { year: y, month: std.time.Month(m), day: std.time.Day(d) } }
+
+test "every day can be found under the pointer, across years and after a resize" {
+    let today = day(2026, 12, 29)
+    let s = days(today)
+    let filled: Map<std.time.Date, u8> = Map.new()
+    filled.insert(day(2025, 2, 28), 1)
+    filled.insert(day(2027, 1, 3), 2)
+    s.set(move filled, today)
+    for width in [1000.0f32, 420.0, 1500.0] {
+        s.settle(width, 800.0)
+        for d in [day(2025, 1, 1), day(2025, 2, 28), day(2026, 8, 31), today, day(2027, 1, 3), day(2027, 12, 31)] {
+            s.show(d)
+            let first = day(d.year, d.month.to_u64().to_u8(), 1)
+            let (x, y) = s.month_at(d.year, d.month.to_u64())
+            let i = monday_offset(first) + d.day.to_u64() - 1
+            let px = x + s.cell * ((i % 7).to_f32() + 0.5)
+            let py = y - s.off + MONTH_HEAD + s.cell * ((i / 7).to_f32() + 0.5)
+            assert py > YEAR_HEAD && py < 800.0
+            assert s.on(.Click(px, py)) == .Some(d)
+        }
+    }
+}

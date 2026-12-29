@@ -10,6 +10,9 @@ fn write<M>(mut v: ui.View<M>, t: str, at: ui.Rect, color: ui.Color, size: f32, 
     let _ = v.paint_text(t, ui.PaintText { at, color, font: ui.Font.aligned(size, face, align) })
 }
 
+/// Where a year starts on screen.
+fn Days.year_at(s: Days, year: i32) -> f32 { (year - s.first).to_f32() * s.year_h() - s.off }
+
 fn Days.month(s: Days, year: i32, month: u64, p: look.Palette, mut v: ui.View<DayMsg>) {
     let (x, top) = s.month_at(year, month)
     let y = top - s.off
@@ -51,17 +54,26 @@ pub fn Days.draw<M: std.Clone + std.Storable>(s: Days, p: look.Palette, mut v: u
     v.scope("days", |move m: DayMsg| -> M { wrap(move m) }) { mut v =>
         let clip = v.style(ui.Style { bg: .Some(p.bg), clip_children: true })
         v.stack("page", ui.Box { w: .Fill, h: .Fill, style: clip }) { mut v =>
-            write(mut v, "Daily", rect(s.left + 6.0, 26.0 - s.off, 300.0, 44.0), p.text, 34.0, look.SERIF)
             for year in s.first..=s.last {
-                let y = HEAD + (year - s.first).to_f32() * s.year_h() - s.off
+                let y = s.year_at(year)
+                if y > s.height || y + s.year_h() < 0.0 { continue }
+                for month in 1u64..=12 { s.month(year, month, p, mut v) }
+            }
+            for year in s.first..=s.last {
+                let y = s.year_at(year)
                 if y > s.height || y + s.year_h() < 0.0 { continue }
                 let n: u64 = 0
                 for d in s.days.keys_view() { if d.year == year && (s.days.lookup(d) ?? 0) > 0 { n += 1 } }
-                write(mut v, "$year", rect(s.left + 6.0, y + 4.0, 120.0, 34.0), p.text, 24.0, look.SERIF)
-                write(mut v, if n == 1 { "1 day written" } else { "$n days written" }, rect(s.left + 78.0, y + 14.0, 200.0, 18.0), p.muted, 12.5, ui.FACE_REGULAR)
-                for month in 1u64..=12 { s.month(year, month, p, mut v) }
+                // Pinned to the top until the next year pushes it away.
+                let top = std.num.min(std.num.max(y, 0.0), y + s.year_h() - YEAR_HEAD)
+                v.col_ix(year.to_u64(), ui.Box { pad: ui.Insets { top } }) { mut v =>
+                    v.stack("bar", ui.Box { h: .Fixed(YEAR_HEAD - 10.0), style: v.style(ui.Style { bg: .Some(p.bg) }) }) { mut v =>
+                        write(mut v, "$year", rect(s.left + 6.0, 16.0, 120.0, 42.0), p.text, 32.0, look.SERIF)
+                        write(mut v, if n == 1 { "1 day written" } else { "$n days written" }, rect(s.left + 92.0, 31.0, 200.0, 18.0), p.muted, 13.0, ui.FACE_REGULAR)
+                    }
+                }
             }
-            v.row("head", ui.Box { h: .Fixed(HEAD), justify: .End, align: .Center, pad: ui.Insets { top: 6.0 - s.off * 2.0, right: s.left } }) { mut v =>
+            v.row("head", ui.Box { h: .Fixed(YEAR_HEAD), justify: .End, align: .Center, pad: ui.Insets { right: s.left } }) { mut v =>
                 look.text_button(mut v, "today", p, "Today", .Plain, .Today)
             }
         }

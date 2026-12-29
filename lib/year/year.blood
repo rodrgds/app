@@ -6,7 +6,8 @@ const MARGIN: f32 = 40.0
 const HEAD: f32 = 92.0
 const MONTH_GAP: f32 = 34.0
 const MONTH_HEAD: f32 = 58.0
-const YEAR_HEAD: f32 = 62.0
+/// The year stays in view at the top while its months scroll under it.
+const YEAR_HEAD: f32 = 78.0
 
 /// How much a day holds: 0 nothing, 1 something, 2 quite a lot. An empty file is nothing.
 pub fn fill(size: u64) -> u8 { if size == 0 { 0 } else if size < 200 { 1 } else { 2 } }
@@ -49,6 +50,8 @@ pub fn Days.set(mut s: Days, move days: Map<std.time.Date, u8>, today: std.time.
     s.first = today.year
     for d in days.keys_view() { if d.year < s.first { s.first = d.year } }
     s.last = today.year
+    // Days can be written ahead of time.
+    for d in days.keys_view() { if d.year > s.last { s.last = d.year } }
     s.days = move days
     if s.width > 0.0 { s.off += (anchor - s.first).to_f32() * s.year_h() }
 }
@@ -59,7 +62,7 @@ fn Days.year_h(s: Days) -> f32 { YEAR_HEAD + s.month_h() * ((12 + s.columns - 1)
 
 /// Top left of a month on the whole page.
 fn Days.month_at(s: Days, year: i32, month: u64) -> (f32, f32) {
-    let y = HEAD + (year - s.first).to_f32() * s.year_h() + YEAR_HEAD + ((month - 1) / s.columns).to_f32() * s.month_h()
+    let y = (year - s.first).to_f32() * s.year_h() + YEAR_HEAD + ((month - 1) / s.columns).to_f32() * s.month_h()
     (s.left + ((month - 1) % s.columns).to_f32() * (s.month_w() + MONTH_GAP), y)
 }
 
@@ -79,20 +82,20 @@ pub fn Days.settle(mut s: Days, width: f32, height: f32) {
 }
 
 fn Days.clamp(mut s: Days) {
-    let total = HEAD + (s.last - s.first + 1).to_f32() * s.year_h()
+    let total = (s.last - s.first + 1).to_f32() * s.year_h()
     s.off = std.num.clamp(s.off, 0.0, std.num.max(0.0, total - s.height))
 }
 
 /// Scroll a day's month into view.
 pub fn Days.show(mut s: Days, d: std.time.Date) {
     let (_, y) = s.month_at(d.year, d.month.to_u64())
-    if y - 70.0 < s.off { s.off = y - 70.0 } else if y + s.month_h() > s.off + s.height { s.off = y + s.month_h() - s.height + 10.0 }
+    if y - YEAR_HEAD < s.off { s.off = y - YEAR_HEAD } else if y + s.month_h() > s.off + s.height { s.off = y + s.month_h() - s.height + 10.0 }
     s.clamp()
 }
 
 fn Days.hit(s: Days, x: f32, y: f32) -> Option<std.time.Date> {
-    let py = y + s.off - HEAD
-    if py < 0.0 || x < s.left { return .None }
+    let py = y + s.off
+    if y < YEAR_HEAD || x < s.left { return .None }
     let n = (py / s.year_h()).to_i32()
     if s.first + n > s.last { return .None }
     let my = py - n.to_f32() * s.year_h() - YEAR_HEAD
