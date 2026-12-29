@@ -91,7 +91,7 @@ test "A field edit touches only its value and rejects concurrent body changes" {
     let out: Vec<Action> = []
     on(mut s, .Edit(.Form(.Set("title", "New"))), mut out)
     let .Property(patch) = out[0] else { assert false; return }
-    assert apply(patch, source)? == source.replace("'Old'", "\"New\"")
+    assert apply(patch, source)? == source.replace("'Old'", "New")
     assert (try apply(patch, "$source!")) is .Err(.Changed)
 }
 

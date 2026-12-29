@@ -4,6 +4,17 @@ namespace vault
 @derive(Copy)
 pub struct InvalidFrontmatter {}
 
+/// Simple words need no quotes. Anything YAML could read as something else gets them.
+priv fn plain(s: str) -> bool {
+    if s.is_empty() || s.trim_view() != s { return false }
+    if !(std.text.is_ascii_alpha(s.byte(0)) || s.byte(0) >= 128) { return false }
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if !(std.text.is_ascii_alnum(c) || c >= 128 || c == ' ' || c == '-' || c == '_' || c == '.' || c == '/') { return false }
+    }
+    match std.text.lower(s) { "true" | "false" | "null" | "yes" | "no" | "on" | "off" | "y" | "n" => false, _ => true }
+}
+
 priv fn yaml_value(value: Value) -> str fails { InvalidFrontmatter } {
     match value {
         .Null => "null",
@@ -12,7 +23,7 @@ priv fn yaml_value(value: Value) -> str fails { InvalidFrontmatter } {
             if !std.f64.is_finite(n) { fail InvalidFrontmatter {} }
             std.json.encode(n)
         },
-        .Text(s) => std.json.encode(s),
+        .Text(s) => if plain(s) { s.clone() } else { std.json.encode(s) },
         .List(values) => {
             let parts: Vec<str> = []
             for v in values { parts.push(yaml_value(v)?) }

@@ -13,7 +13,7 @@ test "property editing keeps all surrounding bytes, including BOM, quotes, comme
 test "property edits replace whole list values and can insert before the closing delimiter" {
     let input = "---\ntags:\n  - one\n  - two\n\n# about n\nn: 004\n---"
     let updated = set_property(input, "tags", .List([.Text("hello"), .Text("a, b")]))?
-    assert updated == "---\ntags: [\"hello\", \"a, b\"]\n\n# about n\nn: 004\n---"
+    assert updated == "---\ntags: [hello, \"a, b\"]\n\n# about n\nn: 004\n---"
     assert remove_property(input, "tags")? == "---\n\n# about n\nn: 004\n---"
     assert set_property(input, "active", .Bool(true))? ==
         "---\ntags:\n  - one\n  - two\n\n# about n\nn: 004\nactive: true\n---"
