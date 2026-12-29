@@ -90,6 +90,8 @@ priv struct Row {
     path: str = ""
     command: u64 = 0
     excerpts: Vec<Excerpt> = []
+    /// More lines match than are listed.
+    more: bool = false
     title: str
     alias: str = ""
     detail: str = ""
@@ -183,14 +185,28 @@ priv fn notes(mut s: State, index: vault.Index, query: str) {
     // An empty picker lists every note. Leave attachments out of the allocation.
     if query.is_empty() {
         let n: u64 = 0
-        for e in index.entries { if e.ext == "md" { n += 1 } }
+        for e in index.entries { if readable(e) { n += 1 } }
         s.rows.reserve(n)
     }
     let m = fuzzy.Matcher.new(.Sensitive)
+    let wanted: view str = without_md(query)
+    let exists = query.is_empty()
     for e in index.entries {
-        if e.ext != "md" { continue }
+        if !readable(e) { continue }
         let recent = s.recent.get(e.path) ?? 0
-        if move note(mut m, query, e, recent) is .Some(row) { s.rows.push(move row) }
+        if move note(mut m, query, e, recent) is .Some(row) {
+            if !exists && (fold(e.name).text == wanted || fold(e.path).text == query) { exists = true }
+            s.rows.push(move row)
+        }
     }
     s.rows.sort_by(order)
+    // Last, so that a name that finds something keeps opening it.
+    if exists { return }
+    let name = new_name(s)
+    if name.is_empty() { return }
+    s.rows.push(Row { title: "Create \"$name\"", detail: if name.contains("/") { "" } else { "notes" }, icon: "plus" })
 }
+
+priv fn readable(e: vault.Entry) -> bool { e.ext == "md" || e.ext == "canvas" }
+
+priv fn without_md(name: str) -> view str from { name } { name[..if name.ends_with(".md") { name.len() - 3 } else { name.len() }] }

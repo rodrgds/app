@@ -52,9 +52,24 @@ priv const SEARCH_BYTES: u64 = 2 * 1024 * 1024
 priv fn drop_cache(mut s: State) { s.cache = []; s.bytes = 0 }
 
 priv fn source(s: State, index: vault.Index, path: str) -> Option<str> needs { std.sys.Fs } {
-    if s.docs.get_view(path) is .Some(text) { return .Some(text.to_owned()) }
-    if index.root.is_empty() { return .None }
-    .Some(vault.read_text(index.root, path) ?? return .None)
+    let text = if s.docs.get_view(path) is .Some(open) { open.to_owned() }
+        else if index.root.is_empty() { return .None }
+        else { vault.read_text(index.root, path) ?? return .None }
+    .Some(if path.ends_with(".canvas") { written(text) ?? "" } else { move text })
+}
+
+/// The words on a canvas, one card after the other.
+priv fn written(text: str) -> str fails { std.json.Bad } {
+    let out = ""
+    let nodes = std.json.Cursor.new(text).field("nodes")?
+    while nodes.next_elem()? is .Some(card) {
+        let words = card.str_or("text", "")?
+        if words.is_empty() { words = card.str_or("label", "")? }
+        if words.is_empty() { continue }
+        if !out.is_empty() { out.push("\n") }
+        out.push(words)
+    }
+    out
 }
 
 priv fn document(move text: str) -> Document {
@@ -145,6 +160,25 @@ priv fn excerpt(doc: Document, terms: [Term], line: u64, start: u64, end: u64, h
     Excerpt { line, text: move text, marks: move marks }
 }
 
+/// The matching lines of a note, and whether there are more than `limit`.
+priv fn matches(doc: Document, terms: [Term], limit: u64) -> (Vec<Excerpt>, bool) {
+    let body: view str = doc.folded.text
+    let found: Vec<Excerpt> = []
+    let i: u64 = 0
+    let line: u64 = 0
+    while next_match(body, terms, i, body.len()) is .Some(hit) {
+        if found.len() == limit { return (move found, true) }
+        let start = line_start(body, hit.start)
+        let end = body.find_byte_in(hit.start, body.len(), '\n')
+        line += body[i..start].count("\n")
+        found.push(excerpt(doc, terms, line, start, end, hit.start))
+        if end == body.len() { break }
+        i = end + 1
+        line += 1
+    }
+    (move found, false)
+}
+
 /// Search at note scope. Terms may be on different lines or in the title.
 /// Only materialize the first three matching lines, even for common letters.
 priv fn result(e: vault.Entry, doc: Document, terms: [Term]) -> Option<Row> {
@@ -173,22 +207,14 @@ priv fn result(e: vault.Entry, doc: Document, terms: [Term]) -> Option<Row> {
         path: e.path.clone(), title: shown.to_owned(), detail: e.folder.clone(), modified: e.mtime_ms
         score: title_hits, count, marks: highlights(title, terms, 0, title.text.len())
     }
-    let i: u64 = 0
-    let line: u64 = 0
-    while row.excerpts.len() < 3 && next_match(body, terms, i, body.len()) is .Some(hit) {
-        let start = line_start(body, hit.start)
-        let end = body.find_byte_in(hit.start, body.len(), '\n')
-        line += body[i..start].count("\n")
-        row.excerpts.push(excerpt(doc, terms, line, start, end, hit.start))
-        if end == body.len() { break }
-        i = end + 1
-        line += 1
-    }
+    let (found, more) = matches(doc, terms, 3)
+    row.excerpts = move found
+    row.more = more
     .Some(move row)
 }
 
 priv fn request_preview(mut s: State) {
-    if s.mode == .Search { s.preview.clear(); s.pending = true }
+    if s.mode == .Search { s.preview.clear(); s.peek = .None; s.pending = true }
 }
 
 priv fn preview(mut s: State, index: vault.Index) needs { std.sys.Fs } {
@@ -198,33 +224,29 @@ priv fn preview(mut s: State, index: vault.Index) needs { std.sys.Fs } {
     let doc = document(source(s, index, row.path) ?? return)
     let body: view str = doc.folded.text
     let start: u64 = 0
-    let line: u64 = 0
-    if row.excerpts.get_view(s.pick) is .Some(item) {
-        // The file may have changed since the result. Never slice new text at an old byte offset.
-        while line < item.line && start < body.len() {
-            start = body.find_byte_in(start, body.len(), '\n') + 1
-            line += 1
-        }
-        if start >= body.len() { return }
-    }
-    for _i in 0..5 {
-        if start == 0 { break }
-        start = line_start(body, start - 1)
-        line -= 1
-    }
-    while start < body.len() && s.preview.len() < 14 {
+    while start < body.len() && s.preview.len() < 5000 {
         let end = body.find_byte_in(start, body.len(), '\n')
         let hit = next_match(body, s.terms, start, end)
         let at = if hit is .Some(span) { span.start } else { start }
-        s.preview.push(excerpt(doc, s.terms, line, start, end, at))
-        line += 1
+        s.preview.push(excerpt(doc, s.terms, s.preview.len(), start, end, at))
         start = end + 1
     }
 }
 
+/// List every matching line of the note someone asked for.
+priv fn grow(mut s: State, index: vault.Index) needs { std.sys.Fs } {
+    let path = std.mem.replace(mut s.grow, "")
+    let .Some(i) = (s.rows.find_index { row => row.path == path }) else { return }
+    s.rows[i].more = false
+    let doc = document(source(s, index, path) ?? return)
+    let (found, _) = matches(doc, s.terms, 2000)
+    s.rows[i].excerpts = move found
+    s.pick = std.num.min(s.pick, s.rows[i].excerpts.len().saturating_sub(1))
+}
+
 priv fn scan(mut s: State, index: vault.Index, i: u64) needs { std.sys.Fs } {
     let e = index.entries[i]
-    if e.ext != "md" { return }
+    if !readable(e) { return }
     let fresh = i >= s.cache.len()
     let doc = if fresh {
         document(source(s, index, e.path) ?? return)
@@ -252,6 +274,7 @@ priv fn scan(mut s: State, index: vault.Index, i: u64) needs { std.sys.Fs } {
 /// for cached notes, so a warm search doesn't take hundreds of frames.
 pub fn more(mut s: State, index: vault.Index) -> bool needs { std.sys.Fs, std.sys.Clock } {
     if !s.pending || s.mode != .Search { return false }
+    if !s.grow.is_empty() { grow(mut s, index) }
     let deadline = std.sys.Clock.now() + 2500000
     let limit = std.num.min(index.entries.len(), s.cursor + (if s.cursor == 0 { 64 } else { 2048 }))
     let end = s.cursor
@@ -266,10 +289,12 @@ pub fn more(mut s: State, index: vault.Index) -> bool needs { std.sys.Fs, std.sy
     // Rank the first screen immediately and sort once more when the scan finishes.
     if sort {
         let keep = if s.pinned && s.selected < s.rows.len() { s.rows[s.selected].path.clone() } else { "" }
+        let was = row_top(s, s.selected, LINE)
         s.rows.sort_by(order)
         if !keep.is_empty() {
             if (s.rows.find_index { row => row.path == keep }) is .Some(i) {
-                s.top = i.saturating_sub(s.selected.saturating_sub(s.top))
+                // Ranking must not move the chosen note under someone's eyes.
+                s.slid = std.num.max(s.slid + row_top(s, i, LINE) - was, 0.0)
                 s.selected = i
             }
         } else { s.preview.clear() }

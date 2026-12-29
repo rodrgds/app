@@ -35,7 +35,7 @@ test "recents outrank modification time and exact titles outrank folder hits" {
     assert s.rows[1].detail_marks[0].end == 5
     s.field.set("nno")
     refresh(mut s, index)
-    assert s.rows.len() == 1 && s.rows[0].path == "Notes/João.md"
+    assert s.rows[0].path == "Notes/João.md"
     assert s.rows[0].marks.len() == 2
 }
 
@@ -154,4 +154,16 @@ test "a website entry goes by its name on the site, and its file name still find
     s.field.set("movies-now")
     refresh(mut s, index)
     assert s.rows[0].title == "movies-now-you-see-me"
+}
+
+test "a name that no note has can be created with a click, and one that exists is not offered" {
+    let m = Model { s: new(), index: sample() }
+    quick(mut m.s, m.index)
+    query(mut m.s, m.index, "Fresh page.md")
+    assert m.s.rows.len() == 1 && m.s.rows[0].title == "Create \"Fresh page\""
+    on(mut m.s, m.index, .Click(0, 0), mut m.out)
+    assert m.out.contains(.Create("Fresh page")) && m.s.mode == .Closed
+    quick(mut m.s, m.index)
+    query(mut m.s, m.index, "beta")
+    assert !(m.s.rows.any { row => row.path.is_empty() })
 }

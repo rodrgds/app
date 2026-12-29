@@ -80,7 +80,7 @@ test "a new keystroke invalidates unfinished batches, navigation stays on the sa
     assert m.s.pending
     first_batch(mut m, "new")
     assert m.s.pending && m.s.rows.len() > 0 && m.s.rows.len() < 130
-    navigate(mut m.s, .Down, 12)
+    navigate(mut m.s, .Down, Room { h: 222.0, line: 26.0 })
     let selected = m.s.rows[m.s.selected].path.clone()
     provide { std.sys.Host } { while more(mut m.s, m.index) {} }
     assert m.s.rows.len() == 130
@@ -91,13 +91,13 @@ test "a new keystroke invalidates unfinished batches, navigation stays on the sa
 test "the last excerpt stays selected at the lower keyboard boundary" {
     let m = library()
     first_batch(mut m, "azul path:notes")
-    navigate(mut m.s, .End, 8)
+    navigate(mut m.s, .End, Room { h: 222.0, line: 26.0 })
     assert m.s.pick == 1
-    navigate(mut m.s, .Down, 8)
+    navigate(mut m.s, .Down, Room { h: 222.0, line: 26.0 })
     assert m.s.pick == 1
-    navigate(mut m.s, .PageDown, 8)
+    navigate(mut m.s, .PageDown, Room { h: 222.0, line: 26.0 })
     assert m.s.pick == 1
-    navigate(mut m.s, .Home, 8)
+    navigate(mut m.s, .Home, Room { h: 222.0, line: 26.0 })
     assert m.s.pick == 0
 }
 
@@ -132,4 +132,28 @@ test "disk search reads on demand and keeps neither a second vault nor stale exc
         dismiss(mut s)
         assert s.rows.is_empty() && s.preview.is_empty() && s.cache.is_empty()
     }
+}
+
+test "going past the third match lists the rest, and a line beside them opens there" {
+    let m = library()
+    put(mut m.s, "Alpha.md", "sol\n\nsol\nsol\nlua\nsol\nsol")
+    first_batch(mut m, "sol")
+    assert m.s.rows[0].excerpts.len() == 3 && m.s.rows[0].more
+    for _i in 0..3 { navigate(mut m.s, .Down, Room { h: 222.0, line: 26.0 }) }
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } { let _ = more(mut m.s, m.index) }
+    let row = m.s.rows[0]
+    assert row.excerpts.len() == 5 && !row.more && row.excerpts[m.s.pick].line == 5
+    on(mut m.s, m.index, .Visit(4), mut m.out)
+    assert m.out.contains(.OpenNote { path: "Alpha.md", line: 4, new_tab: false })
+}
+
+test "words on a canvas are found" {
+    let m = library()
+    let e = entry("Plan", "notes", 1)
+    e.ext = "canvas"
+    e.path = "notes/Plan.canvas"
+    m.index.entries.push(move e)
+    put(mut m.s, "notes/Plan.canvas", "{\"nodes\":[{\"id\":\"a\",\"type\":\"text\",\"text\":\"Buy\\nlanterns\"},{\"id\":\"b\",\"type\":\"file\",\"file\":\"lantern.png\"}],\"edges\":[]}")
+    first_batch(mut m, "lantern")
+    assert m.s.rows.len() == 1 && m.s.rows[0].count == 1 && m.s.rows[0].excerpts[0].text == "lanterns"
 }

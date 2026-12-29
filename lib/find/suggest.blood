@@ -169,16 +169,19 @@ priv fn completion(s: State, index: vault.Index, i: u64) -> str {
     target
 }
 
+/// What fits when there is room for it. Drawing keeps the chosen row in view when there is less.
+priv const POPUP: Room = Room { h: 270.0, line: 32.0 }
+
 /// Route these before editor key handling if the focused editor claims them.
 pub fn suggestion_key(s: State, key: ui.KeyIn, mods: ui.Mods) -> Option<Msg> {
     if s.mode != .Suggest { return .None }
     if mods == (ui.Mods { ctrl: true }) && key is .Char { ch } {
-        if ch == 'n' { return .Some(.Navigate(.Down, SUGGESTIONS)) }
-        if ch == 'p' { return .Some(.Navigate(.Up, SUGGESTIONS)) }
+        if ch == 'n' { return .Some(.Navigate(.Down, POPUP)) }
+        if ch == 'p' { return .Some(.Navigate(.Up, POPUP)) }
     }
     if mods != (ui.Mods {}) { return .None }
     match key {
-        .Up | .Down | .PageUp | .PageDown | .Home | .End => .Some(.Navigate(key, SUGGESTIONS))
+        .Up | .Down | .PageUp | .PageDown | .Home | .End => .Some(.Navigate(key, POPUP))
         .Enter | .Tab => .Some(.Choose(false))
         .Escape => .Some(.Dismiss)
         _ => .None
@@ -191,9 +194,9 @@ priv fn popup(s: State, p: look.Palette, mut v: ui.View<Msg>) {
     for key in [ui.KeyIn.Up, .Down, .PageUp, .PageDown, .Home, .End, .Enter, .Tab, .Escape] {
         if move suggestion_key(s, key, ui.Mods {}) is .Some(msg) { v.key(key, ui.Mods {}, move msg) }
     }
-    v.key(.Char { ch: 'n' }, ui.Mods { ctrl: true }, .Navigate(.Down, SUGGESTIONS))
-    v.key(.Char { ch: 'p' }, ui.Mods { ctrl: true }, .Navigate(.Up, SUGGESTIONS))
+    v.key(.Char { ch: 'n' }, ui.Mods { ctrl: true }, .Navigate(.Down, POPUP))
+    v.key(.Char { ch: 'p' }, ui.Mods { ctrl: true }, .Navigate(.Up, POPUP))
     look.suggestions(mut v, "position", p, caret, area, s.rows.len()) { page, width, mut v =>
-        results(s, page, width, p, mut v)
+        list(s, .Fill, Room { h: look.suggestion_height(p) * page.to_f32() + 2.0 * EDGE, line: look.suggestion_height(p) }, p, mut v) { i, mut v => row_view(s, i, width, p, mut v) }
     }
 }

@@ -31,11 +31,17 @@ pub struct State {
     priv preview: Vec<Excerpt> = []
     priv recent: Map<str, u64> = Map.new()
     priv selected: u64 = 0
-    priv top: u64 = 0
-    priv wheel: f32 = 0.0
-    /// How far a finger scrolled the list, in points.
+    /// How far the results are scrolled, in points.
     priv slid: f32 = 0.0
+    /// How far the note beside them is scrolled, once someone has.
+    priv peek: Option<f32> = .None
+    /// The note whose every matching line should be listed.
+    priv grow: str = ""
 }
+
+/// The visible height of the results, and that of one line in them.
+@derive(Copy)
+pub struct Room { pub h: f32, pub line: f32 }
 
 /// Pulling down has nothing left to scroll back to.
 pub fn at_top(s: State) -> bool { s.slid <= 0.0 }
@@ -44,13 +50,16 @@ pub fn new() -> State { State {} }
 
 pub enum Msg {
     Change(ui.FieldChange)
-    Navigate(ui.KeyIn, u64)
-    Scroll(f32, u64)
+    Navigate(ui.KeyIn, Room)
     Slide(f32)
-    /// Start the list at this row.
-    Jump(u64)
+    /// Scroll the note beside the results.
+    Peek(f32)
     Hover(u64, u64)
     Click(u64, u64)
+    /// List every matching line of this note.
+    All(u64)
+    /// Open the selected note at this line.
+    Visit(u64)
     Choose(bool)
     Create
     Dismiss
@@ -72,9 +81,9 @@ priv fn refresh(mut s: State, index: vault.Index) {
     s.pinned = false
     s.pending = false
     s.selected = 0
-    s.top = 0
-    s.wheel = 0.0
     s.slid = 0.0
+    s.peek = .None
+    s.grow = ""
     let q = fold(s.field.value.trim_view())
     match s.mode {
         .Closed => {}
@@ -106,51 +115,55 @@ pub fn field_id(parent: ui.Id = ui.Id.root()) -> ui.Id {
     parent.child("find").child("modal").child("frame").child("card").child("header").child("query")
 }
 
-priv fn units(s: State, i: u64) -> u64 { 1 + s.rows[i].excerpts.len() }
+priv const EDGE: f32 = 7.0
 
-priv fn first_page_row(s: State, last: u64, page: u64) -> u64 {
-    let i = last
-    let used = units(s, i)
-    while i > 0 && used + units(s, i - 1) <= page {
-        i -= 1
-        used += units(s, i)
-    }
-    i
+priv fn row_height(s: State, i: u64, line: f32) -> f32 {
+    if s.mode != .Search { return line }
+    let row: view Row = s.rows[i]
+    line * (1 + row.excerpts.len() + (if row.more { 1 } else { 0 })).to_f32()
 }
 
-priv fn page_end(s: State, first: u64, page: u64) -> u64 {
-    let i = first
-    let used: u64 = 0
-    while i < s.rows.len() && used + units(s, i) <= page {
-        used += units(s, i)
-        i += 1
-    }
-    i
+priv fn row_top(s: State, i: u64, line: f32) -> f32 {
+    let y = EDGE
+    for k in 0..i { y += row_height(s, k, line) }
+    y
 }
 
-priv fn navigate(mut s: State, key: ui.KeyIn, page: u64) {
+/// The row and the line in it at a height in the results.
+priv fn item_at(s: State, y: f32, line: f32) -> (u64, u64) {
+    let i: u64 = 0
+    let top = EDGE
+    while i + 1 < s.rows.len() && top + row_height(s, i, line) <= y { top += row_height(s, i, line); i += 1 }
+    let pick = std.num.max((y - top) / line - 1.0, 0.0).to_u64()
+    (i, std.num.min(pick, s.rows[i].excerpts.len().saturating_sub(1)))
+}
+
+priv fn navigate(mut s: State, key: ui.KeyIn, room: Room) {
     if s.rows.is_empty() { return }
     let last = s.rows.len() - 1
-    s.pinned = true
-    if key is .Up && s.pick > 0 { s.pick -= 1; request_preview(mut s); return }
-    if key is .Down && s.pick + 1 < s.rows[s.selected].excerpts.len() { s.pick += 1; request_preview(mut s); return }
-    let before = s.selected
-    s.selected = match key {
-        .Up => s.selected.saturating_sub(1)
-        .Down => std.num.min(s.selected + 1, last)
-        .PageUp => first_page_row(s, s.selected, page).saturating_sub(1)
-        .PageDown => std.num.min(page_end(s, s.selected, page), last)
-        .Home => 0
-        .End => last
-        _ => s.selected
+    let row: view Row = s.rows[s.selected]
+    let lines = row.excerpts.len()
+    let y = row_top(s, s.selected, room.line) + (if lines == 0 { 0.0 } else { (1 + s.pick).to_f32() * room.line })
+    let step = std.num.max(room.h - 2.0 * EDGE - room.line, room.line)
+    let (i, pick) = match key {
+        .Up => if s.pick > 0 { (s.selected, s.pick - 1) } else if s.selected > 0 { (s.selected - 1, s.rows[s.selected - 1].excerpts.len().saturating_sub(1)) } else { (0u64, 0u64) }
+        .Down => if s.pick + 1 < lines { (s.selected, s.pick + 1) }
+            else if row.more { (s.selected, lines) }
+            else if s.selected < last { (s.selected + 1, 0u64) } else { (s.selected, s.pick) }
+        .PageUp => item_at(s, y - step, room.line)
+        .PageDown => item_at(s, y + step, room.line)
+        .End => (last, s.rows[last].excerpts.len().saturating_sub(1))
+        _ => (0u64, 0u64)
     }
-    let at_bottom = before == last && (key is .Down | .PageDown)
-    s.pick = if (key is .Up && s.selected < before) || key is .End || at_bottom {
-        s.rows[s.selected].excerpts.len().saturating_sub(1)
-    } else { 0 }
-    s.top = std.num.clamp(s.top, first_page_row(s, s.selected, page), s.selected)
+    if i == s.selected && row.more && pick == lines { s.grow = row.path.clone() }
+    s.pinned = true
+    s.selected = i
+    s.pick = pick
     request_preview(mut s)
-    s.wheel = 0.0
+    // The first line of a note brings the note's name with it.
+    let top = row_top(s, i, room.line) + (if pick == 0 { 0.0 } else { (1 + pick).to_f32() * room.line })
+    let end = row_top(s, i, room.line) + (if s.rows[i].excerpts.is_empty() { 1 } else { 2 + pick }).to_f32() * room.line
+    s.slid = std.num.max(std.num.min(s.slid, top - EDGE), end + EDGE - room.h)
 }
 
 priv fn choose(mut s: State, index: vault.Index, i: u64, tab: bool, mut out: Vec<Action>) {
@@ -161,11 +174,18 @@ priv fn choose(mut s: State, index: vault.Index, i: u64, tab: bool, mut out: Vec
         let id = s.rows[i].command
         remember(mut s, id)
         out.push(.Run(id))
+    } else if s.rows[i].path.is_empty() {
+        out.push(.Create(new_name(s)))
     } else {
         let line = if s.rows[i].excerpts.get_view(s.pick) is .Some(item) { item.line } else { 0 }
         out.push(.OpenNote { path: s.rows[i].path.clone(), line, new_tab: tab })
     }
     dismiss(mut s)
+}
+
+/// What a new note would be called.
+priv fn new_name(s: State) -> str {
+    without_md(s.field.value.trim_view()).to_owned()
 }
 
 pub fn on(mut s: State, index: vault.Index, move msg: Msg, mut out: Vec<Action>) {
@@ -177,22 +197,20 @@ pub fn on(mut s: State, index: vault.Index, move msg: Msg, mut out: Vec<Action>)
             let _ = s.field.apply_change(change)
             if s.field.rev != rev { refresh(mut s, index) }
         }
-        .Navigate(key, page) => navigate(mut s, key, page)
-        .Scroll(dy, page) => {
-            if s.mode == .Suggest { s.pinned = false }
-            s.wheel += dy
-            let n = (std.f32.abs(s.wheel) / look.ROW_HEIGHT).to_u64()
-            if n == 0 { return }
-            if s.wheel < 0.0 {
-                s.top = s.top.saturating_sub(n)
-                s.wheel += n.to_f32() * look.ROW_HEIGHT
-            } else {
-                if !s.rows.is_empty() { s.top = std.num.min(s.top + n, first_page_row(s, s.rows.len() - 1, page)) }
-                s.wheel -= n.to_f32() * look.ROW_HEIGHT
-            }
+        .Navigate(key, room) => navigate(mut s, key, room)
+        .Slide(to) => { s.slid = to; if s.mode == .Suggest { s.pinned = false } }
+        .Peek(to) => s.peek = .Some(to)
+        .All(i) => if i < s.rows.len() {
+            s.pinned = true
+            s.selected = i
+            s.pick = s.rows[i].excerpts.len()
+            s.grow = s.rows[i].path.clone()
+            request_preview(mut s)
         }
-        .Jump(row) => { s.top = row; if s.mode == .Suggest { s.pinned = false } }
-        .Slide(to) => s.slid = to
+        .Visit(line) => if s.selected < s.rows.len() {
+            out.push(.OpenNote { path: s.rows[s.selected].path.clone(), line, new_tab: false })
+            dismiss(mut s)
+        }
         .Hover(i, pick) => if i < s.rows.len() && (i != s.selected || pick != s.pick) {
             s.pinned = true
             s.selected = i
@@ -202,8 +220,8 @@ pub fn on(mut s: State, index: vault.Index, move msg: Msg, mut out: Vec<Action>)
         .Click(i, pick) => { s.pick = pick; choose(mut s, index, i, false, mut out) }
         .Choose(tab) => { let i = s.selected; choose(mut s, index, i, tab, mut out) }
         .Create => {
-            let name = s.field.value.trim()
-            if s.mode == .Quick && !name.is_empty() { s.mode = .Closed; out.push(.Create(move name)) }
+            let name = new_name(s)
+            if s.mode == .Quick && !name.is_empty() { dismiss(mut s); out.push(.Create(move name)) }
         }
     }
 }
