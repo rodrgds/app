@@ -115,6 +115,33 @@ note(".obsidian/plugins/belki-today/data.json", json.dumps({"settings": {
 note("site/posts/low-tide.md", f"---\nslug: low-tide\ntitle: Low tide\ndescription: The hour when the sea gives the beach back.\npublishedAt: {day(-2)}\ntags: [walking, photos]\n---\nStart with the sound, not the view.\n")
 note("site/posts/nine-and-a-half-minutes.md", f"---\nslug: nine-and-a-half-minutes\ntitle: Nine and a half minutes\ndescription: Developing film in a bathroom.\npublishedAt: {day(-40)}\ntags: [film]\n---\nThe door has to stay shut.\n")
 
+logo = lambda paint, mark: f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="{paint}"/>{mark}</svg>'
+note("site/assets/lantern.svg", logo("#da702c", '<circle cx="32" cy="32" r="14" fill="#fffcf0"/>'))
+note("site/assets/tidehouse.svg", logo("#4385be", '<path d="M10 40q11-14 22 0t22 0v14H10z" fill="#fffcf0"/>'))
+note("site/assets/fernworks.svg", logo("#879a39", '<path d="M32 10v44M32 22l-14 8M32 22l14 8M32 36l-14 8M32 36l14 8" stroke="#fffcf0" stroke-width="6" fill="none"/>'))
+pictures = ["dunes", "fjord", "forest", "dusk"]
+logos = ["lantern", "tidehouse", "fernworks"]
+note("site/assets/media.json", json.dumps({"version": 1, "files":
+    [{"id": i + 1, "file": f"{n}.svg", "mimeType": "image/svg+xml", "alt": n, "contrast": None, "darkVariant": None, "folder": "Logos"} for i, n in enumerate(logos)] +
+    [{"id": i + 10, "file": f"site-{n}.jpg", "mimeType": "image/jpeg", "alt": n, "contrast": None, "darkVariant": None, "folder": None} for i, n in enumerate(pictures)]}, indent=1))
+strip = "".join(f"> ![[site-{n}.jpg]] {n.capitalize()}\n" for n in pictures)
+note("site/pages/home.md", '---\ntitle: Robin Vale\nimage: "[[site-dunes.jpg]]"\n---\nI take photos of the coast at ![[lantern.svg|logo]][Lantern](https://example.com/lantern) and write about tides.\n')
+note("site/pages/about.md", f"Before this I printed maps at ![[tidehouse.svg|logo]][Tidehouse](https://example.com/tidehouse) and grew moss at ![[fernworks.svg|logo]][Fernworks](https://example.com/fernworks).\n\n> [!gallery|row] A year outside\n{strip}\nA few that got away:\n\n> [!gallery]\n{strip}\n> [!note]- How I pack\n> One camera, two lenses, no tripod.\n")
+for slug, kind, name, start, mark, more in [
+    ("lantern", "experience", "Lantern", "2025-03", "lantern", "role: Photographer\norg: Lantern\nlocation: Harbour town\nskills: [Photography, Editing]\nfeatured: true"),
+    ("tidehouse", "experience", "Tidehouse", "2022-09", "tidehouse", "role: Map printer\norg: Tidehouse\nendDate: 2025-02\nskills: [Printing, Cartography]"),
+    ("moss-atlas", "project", "Moss atlas", "2024-05", "fernworks", "tagline: Every moss within a day's walk\nurl: https://example.com/moss\nskills: [Photography, Cartography]\nrelated: [\"[[tidehouse]]\"]"),
+    ("coast-school", "education", "Coast School", "2019-09", "tidehouse", "endDate: 2022-06\ngrade: 17/20")]:
+    note(f"site/cv/{slug}.md", f'---\nslug: {slug}\nkind: {kind}\nname: {name}\nstartDate: {start}\nlogo: "[[{mark}.svg]]"\n{more}\n---\n## What it was\n\nThe short version of {name}, with one picture.\n\n![[site-fjord.jpg|large]] Where it happened\n')
+note("site/cv-skills/field.md", "---\nlabel: Field work\nitems: [Tides, Maps, Film]\norder: 1\n---\n")
+for n, (name, section, about) in enumerate([("Field camera", "Photography", "Heavy, slow and right."), ("Tide clock", "Desk", "Tells the only time that matters."), ("Wool jacket", "Clothes", "Older than the camera.")]):
+    note(f"site/uses/{name.lower().replace(' ', '-')}.md", f"---\nname: {name}\nsection: {section}\ndescription: {about}\nurl: https://example.com/{n}\norder: {n}\n---\n")
+for n, (kind, title, who, rating) in enumerate([("books", "Letters from a lighthouse", "I. Marsh", 5), ("books", "The slow library", "O. Finch", 4), ("movies", "Two ferries", "R. Holm", 4), ("podcasts", "Low water", "Coast Radio", 5), ("blogs", "Notes on fog", "A. Lima", 4)]):
+    note(f"site/faves/{kind}-{title.lower().replace(' ', '-')}.md", f"---\nkind: {kind}\ntitle: {title}\ncreator: {who}\nrating: {rating}\nurl: https://example.com/{n}\norder: {n}\n---\nI keep going back to it.\n")
+for n, (label, handle) in enumerate([("Photos", "@robin"), ("Letters", "robin@example.com")]):
+    note(f"site/socials/{label.lower()}.md", f'---\nlabel: {label}\nhandle: "{handle}"\nurl: https://example.com/{label.lower()}\nlogo: "[[lantern.svg]]"\nprimary: true\norder: {n}\n---\n')
+
 (root / "attachments").mkdir()
+for picture in (pathlib.Path(__file__).parent.parent / "assets/demo").glob("*.jpg"): shutil.copy(picture, root / "site/assets" / f"site-{picture.name}")
 for picture in (pathlib.Path(__file__).parent.parent / "assets/demo").glob("*.jpg"): shutil.copy(picture, root / "attachments")
 print(f"Made {root}")
