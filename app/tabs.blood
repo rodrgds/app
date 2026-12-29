@@ -75,8 +75,9 @@ fn gap(i: u64, line: bool, p: look.Palette, mut v: ui.View<Msg>) {
 
 fn tab(s: State, i: u64, w: f32, p: look.Palette, mut v: ui.View<Msg>) {
     let on = i == s.at
-    // The only tab says where you are; there is nothing to pick or close.
+    // The only tab says where you are; there is nothing to pick. Closing it leaves a new one.
     let sole = s.tabs.len() == 1
+    let closes = !sole || !(s.tabs[i].page is .Empty)
     let st = v.style(ui.Style {
         radius: look.RADIUS
         bg: .Some(if on && !sole { p.active } else { ui.Color.clear() })
@@ -88,8 +89,8 @@ fn tab(s: State, i: u64, w: f32, p: look.Palette, mut v: ui.View<Msg>) {
         if !sole { v.on_drag { ev => .Some(.DragTab(i, ev)) } }
         let ink = v.style(ui.Style { color: .Some(if on && !sole { p.text } else { p.muted }), font: ui.Font.sized(13.0, ui.FACE_REGULAR), text_trim: .Cap })
         v.text_box("label", s.title(s.tabs[i].page), if sole { .Hug } else { .Fill }, .Fixed(TAB_H), ink)
-        if !sole {
-            let x = v.style(ui.Style { radius: 4.0, hover_bg: .Some(p.line), opacity: if on { 1.0 } else { 0.0 }, hover_opacity: .Some(1.0), inherit_hover: true })
+        if closes {
+            let x = v.style(ui.Style { radius: 4.0, hover_bg: .Some(p.line), opacity: if on && !sole { 1.0 } else { 0.0 }, hover_opacity: .Some(1.0), inherit_hover: true })
             v.row("close", ui.Box { w: .Fixed(20.0), h: .Fixed(20.0), align: .Center, justify: .Center, style: x }) { mut v =>
                 look.icon(mut v, "x", "x", 12.0, p.muted)
             }
@@ -100,7 +101,7 @@ fn tab(s: State, i: u64, w: f32, p: look.Palette, mut v: ui.View<Msg>) {
     // Belongs to the element closed last, so it comes after the tab's body.
     v.on_input_masked(ui.InputMask.of(.Down)) { move ev =>
         match ev.kind {
-            .Down { button: .Middle, .. } => if sole { .Pass } else { .Send(.CloseTab(i)) }
+            .Down { button: .Middle, .. } => if closes { .Send(.CloseTab(i)) } else { .Pass }
             .Down { button: .Right, .. } => .Send(.OpenMenu(.Tab(i), look.spot(ev)))
             _ => .Pass
         }

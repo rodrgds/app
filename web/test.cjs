@@ -407,6 +407,11 @@ async function mouse(br) {
   await page.mouse.click(tab.x+10,tab.y,{button:"middle"});
   await until(async()=>!await page.evaluate(()=>window.runs.some(r=>r.text==="New tab" && r.y<40)));
   assert.equal(await place(),"notes/Long.md");
+  // Closing the only tab leaves a new one.
+  const only=await page.evaluate(()=>window.runs.find(r=>r.text==="Long" && r.y<40));
+  await page.mouse.click(only.x+10,only.y,{button:"middle"});
+  await until(()=>page.evaluate(()=>window.runs.some(r=>r.text==="New tab" && r.y<40)));
+  assert.equal(await place(),"");
   // Cut without a selection takes the line. A right click on a checkbox offers what it can say.
   await page.goto(origin+"/#notes%2FBoxes.md");
   await shown("Second");

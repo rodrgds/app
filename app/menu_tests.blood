@@ -64,3 +64,19 @@ test "a slash command is picked like a suggestion, and a gallery goes on to ask 
         assert r.s.find.mode is .Closed
     }
 }
+
+test "closing the only tab leaves a new one, which has nothing to close" {
+    provide { std.sys.Host, ui.WindowHost, Chooser.Nothing } {
+        let t = std.r#test.TempDir.with_prefix("rgo-app")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let r = rig(fixture(t.path())?)
+        let cmds = ui.Cmds.new<Msg>()
+        on(mut r.s, .OpenPath("notes/B.md"), mut cmds)
+        while r.s.tabs.len() > 1 { on(mut r.s, .CloseTab(1), mut cmds) }
+        key(mut r, 'w')
+        assert r.s.tabs.len() == 1 && r.s.tabs[0].page is .Empty
+        assert r.s.items(.Tab(0)).is_empty()
+        key(mut r, 'w')
+        assert r.s.tabs.len() == 1
+    }
+}
