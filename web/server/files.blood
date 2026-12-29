@@ -14,10 +14,10 @@ struct File {
     text: str = ""
 }
 
-fn note(ext: str) -> bool { ext == "md" || ext == "canvas" }
+fn note(ext: str) -> bool { ext == "md" || ext == "canvas" || ext == "json" || ext == "base" || ext == "planner" || ext == "txt" }
 
 fn picture(ext: str) -> bool {
-    ext == "png" || ext == "jpg" || ext == "jpeg" || ext == "webp" || ext == "gif"
+    ext == "png" || ext == "jpg" || ext == "jpeg" || ext == "webp" || ext == "gif" || ext == "svg"
 }
 
 fn allowed(path: str) -> bool {
@@ -67,8 +67,13 @@ fn apply(root: str, c: Change) -> http.Response needs { std.sys.Fs } fails { vau
     let ext = std.text.lower(std.path.extension(c.path) ?? "")
     if c.op == "picture" && picture(ext) {
         let data = vault.read_bytes(root, c.path, MAX_IMAGE)?
-        let mime = if ext == "jpg" { "jpeg" } else { ext.clone() }
+        let mime = if ext == "jpg" { "jpeg" } else if ext == "svg" { "svg+xml" } else { ext.clone() }
         return http.Response.bytes(200, std.bytes.Bytes.into_vec(move data)).with_content_type("image/$mime")
+    }
+    if c.op == "upload" && c.version.is_empty() && picture(ext) && ext != "svg" {
+        let data = std.enc.base64_decode_vec(c.text, .Standard) catch { _ => return http.Response.status(400) }
+        if data.is_empty() || data.len() > MAX_NOTE { return http.Response.status(413) }
+        return http.Response.ok(vault.create_bytes(root, c.path, data.view_of())?.hex())
     }
     if !note(ext) || c.text.len() > MAX_NOTE { return http.Response.status(400) }
     if c.op == "create" && c.version.is_empty() {
@@ -76,9 +81,7 @@ fn apply(root: str, c: Change) -> http.Response needs { std.sys.Fs } fails { vau
     }
     if c.version.len() != 64 { return http.Response.status(400) }
     if c.op == "write" {
-        let bytes = vault.read_bytes(root, c.path, MAX_NOTE)?
-        if std.enc.hex_32(std.hash.blake3(bytes.view_of())) != c.version { fail .Changed }
-        let before = vault.read(root, c.path)?
+        let before = vault.read_bounded(root, c.path, MAX_NOTE)?
         if before.version.hex() != c.version { fail .Changed }
         return http.Response.ok(vault.write(root, c.path, c.text, before.version)?.hex())
     }

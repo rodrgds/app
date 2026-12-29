@@ -1,0 +1,39 @@
+namespace server
+
+// The frame runs at an opaque origin. Its inline renderer cannot read the
+// application, navigate the top window, or use the file API.
+const FRAME_CSP: str = "sandbox allow-scripts allow-popups; default-src 'none'; script-src https://rgo.pt 'unsafe-inline'; style-src https://rgo.pt 'unsafe-inline'; img-src https://rgo.pt data:; font-src https://rgo.pt data:; media-src https://rgo.pt data:; base-uri https://rgo.pt; frame-ancestors 'self'; form-action 'none'"
+
+struct Frame { token: str, expires: u64, html: str }
+
+fn preview(req: http.Request, endpoint: str, pages: std.sync.Shared<std.sync.Mutex<Vec<Frame>>>)
+    -> http.Response needs { http.Client, std.sys.Random, std.sys.Clock } {
+    if !endpoint.starts_with("http://") { return http.Response.status(503) }
+    let body = std.text.from_utf8_slice(req.body_bytes()) catch { _ => return http.Response.status(400) }
+    let client = http.ClientRequest.post(endpoint).with_json_body(body)
+        .with_timeout(http.ClientTimeout { total_ms: 8000 }).with_max_response_bytes(2 * 1024 * 1024)
+    let reply = http.Client.execute(client) catch { _ => return http.Response.status(502) }
+    if reply.status != 200 && reply.status != 422 {
+        return http.Response.status(if reply.status >= 400 && reply.status < 600 { reply.status } else { 502 })
+    }
+    let html = reply.text() catch { _ => return http.Response.status(502) }
+    let token = std.enc.hex_str(std.sys.Random.bytes(24) catch { _ => return http.Response.status(500) })
+    let now = std.sys.Clock.now()
+    std.sync.Shared.with_mutex(pages, { mut list =>
+        list.retain { page => page.expires > now }
+        if list.len() >= 4 { let _ = try list.remove(0) }
+        list.push(Frame { token: token.clone(), expires: now + 30000000000, html: site.preview_page(html) })
+    })
+    let path = reply.header("X-Rgo-Preview-Path") ?? ""
+    http.Response.text(reply.status, "/frame/$token").with_header("X-Rgo-Preview-Path", path)
+}
+
+fn frame(req: http.Request, pages: std.sync.Shared<std.sync.Mutex<Vec<Frame>>>) -> http.Response needs { std.sys.Clock } {
+    let token = req.param(0) ?? ""
+    let now = std.sys.Clock.now()
+    std.sync.Shared.with_mutex(pages, { mut list =>
+        let .Some(i) = (list.find_index { page => page.token == token && page.expires > now }) else { return http.Response.status(404) }
+        let page = list.swap_remove(i) catch { _ => return http.Response.status(404) }
+        http.Response.ok(page.html).with_content_type("text/html; charset=utf-8")
+    })
+}

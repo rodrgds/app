@@ -3,10 +3,13 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 out=$PWD/build/web
 ws=$out/service
-mkdir -p "$ws/vault" "$ws/server"
+mkdir -p "$ws/site" "$ws/vault" "$ws/server"
 rsync -rc --delete --exclude /native lib/vault/ "$ws/vault/"
 rsync -rc --delete --include='*.blood' --exclude='*' web/server/ "$ws/server/"
-echo 'Workspace { members: ["vault", "server"], toolchain: "0.0.26", grants: [Grant { via: ["http", "schedule"], caps: [.Clock] }, Grant { via: ["http", "tls"], caps: [.Fs] }, Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }] }' > "$ws/workspace.blood"
+# Only the preview helpers are needed here. Avoid linking the site's desktop UI.
+echo 'Package { name: "site" }' > "$ws/site/package.blood"
+cp lib/site/preview.blood "$ws/site/"
+echo 'Workspace { members: ["site", "vault", "server"], toolchain: "0.0.26", grants: [Grant { via: ["http", "schedule"], caps: [.Clock] }, Grant { via: ["http", "tls"], caps: [.Fs] }, Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }] }' > "$ws/workspace.blood"
 cd "$ws"
 blood pkg lock
 case ${1:-native} in

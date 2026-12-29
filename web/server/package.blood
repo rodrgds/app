@@ -3,6 +3,7 @@ Package {
     entry: "server.main"
     deps: [
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "site", source: .Path { path: "../site" } }
         Dep { name: "vault", source: .Path { path: "../vault" } }
     ]
 }

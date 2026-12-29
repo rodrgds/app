@@ -1,11 +1,11 @@
 namespace server
 
-struct Config { root: str, static_dir: str, host: str, origin: str }
+struct Config { root: str, static_dir: str, host: str, origin: str, endpoint: str }
 
-const CSP: str = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self'; font-src 'self'; img-src 'self' blob: https:; worker-src 'self'; manifest-src 'self'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'"
+const CSP: str = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self'; font-src 'self'; img-src 'self' blob: https:; worker-src 'self'; frame-src 'self'; manifest-src 'self'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'"
 
-fn protect(move response: http.Response) -> http.Response {
-    response.with_header("Content-Security-Policy", CSP)
+fn protect(move response: http.Response, policy: str = CSP) -> http.Response {
+    response.with_header("Content-Security-Policy", policy)
         .with_header("X-Content-Type-Options", "nosniff")
         .with_header("Cross-Origin-Resource-Policy", "same-origin")
         .with_header("Referrer-Policy", "no-referrer")
@@ -61,10 +61,13 @@ struct Waiter { id: http.ConnId, since: str, until: u64 }
 
 service Polls { fn take() -> Vec<Waiter> }
 
-layer Web(cfg: Config): http.StreamApp, Polls needs { std.sys.Fs, std.sys.Net, std.sys.Clock } {
+layer Web(cfg: Config): http.StreamApp, Polls needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Random, http.Client } {
+    let pages: std.sync.Shared<std.sync.Mutex<Vec<Frame>>> = std.sync.Shared.new_mutex<Vec<Frame>>([])
     let waiting: std.sync.Shared<std.sync.Mutex<Vec<Waiter>>> = std.sync.Shared.new_mutex<Vec<Waiter>>([])
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(.Get, "/", 0)?
+        b.add(.Post, "/api/preview", 5)?
+        b.add(.Get, "/frame/{token}", 6)?
         b.add(.Get, "/{name}", 1)?
         b.add(.Post, "/api/bundle", 2)?
         b.add(.Post, "/api/file", 3)?
@@ -82,7 +85,12 @@ layer Web(cfg: Config): http.StreamApp, Polls needs { std.sys.Fs, std.sys.Net, s
             tx.push_str("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nX-Accel-Buffering: no\r\nConnection: close\r\nContent-Security-Policy: $CSP\r\nX-Content-Type-Options: nosniff\r\n\r\n")
             return .StartSse { config: http.SseConfig {} }
         }
-        http.write_response(mut tx, protect(answer(req, cfg)), date, close, if req.head.method is .Head { .HeadOnly } else { .Full })
+        let response = match req.route_id {
+            5 => protect(preview(req, cfg.endpoint, pages))
+            6 => protect(frame(req, pages), FRAME_CSP)
+            _ => protect(answer(req, cfg))
+        }
+        http.write_response(mut tx, move response, date, close, if req.head.method is .Head { .HeadOnly } else { .Full })
         .Respond
     }
     fn take() -> Vec<Waiter> { std.sync.Shared.with_mutex(waiting, { mut list => std.mem.take(mut list) }) }
@@ -154,8 +162,8 @@ pub fn main() -> u8 fails { std.sys.IoError, http.RouteConflict } {
         let parts = origin.split("://")
         if parts.len() != 2 || !(parts[0] == "https" || parts[0] == "http") || parts[1] == "" || parts[1].contains("/") { return 2 }
         let addr = if std.sys.Env.var("RGO_BIND") == .Some("0.0.0.0") { http.ANY_ADDR } else { http.LOOPBACK }
-        let cfg = Config { root: root.clone(), static_dir, host: parts[1].clone(), origin }
-        provide { Web(cfg) } { serve(root, addr, port.to_u16())? }
+        let cfg = Config { root: root.clone(), static_dir, host: parts[1].clone(), origin, endpoint: std.sys.Env.var("RGO_PREVIEW") ?? "" }
+        provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }), Web(cfg) } { serve(root, addr, port.to_u16())? }
         0
     }
 }
