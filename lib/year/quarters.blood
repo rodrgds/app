@@ -127,9 +127,13 @@ pub fn Quarters.settle(mut s: Quarters, width: f32, height: f32) needs { look.Me
         }
         y += 18.0
     }
-    if !s.placed {
+    if !s.placed && height > 0.0 && s.now() is .Some(at) {
         s.placed = true
-        for b in s.bands { if b.year == s.today.year && b.quads.is_empty() { s.off = if b.year == first { 0.0 } else { b.y - 12.0 } } }
+        // Keep the year heading when the current quarter already fits below it.
+        let start = (s.today.year - first).to_u64() * (if pair { 3 } else { 5 })
+        s.off = if start == 0 { 0.0 } else { s.bands[start].y - 12.0 }
+        let b = s.bands[at.band]
+        if b.y + b.h > s.off + height { s.off = b.y - 12.0 }
     }
     s.clamp()
 }

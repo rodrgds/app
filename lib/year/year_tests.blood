@@ -127,3 +127,24 @@ test "the context menu acts on the pointed goal without ticking it" {
     assert g.actions.len() == 1 && g.actions[0] is .Delete(goal) && goal.line == 12
     assert g.page.menu.is_none()
 }
+
+test "opening a crowded year reveals this quarter once on phones and desktops" {
+    provide { look.Metrics.Fixed } {
+        let today = day(2026, 12, 29)
+        let goals: Vec<tasks.Goal> = []
+        for i in 0..28 { goals.push(tasks.Goal { quarter: "2026-Q1", line: i, text: "Earlier goal $i", source_path: "quarters/2026-Q1.md", done: false }) }
+        for width in [390.0f32, 1000.0] {
+            let s = quarters(today)
+            s.set(goals, today)
+            s.settle(width, 720.0)
+            let current = s.now() ?? fail std.NotFound {}
+            let y = s.bands[current.band].y - s.off
+            assert y >= 0.0 && y + QUAD_HEAD + QUAD_FOOT <= 720.0
+            let out: Vec<QuarterAction> = []
+            s.on(.Scroll(0.0), mut out)
+            s.set(goals, today)
+            s.settle(width, 720.0)
+            assert s.off == 0.0
+        }
+    }
+}
