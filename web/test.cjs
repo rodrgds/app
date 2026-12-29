@@ -254,6 +254,21 @@ async function browser(br) {
   await until(()=>contents().includes("![[photo.png]]"));
   assert.deepEqual(fs.readFileSync(path.join(vault,"attachments/photo.png")),fs.readFileSync(path.join(assets,"icon-192.png")));
   console.log("Clipboard picture and link saved");
+  await page.evaluate(async()=>{
+    const canvas=new OffscreenCanvas(3000,1500), c=canvas.getContext("2d"), noise=c.createImageData(3000,1500);
+    for (let i=0;i<noise.data.length;i+=65536) crypto.getRandomValues(noise.data.subarray(i,i+65536));
+    for (let i=3;i<noise.data.length;i+=4) noise.data[i]=255;
+    c.putImageData(noise,0,0);
+    const file=new File([await canvas.convertToBlob({type:"image/jpeg",quality:1})],"camera.jpg",{type:"image/jpeg"});
+    if (file.size<3*1024*1024) throw new Error("The test photo is too small");
+    const transfer=new DataTransfer();
+    transfer.items.add(file);
+    window.dispatchEvent(new ClipboardEvent("paste",{clipboardData:transfer}));
+  });
+  await until(()=>contents().includes("![[camera.jpg]]"));
+  const camera=fs.readFileSync(path.join(vault,"attachments/camera.jpg"));
+  assert.ok(camera.length<=2*1024*1024 && camera.readUInt16BE(0)===0xffd8);
+  console.log("A camera photo was shrunk and saved");
   await until(()=>page.evaluate(()=>localStorage.getItem("rgo-outbox-v1")==="[]"));
   const other=await ctx.newPage();
   await other.goto(origin+"/#notes%2FTest.md");

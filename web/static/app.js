@@ -26,14 +26,29 @@ function write(p,n,text) {
 const current = () => decodeURIComponent(location.hash.slice(1)) || "tasks";
 const color = () => localStorage.getItem("theme") || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
 
+const PHOTO = 2*1024*1024, KINDS = {"image/png":"png","image/jpeg":"jpg","image/webp":"webp"};
+// Camera photos are larger than an upload may be, and some are HEIC. Screenshots may be see-through.
+async function shrink(file) {
+  const image=await createImageBitmap(file), to=document.createElement("canvas");
+  const type=file.type==="image/png" || file.type==="image/webp" ? "image/webp" : "image/jpeg";
+  for (let side=2560; side>=640; side*=.7) {
+    const k=Math.min(1,side/Math.max(image.width,image.height));
+    to.width=Math.round(image.width*k); to.height=Math.round(image.height*k);
+    to.getContext("2d").drawImage(image,0,0,to.width,to.height);
+    const blob=await new Promise(done=>to.toBlob(done,type,.86));
+    if (blob && blob.size<=PHOTO) return blob;
+  }
+  throw new Error("too large");
+}
 async function importPhoto(file,key="",target=0,sourcePage=page) {
   if (!file || page !== sourcePage) return;
-  const ext = {"image/png":"png","image/jpeg":"jpg","image/webp":"webp"}[file.type];
-  if (!ext || file.size > 2*1024*1024) {
-    document.querySelector("output").textContent="Choose a PNG, JPEG or WebP up to 2 MB.";
+  let photo=file;
+  try { if (!KINDS[file.type] || file.size > PHOTO) photo=await shrink(file); }
+  catch {
+    document.querySelector("output").textContent="Can’t read this picture. Choose a PNG, JPEG or WebP.";
     return;
   }
-  const data=new Uint8Array(await file.arrayBuffer());
+  const ext=KINDS[photo.type], data=new Uint8Array(await photo.arrayBuffer());
   if (page !== sourcePage) return;
   const stem=(file.name || "Picture").replace(/\.[^.]*$/,"").replace(/[^\p{L}\p{N} _-]/gu,"").slice(0,100);
   host.clipboard="";
@@ -45,7 +60,7 @@ async function choose(p,n,site,paste) {
   if (!paste) {
     const picker=document.createElement("input");
     picker.type="file";
-    picker.accept="image/png,image/jpeg,image/webp";
+    picker.accept="image/*";
     picker.onchange=()=>importPhoto(picker.files[0],key,target,sourcePage);
     picker.click();
     return;
