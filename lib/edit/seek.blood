@@ -15,12 +15,15 @@ pub struct Seek {
 /// Look for text and select the first match from the caret on.
 pub fn State.seek(mut s: edit.State, query: str) needs { look.Metrics } {
     let (from, _) = s.selection()
+    let again = s.seeking is .Some
     s.seeking = .Some(edit.Seek { query: std.text.lower(query) })
     s.find_hits()
     let .Some(k) = std.mem.replace(mut s.seeking, .None) else { return }
     k.at = 0
     while k.at < k.hits.len() && (k.hits[k.at].line < from.line || (k.hits[k.at].line == from.line && k.hits[k.at].from < from.col)) { k.at += 1 }
     if k.at == k.hits.len() { k.at = 0 }
+    // A match for fewer letters must not stay selected: typing would replace it.
+    if k.hits.is_empty() && (again || query != "") { s.caret = from; s.anchor = from }
     s.seeking = .Some(move k)
     s.to_hit()
 }

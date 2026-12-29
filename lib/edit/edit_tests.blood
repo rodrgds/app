@@ -91,6 +91,20 @@ test "bold wraps the word and unwraps it" {
         assert s.doc.text() == "one **two**"
         let _ = keyed(mut s, .Char { ch: 'b' }, ui.Mods { cmd: true })
         assert s.doc.text() == "one two"
+        typed(mut s, "x")
+        assert s.doc.text() == "one txwo"
+        for m in ["**", "*"] {
+            let key: u32 = if m == "**" { 'b' } else { 'i' }
+            let n = at("Say ", 0, 4)
+            let _ = keyed(mut n, .Char { ch: key }, ui.Mods { cmd: true })
+            typed(mut n, "loud")
+            let _ = keyed(mut n, .Char { ch: key }, ui.Mods { cmd: true })
+            typed(mut n, " next")
+            assert n.doc.text() == "Say ${m}loud$m next"
+        }
+        let empty = at("", 0, 0)
+        for _ in 0..2 { let _ = keyed(mut empty, .Char { ch: 'b' }, ui.Mods { cmd: true }) }
+        assert empty.doc.text() == ""
     }
 }
 
@@ -276,6 +290,7 @@ test "hidden properties can't be reached or removed by typing" {
             assert s.doc.text() == src
             let out: Vec<edit.Action> = []
             edit.on(mut s, .Key { key: .Char { ch: 'a' }, mods: ui.Mods { cmd: true } }, mut out)
+            assert !s.doc.slice(s.selection().0, s.selection().1).contains("---")
             typed(mut s, "new")
             assert s.doc.text() == "---\na: 1\n---\nnew"
         }
@@ -326,6 +341,11 @@ test "finding text walks the matches, whatever their case, and follows edits" {
         assert s.seek_count() == (1, 2)
         s.seek("nowhere")
         assert s.seek_count() == (0, 0)
+        s.stop_seeking()
+        // The last match isn't left selected to be typed over.
+        let before = s.doc.text()
+        s.insert("X")
+        assert s.doc.text().replace("X", "") == before
     }
 }
 

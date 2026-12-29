@@ -476,8 +476,15 @@ pub fn State.reload(mut s: edit.State, text: str) {
 fn State.wrap(mut s: edit.State, m: str) {
     let (a, b) = s.selection()
     if a.line != b.line { s.wrap_lines(m); return }
-    if a == b {
-        let (x, y) = s.doc.word_at(a)
+    let at = s.caret
+    let bare = a == b
+    if bare {
+        // At the end of bold text, the same key goes on without it.
+        if s.closes(a, m) { s.caret.col += m.len(); s.anchor = s.caret; s.doc.seal(); return }
+        let within: view str = s.doc.lines[a.line].text
+        // Between a pair with nothing in it yet, the pair goes away again.
+        let hollow = within[..a.col].ends_with(m) && within[a.col..].starts_with(m)
+        let (x, y) = if hollow { (a, a) } else { s.doc.word_at(a) }
         a = x
         b = if s.doc.slice(x, y).trim().is_empty() { x } else { y }
     }
@@ -495,7 +502,19 @@ fn State.wrap(mut s: edit.State, m: str) {
         s.anchor = edit.Pos { line: a.line, col: a.col + k }
     }
     s.caret = edit.Pos { line: a.line, col: s.anchor.col + inner.len() }
+    // Nothing was selected before, so nothing is now.
+    if bare { s.caret.col = s.anchor.col + (at.col - a.col); s.anchor = s.caret }
     s.doc.seal()
+}
+
+/// Whether `m` right after this place ends what another one before it began.
+fn State.closes(s: edit.State, p: edit.Pos, m: str) -> bool {
+    if !s.doc.lines[p.line].text[p.col..].starts_with(m) { return false }
+    let before = s.doc.lines[p.line].text[..p.col].clone()
+    if before.ends_with(m) { return false }
+    let pairs = before.split("**").len() - 1
+    let count = if m == "*" { before.split("*").len() - 1 - 2 * pairs } else { before.split(m).len() - 1 }
+    count % 2 == 1
 }
 
 /// What a new line after this one starts with, such as the next bullet or number.
@@ -837,7 +856,7 @@ fn State.press(mut s: edit.State, key: ui.KeyIn, m: ui.Mods, mut out: Vec<edit.A
                 return false
             }
             if !m.cmd { return false }
-            if ch == 'a' { s.anchor = edit.Pos {}; s.caret = s.doc.end(); return false }
+            if ch == 'a' { s.anchor = edit.Pos { line: s.body, col: 0 }; s.caret = s.doc.end(); return false }
             else if ch == 'c' || ch == 'x' {
                 if a == b {
                     out.push(.CopyLine(s.line_text()))
