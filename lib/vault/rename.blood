@@ -56,12 +56,48 @@ priv fn rewritten(after: Index, source: str, link: Link, change: MoveTarget, ang
     path
 }
 
+/// A board with the files on its cards where they are now. Everything else stays byte for byte.
+priv fn moved_cards(text: str, from: str, to: str) -> str {
+    let out = ""
+    let cursor: u64 = 0
+    let at: u64 = 0
+    while (try text.find_from("\"file\"", at)).ok() is .Some(key) {
+        at = key + 6
+        // The same letters inside a longer text are quoted there.
+        if key > 0 && text.byte(key - 1) == '\\' { continue }
+        let i = at
+        while i < text.len() && std.text.is_ascii_space(text.byte(i)) { i += 1 }
+        if i >= text.len() || text.byte(i) != ':' { continue }
+        i += 1
+        while i < text.len() && std.text.is_ascii_space(text.byte(i)) { i += 1 }
+        if i >= text.len() || text.byte(i) != '"' { continue }
+        let end = i + 1
+        while end < text.len() && text.byte(end) != '"' { end += if text.byte(end) == '\\' { 2 } else { 1 } }
+        if end >= text.len() { break }
+        at = end + 1
+        let old = std.json.decode<str>(text[i..at]) ?? continue
+        let new = moved_path(old, from, to)
+        if new == old { continue }
+        out.push(text[cursor..i])
+        out.push(std.json.encode(new))
+        cursor = at
+    }
+    out.push(text[cursor..])
+    out
+}
+
 priv struct Change { path: str, before: Document, after: str }
 
 priv fn plan_move(before: Index, after: Index, from: str, to: str) -> Vec<Change>
     needs { std.sys.Fs } fails { Error } {
     let result: Vec<Change> = []
     for file in before.entries {
+        if file.ext == "canvas" {
+            let doc = read(before.root, file.path)?
+            let after = moved_cards(doc.text, from, to)
+            if after != doc.text { result.push(Change { path: moved_path(file.path, from, to), before: move doc, after: move after }) }
+            continue
+        }
         if file.link_count == 0 { continue }
         let doc = read(before.root, file.path)?
         let parsed = Metadata {}

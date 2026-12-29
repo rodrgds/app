@@ -49,6 +49,23 @@ test "rename rewrites only resolved destination bytes, including moving folders 
     }
 }
 
+test "renaming a file or its folder moves it on every board, and nothing else there changes" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("rgo-app")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let root = t.path()
+        let board = "{ \"nodes\": [\n\t{\"type\":\"file\", \"file\" : \"notes/Ana \\\"A\\\" L.md\",\"x\":1},\n\t{\"type\":\"text\",\"text\":\"\\\"file\\\": \\\"notes/a\\\"\"},{\"file\":\"notes/b.md\"}]}"
+        let _ = create(root, "notes/Ana \"A\" L.md", "")?
+        let _ = create(root, "notes/b.md", "")?
+        let _ = create(root, "x.canvas", board)?
+        rename(root, "notes/Ana \"A\" L.md", "notes/Ana Silva.md")?
+        let once = board.replace("Ana \\\"A\\\" L.md", "Ana Silva.md")
+        assert read(root, "x.canvas")?.text == once
+        rename(root, "notes", "people")?
+        assert read(root, "x.canvas")?.text == once.replace("\"file\" : \"notes", "\"file\" : \"people").replace("{\"file\":\"notes", "{\"file\":\"people")
+    }
+}
+
 test "moving the linking note keeps Markdown destinations relative even with one matching filename" {
     provide { std.sys.Host } {
         let t = std.r#test.TempDir.with_prefix("rgo-app")?
