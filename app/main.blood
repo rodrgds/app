@@ -5,6 +5,8 @@ namespace app
 
 /// How often an idle app looks at what the system says about changed files.
 const IDLE_MS: u64 = 250
+/// Notes read per frame while starting.
+const SLICE: u64 = 64
 
 fn open(root: str) -> State needs { std.sys.Fs, std.sys.Clock } fails { vault.Error, std.sys.IoError } {
     let index = vault.list(root)?
@@ -34,6 +36,7 @@ pub fn main() -> u8 {
         defer r.close()
         r.set_fonts(look.faces())
         let frames: u64 = 0
+        let reading = true
         while r.next(mut s, shell, { _id, s, mut v => draw(s, mut v) }, { mut s, move m, mut cmds => on(mut s, move m, mut cmds) }) {
             if r.window(ui.app.MAIN) is .Some(info) {
                 let host = r.window_handle(ui.app.MAIN)
@@ -69,13 +72,18 @@ pub fn main() -> u8 {
                 .None if frames == 1 => match (try vault.native.Watcher.open(s.root)) { .Ok(w) => { s.watching = true; .Some(move w) }, .Err(_) => .None }
                 .None => .None
             }
-            // Links, tags and properties are read once the window is already up.
-            if frames == 2 {
+            // Links, tags and properties are read once the window is up, a slice per frame, so the
+            // first keystrokes never wait for them.
+            if frames >= 2 && reading {
                 r.set_idle_wait_ms(IDLE_MS)
-                vault.parse_all(mut s.index) catch { e => s.notice = why(e) }
-                s.load_place()
-                s.fit()
-                let _ = r.send(mut s, ui.app.MAIN, .Settle, { mut s, move m, mut cmds => on(mut s, move m, mut cmds) })
+                reading = !(vault.parse_some(mut s.index, SLICE) catch { e => { s.notice = why(e); true } })
+                if !reading {
+                    s.load_place()
+                    s.fit()
+                    let _ = r.send(mut s, ui.app.MAIN, .Settle, { mut s, move m, mut cmds => on(mut s, move m, mut cmds) })
+                    if !shot.is_empty() { std.sys.Stdio.eprintln("read ${std.time.wall_ns() / 1000000}") }
+                    r.invalidate_all()
+                }
                 r.wake_now()
             }
             if s.find.pending { let _ = find.more(mut s.find, s.index); r.invalidate_all(); r.wake_now() }
