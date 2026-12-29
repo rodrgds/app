@@ -1,0 +1,339 @@
+namespace sync
+
+/// A server that follows the rules of web/server/files.blood in memory. Pictures are text here too.
+shareable service Far {
+    fn put(path: str, text: str, time: i64)
+    fn drop(path: str)
+    fn text(path: str) -> str
+    fn paths() -> str
+    /// The connection breaks after this many changes.
+    fn down(after: u64)
+    /// The next few notes can't be fetched.
+    fn deaf(times: u64)
+    fn log() -> Vec<str>
+}
+
+struct There { files: Map<str, str> = Map.new(), times: Map<str, i64> = Map.new(), log: Vec<str> = [], left: u64 = 1000, deaf: u64 = 0 }
+
+/// Listed without a version, as the server does with a file it can't read.
+const UNREADABLE: str = "unreadable"
+
+fn version_of(text: str) -> str { vault.Version.of(text).hex() }
+
+fn row(t: There, path: str) -> Row {
+    let text = t.files.lookup(path) ?? ""
+    Row { path: path.clone(), time: t.times.lookup(path) ?? 0, version: if text == UNREADABLE { "" } else { version_of(text) }, text }
+}
+
+fn listed(t: There, paths: Vec<str>) -> Vec<Row> {
+    let out: Vec<Row> = []
+    for path in t.files.keys() { if paths.is_empty() || paths.contains(path) { out.push(row(t, path)) } }
+    out
+}
+
+fn applied(mut t: There, c: Change) -> bool fails { Error } {
+    if t.left == 0 { fail .Offline }
+    t.left -= 1
+    t.log.push("${c.op} ${c.path}")
+    let old = t.files.lookup(c.path)
+    if (if old is .Some(text) { version_of(text) } else { "" }) != c.version { return false }
+    let _ = t.files.remove(c.path)
+    let _ = t.times.remove(c.path)
+    if c.op == "rename" { t.files.insert(c.to.clone(), old ?? "") }
+    if c.op == "create" || c.op == "write" { t.files.insert(c.path.clone(), c.text.clone()) }
+    if c.op == "upload" {
+        let bytes = std.enc.base64_decode_vec(std.bytes.of_str(c.text).view_of(), .Standard) ?? []
+        let text = std.text.from_utf8_slice(bytes.view_of()) ?? ""
+        t.files.insert(c.path.clone(), text.clone())
+    }
+    true
+}
+
+fn close(move all: std.sync.Mutex<There>) { let _ = std.sync.Mutex.into_inner(move all) }
+
+layer Fake: Remote, Far {
+    let all: std.sync.Mutex<There> = std.sync.Mutex.new(There {})
+    defer close(move all)
+
+    fn put(path: str, text: str, time: i64) { all.with { mut t => t.files.insert(path.clone(), text.clone()); t.times.insert(path.clone(), time) } }
+    fn drop(path: str) { all.with { mut t => let _ = t.files.remove(path) } }
+    fn text(path: str) -> str { all.with { mut t => t.files.lookup(path) ?? "-" } }
+    fn paths() -> str {
+        let keys = all.with { mut t => t.files.keys() }
+        keys.sort()
+        std.text.join(keys, " ")
+    }
+    fn down(after: u64) { all.with { mut t => t.left = after } }
+    fn deaf(times: u64) { all.with { mut t => t.deaf = times } }
+    fn log() -> Vec<str> { all.with { mut t => std.mem.take(mut t.log) } }
+    fn list(paths: Vec<str>) -> Vec<Row> fails { Error } { all.with { mut t => listed(t, paths) } }
+    fn note(path: str) -> Option<Row> fails { Error } {
+        let lost = all.with { mut t => let n = t.deaf; t.deaf = n.saturating_sub(1); n > 0 }
+        if lost { fail .Offline }
+        all.with { mut t => if t.files.contains(path) { Option.Some(row(t, path)) } else { Option.None } }
+    }
+    fn picture(path: str) -> Vec<u8> fails { Error } { std.bytes.of_str(all.with { mut t => t.files.lookup(path) ?? "" }) }
+    fn change(c: Change) -> bool fails { Error } {
+        let done = all.with { mut t => try applied(mut t, c) }
+        done?
+    }
+    fn wait(cursor: str) -> News fails { Error } { News { cursor: cursor.clone(), paths: [] } }
+}
+
+fn begin(dir: str) -> Engine needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("$dir/vault")?
+    Engine.open(Config { root: "$dir/vault", dir: "$dir/state" })
+}
+
+fn edit(e: Engine, path: str, text: str) needs { std.sys.Fs } fails { vault.Error } {
+    let doc = vault.read(e.c.root, path) catch { _ => { let _ = vault.create(e.c.root, path, text)?; return } }
+    let _ = vault.write(e.c.root, path, text, doc.version)?
+}
+
+fn here(e: Engine, path: str) -> str needs { std.sys.Fs } { vault.read_text(e.c.root, path) catch { _ => "-" } }
+
+fn everything(mut e: Engine) needs { std.sys.Fs, Remote } fails { Error } { e.look_at([""]); e.pass()? }
+
+const FUTURE: i64 = 9_000_000_000_000
+
+test "edits, new notes, deletions and moves reach the other side" {
+    provide { std.sys.Host, Fake } {
+        let t = std.r#test.TempDir.with_prefix("sync")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let e = begin(t.path())?
+        edit(e, "mine.md", "mine")?
+        Far.put("notes/theirs.md", "theirs", 1)
+        Far.put("a.png", "\x01\x02", 1)
+        e.pass()?
+        assert Far.text("mine.md") == "mine"
+        assert here(e, "notes/theirs.md") == "theirs"
+        assert here(e, "a.png") == "\x01\x02"
+        let _ = Far.log()
+
+        // Nothing changed, so nothing is sent, also after starting again.
+        e.save()
+        let again = Engine.open(e.c)
+        everything(mut again)?
+        assert Far.log().is_empty()
+
+        edit(e, "mine.md", "mine 2")?
+        Far.put("notes/theirs.md", "theirs 2", 1)
+        e.look_at(["notes/theirs.md"])
+        e.pass()?
+        assert Far.text("mine.md") == "mine 2" && here(e, "notes/theirs.md") == "theirs 2"
+        assert Far.log() == ["write mine.md"]
+
+        vault.trash(e.c.root, "mine.md")?
+        Far.drop("notes/theirs.md")
+        everything(mut e)?
+        assert Far.paths() == "a.png"
+        assert here(e, "notes/theirs.md") == "-" && here(e, ".trash/theirs.md") == "theirs 2"
+        assert !(std.sys.Fs.exists("${e.c.root}/notes")?)
+
+        // A move is one request there and no download here.
+        let _ = Far.log()
+        vault.make_folder(e.c.root, "img")?
+        vault.move_file(e.c.root, "a.png", .Some("img/b.png"), vault.Version.of("\x01\x02").hex(), 100)?
+        e.pass()?
+        assert Far.log() == ["rename a.png"] && Far.paths() == "img/b.png"
+        Far.drop("img/b.png")
+        Far.put("pictures/c.png", "\x01\x02", 1)
+        everything(mut e)?
+        assert here(e, "pictures/c.png") == "\x01\x02" && here(e, "img/b.png") == "-" && here(e, ".trash/b.png") == "-"
+        assert e.told().is_empty()
+    }
+}
+
+test "edits on both sides are combined, and the same line keeps both versions" {
+    provide { std.sys.Host, Fake } {
+        let t = std.r#test.TempDir.with_prefix("sync")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let e = begin(t.path())?
+        Far.put("n/a.md", "1\n2\n3\n", 1)
+        e.pass()?
+        edit(e, "n/a.md", "one\n2\n3\n")?
+        Far.put("n/a.md", "1\n2\nthree\n", 1)
+        everything(mut e)?
+        assert here(e, "n/a.md") == "one\n2\nthree\n" && Far.text("n/a.md") == "one\n2\nthree\n"
+        assert e.told().is_empty()
+
+        // This computer's edit is the later one, then the other's.
+        edit(e, "n/a.md", "mine")?
+        Far.put("n/a.md", "theirs", 1)
+        everything(mut e)?
+        assert here(e, "n/a.md") == "mine" && Far.text("n/a.md") == "mine"
+        assert here(e, "n/a (other version).md") == "theirs" && Far.text("n/a (other version).md") == "theirs"
+        assert e.told().len() == 1
+        edit(e, "n/a.md", "mine 2")?
+        Far.put("n/a.md", "theirs 2", FUTURE)
+        everything(mut e)?
+        assert here(e, "n/a.md") == "theirs 2" && Far.text("n/a.md") == "theirs 2"
+        assert here(e, "n/a (other version) 1.md") == "mine 2"
+
+        // A deletion never wins over an edit.
+        edit(e, "n/a.md", "kept")?
+        Far.drop("n/a.md")
+        everything(mut e)?
+        assert Far.text("n/a.md") == "kept"
+        vault.trash(e.c.root, "n/a.md")?
+        Far.put("n/a.md", "kept too", 1)
+        everything(mut e)?
+        assert here(e, "n/a.md") == "kept too"
+    }
+}
+
+test "files that differ the first time are both kept, and the website never shows one twice" {
+    provide { std.sys.Host, Fake } {
+        let t = std.r#test.TempDir.with_prefix("sync")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let e = begin(t.path())?
+        edit(e, "same.md", "same")?
+        Far.put("same.md", "same", 1)
+        edit(e, "site/posts/p.md", "mine")?
+        Far.put("site/posts/p.md", "theirs", FUTURE)
+        edit(e, "site/x.json", "[1]")?
+        Far.put("site/x.json", "[2]", FUTURE)
+        e.pass()?
+        assert here(e, "site/posts/p.md") == "theirs" && here(e, "notes/p (other version).md") == "mine"
+        assert here(e, "site/x.json") == "[2]" && here(e, ".trash/x.json.md") == "[1]"
+        assert Far.paths() == "notes/p (other version).md same.md site/posts/p.md site/x.json"
+        assert !Far.log().contains("write same.md")
+    }
+}
+
+test "a dropped connection loses nothing and the rest follows later" {
+    provide { std.sys.Host, Fake } {
+        let t = std.r#test.TempDir.with_prefix("sync")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let e = begin(t.path())?
+        for name in ["a", "b", "c"] { edit(e, "$name.md", name)? }
+        Far.down(1)
+        assert (try e.pass()) == .Err(.Offline)
+        assert Far.paths().len() == 4
+        e.save()
+        let next = Engine.open(e.c)
+        Far.down(100)
+        next.pass()?
+        assert Far.paths() == "a.md b.md c.md"
+        assert next.told().is_empty()
+    }
+}
+
+test "a vanished folder or an empty server deletes nothing" {
+    provide { std.sys.Host, Fake } {
+        let t = std.r#test.TempDir.with_prefix("sync")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let e = begin(t.path())?
+        for i in 0..30 { edit(e, "$i.md", "note $i")? }
+        e.pass()?
+        for i in 0..30 { Far.drop("$i.md") }
+        everything(mut e)?
+        assert here(e, "7.md") == "note 7" && e.told().len() == 1
+        for i in 0..30 { Far.put("$i.md", "note $i", 1) }
+        for i in 0..30 { vault.trash(e.c.root, "$i.md")? }
+        everything(mut e)?
+        assert Far.text("7.md") == "note 7" && e.told().len() == 1
+    }
+}
+
+test "a file the server won't take is reported once and leaves the others alone" {
+    provide { std.sys.Host, Fake } {
+        let t = std.r#test.TempDir.with_prefix("sync")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let e = begin(t.path())?
+        let _ = vault.create_bytes(e.c.root, "broken.md", std.bytes.of_str("a").view_of())?
+        let raw: Vec<u8> = [255, 254]
+        let _ = vault.create_bytes(e.c.root, "bad.md", raw.view_of())?
+        e.pass()?
+        assert Far.paths() == "broken.md" && e.told().len() == 1
+        e.pass()?
+        assert e.told().is_empty()
+    }
+}
+
+test "a move there survives a connection that drops before it is made here" {
+    provide { std.sys.Host, Fake } {
+        let t = std.r#test.TempDir.with_prefix("sync")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let e = begin(t.path())?
+        Far.put("other.md", "1", 1)
+        Far.put("old.md", "moved", 1)
+        e.pass()?
+        Far.drop("old.md")
+        Far.put("new.md", "moved", 1)
+        Far.put("other.md", "2", 1)
+        e.look_at(["old.md", "new.md", "other.md"])
+        Far.deaf(1)
+        assert (try e.pass(false)) is .Err(.Offline)
+        e.pass(false)?
+        assert here(e, "new.md") == "moved" && here(e, "old.md") == "-" && here(e, "other.md") == "2"
+        assert here(e, ".trash/old.md") == "-"
+    }
+}
+
+test "a conflict leaves one copy however often sending fails, and it is sent in the same pass" {
+    provide { std.sys.Host, Fake } {
+        let t = std.r#test.TempDir.with_prefix("sync")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let e = begin(t.path())?
+        Far.put("a.md", "1", 1)
+        e.pass()?
+        edit(e, "a.md", "mine")?
+        Far.put("a.md", "theirs", 1)
+        e.look_at(["a.md"])
+        Far.down(0)
+        for _ in 0..3 { assert (try e.pass()) is .Err(.Offline) }
+        Far.down(100)
+        e.pass()?
+        assert Far.paths() == "a (other version).md a.md" && Far.text("a.md") == "mine"
+
+        // News alone also carries an edit that nobody announced yet, with its copy.
+        edit(e, "a.md", "mine 2")?
+        Far.put("a.md", "theirs 2", FUTURE)
+        e.look_at(["a.md"])
+        e.pass(false)?
+        assert Far.text("a (other version) 1.md") == "mine 2" && e.settled()
+    }
+}
+
+test "a file the server can't read is left alone, not deleted" {
+    provide { std.sys.Host, Fake } {
+        let t = std.r#test.TempDir.with_prefix("sync")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let e = begin(t.path())?
+        Far.put("a.md", "1", 1)
+        e.pass()?
+        Far.put("a.md", UNREADABLE, 1)
+        Far.put("b.md", UNREADABLE, 1)
+        everything(mut e)?
+        assert here(e, "a.md") == "1" && here(e, "b.md") == "-" && e.settled()
+    }
+}
+
+test "names that differ only in capitals neither loop nor undo a rename" {
+    provide { std.sys.Host, Fake } {
+        let t = std.r#test.TempDir.with_prefix("sync")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let e = begin(t.path())?
+        Far.put("Dir/a.md", "a", 1)
+        Far.put("Dir/b.md", "b", 1)
+        Far.put("Note.md", "1", 1)
+        e.pass()?
+        if !(std.sys.Fs.exists("${e.c.root}/note.md")?) { return }
+        for name in ["a", "b"] { Far.drop("Dir/$name.md"); Far.put("dir/$name.md", name, 1) }
+        Far.drop("Note.md")
+        Far.put("note.md", "2", 1)
+        let _ = Far.log()
+        everything(mut e)?
+        everything(mut e)?
+        assert Far.log().is_empty() && Far.paths() == "dir/a.md dir/b.md note.md"
+        let names = vault.list(e.c.root)?.entries.map { f => f.path.clone() }
+        assert names == ["dir/a.md", "dir/b.md", "note.md"]
+        assert here(e, "note.md") == "2" && e.told().is_empty()
+
+        // Two notes there can only be one here.
+        Far.put("NOTE.md", "3", 1)
+        everything(mut e)?
+        assert e.settled() && e.told().len() == 1 && here(e, "note.md") == "2"
+    }
+}

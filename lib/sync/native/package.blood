@@ -1,0 +1,7 @@
+Package {
+    name: "sync.native"
+    deps: [
+        Dep { name: "sync", source: .Path { path: ".." } }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+}

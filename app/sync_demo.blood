@@ -1,78 +1,47 @@
-/// tools/pkg app run app.sync_demo.main -- DATABASE_URL ABSOLUTE_FOLDER [plan|apply] [USER]
+/// Sync a folder without a window, to try the engine out on a copy:
+/// tools/pkg app run app.sync_demo.main -- http://127.0.0.1:8787 VAULT STATE [SECONDS]
+/// With only a URL it asks what the server has, ten times, and changes nothing.
 namespace app.sync_demo
 
-// Conservative demo guard for standard vaults. Do not inspect Obsidian's
-// configuration. A plain folder without .obsidian can be used for testing.
-priv layer Desktop: sync.Guard needs { std.sys.Fs, std.sys.Process } {
-    fn obsidian_open(root: str) -> bool {
-        let cmd = std.sys.command("/usr/bin/pgrep")
-        cmd.args = ["-ix", "Obsidian"]
-        cmd.timeout_ns = 2000000000
-        let result = std.sys.Process.run_status(cmd) ?? return true
-        if result.status is .Code { code: 1 } { return false }
-        if !(result.status is .Code { code: 0 }) { return true }
-        if (try vault.read(root, ".obsidian")) is .Err(.Io(e)) && e.kind is .NotFound { return false }
-        true
-    }
-}
-
-priv fn label(kind: sync.Kind) -> str {
-    match kind {
-        .Pull => "Download", .Push => "Upload", .Trash => "Move to trash",
-        .Delete => "Delete remotely", .Merge => "Merge", .Conflict => "Keep both",
-        .RestoreLocal => "Restore locally", .RestoreRemote => "Restore remotely",
-        .KeepDeleted => "Keep remote file"
-    }
-}
-
-priv fn restricted(path: str) -> bool {
-    std.text.lower(path).split("/").contains("2ndbrain")
-}
-
-priv fn password(user: str) -> str needs { std.sys.Stdio, std.sys.Tty } fails { std.sys.IoError, std.Malformed } {
-    if user == "" { return "" }
-    let bytes = std.sys.Tty.prompt_no_echo("Database password  ", 4096)?
-    defer bytes.zeroize()
-    bytes.to_str()?
-}
-
-pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
-    provide { std.sys.Host, Desktop } {
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, http.DnsLookup, sync.Hub.Live } {
         let args = std.os.args()
-        let mode = args.get(2) ?? "plan"
-        if args.len() < 2 || args.len() > 4 || (mode != "plan" && mode != "apply") {
-            std.sys.Stdio.eprintln("Usage  sync_demo DATABASE_URL ABSOLUTE_FOLDER [plan|apply] [USER]")
-            return 2
-        }
-        let home = std.sys.Env.var("HOME") ?? return 2
-        if !args[1].starts_with("/") || restricted(args[1]) {
-            std.sys.Stdio.eprintln("Refusing protected or relative folder")
-            return 2
-        }
-        let root = std.path.resolve(args[1])?
-        if restricted(root) || root == home || home.starts_with("$root/") || root == "/" {
-            std.sys.Stdio.eprintln("Refusing protected folder")
-            return 2
-        }
-        let user = args.get(3) ?? ""
-        let secret = password(user)?
-        defer std.text.zeroize(mut secret)
-        let apply = mode == "apply"
-        let config = sync.Config { root, database: args[0].clone(), home, enabled: apply }
-        provide { sync.Curl(user, secret) } {
-            let report = sync.run(config, if apply { .Apply } else { .Plan }) catch {
-                err => { std.sys.Stdio.eprintln("Sync stopped  ${sync.message(err)}"); return 1 }
+        if args.len() == 1 {
+            let net = http.ClientFetchConfig { allow_private_ips: true, allow_http: true }
+            provide { http.ClientFetch(net), sync.native.Server(args[0]) } {
+                for _ in 0..10 {
+                    let at = std.sys.Clock.now()
+                    let n = (sync.Remote.list([]) catch { _ => [] }).len()
+                    std.sys.Stdio.eprintln("$n files, ${(std.sys.Clock.now() - at) / 1000} us")
+                }
             }
-            for item in report.actions {
-                let extra = if item.copy == "" { "" } else { " → ${item.copy}" }
-                std.sys.Stdio.write_out("${label(item.kind)}  ${item.path}$extra\n")?
-            }
-            if !report.skipped.is_empty() {
-                std.sys.Stdio.write_out("Skipped ${report.skipped.len()} unsupported entries\n")?
-            }
-            if report.blocked { std.sys.Stdio.eprintln("Too many changes to apply"); return 1 }
-            std.sys.Stdio.write_out("$mode  ${report.actions.len()} actions, ${report.conflicts} conflicts\n")?
-            0
+            return 0
         }
+        if args.len() < 3 { std.sys.Stdio.eprintln("Usage  sync_demo URL VAULT STATE [SECONDS]"); return 2 }
+        let server = args[0].clone()
+        let c = sync.Config { root: args[1].clone(), dir: args[2].clone() }
+        let ticks = (if args.len() > 3 { std.num.parse_u64(args[3]) ?? 10 } else { 10 }) * 20
+        let net = http.ClientFetchConfig { allow_private_ips: true, allow_http: server.starts_with("http://127.0.0.1:") }
+        let watcher: Option<vault.native.Watcher> = (try vault.native.Watcher.open(c.root)).ok()
+        scope {
+            let ear = fork { provide { http.ClientFetch(net), sync.native.Server(server) } { sync.listen() } }
+            let hand = fork { provide { http.ClientFetch(net), sync.native.Server(server) } { sync.work(c) } }
+            for _ in 0..ticks {
+                std.tasks.sleep(std.time.millis(50)) catch { _ => break }
+                watcher = match move watcher {
+                    .Some(w) => match (try w.poll()) {
+                        .Ok(paths) => { if !paths.is_empty() { sync.Hub.changed() }; .Some(move w) }
+                        .Err(_) => { w.close(); .None }
+                    }
+                    .None => .None
+                }
+                for line in sync.Hub.told() { std.sys.Stdio.eprintln(line) }
+            }
+            sync.Hub.finish(2000)
+            std.tasks.Task.cancel(move ear)
+            std.tasks.Task.cancel(move hand)
+        }
+        if move watcher is .Some(w) { w.close() }
+        0
     }
 }

@@ -1,0 +1,54 @@
+/// Keeps a vault in step with the copy that app.rgo.pt serves, by the same requests the web app makes.
+/// Files stay the only source of truth: nothing here is open while a note is edited, and every write
+/// on either side names the version it replaces.
+namespace sync
+
+@derive(Show, Eq)
+pub enum Error {
+    /// The server can't be reached. Everything is kept and tried again.
+    Offline
+    /// This one file can't be synced, with the reason.
+    Refused(str)
+    Storage(vault.Error)
+}
+
+/// One file on the server. `text` is empty unless it was asked for.
+@derive(std.Json)
+pub struct Row { pub path: str, pub size: u64 = 0, pub time: i64 = 0, pub stamp: str = "", pub version: str = "", pub text: str = "" }
+
+/// `op` is create, write, rename, trash or upload (`text` is then base64). `version` is what the
+/// server should still have.
+@derive(std.Json)
+pub struct Change { pub op: str, pub path: str, pub version: str = "", pub text: str = "", pub to: str = "" }
+
+/// What changed after a cursor. An empty path stands for everything.
+pub struct News { pub cursor: str, pub paths: Vec<str> }
+
+pub shareable service Remote {
+    /// The files at these paths, or all of them for none, without their text.
+    fn list(paths: Vec<str>) -> Vec<Row> fails { Error }
+    /// One note with its text. None when it is gone.
+    fn note(path: str) -> Option<Row> fails { Error }
+    fn picture(path: str) -> Vec<u8> fails { Error }
+    /// False when the server's file is no longer the expected version.
+    fn change(c: Change) -> bool fails { Error }
+    /// Returns once something changed, or after a while with nothing.
+    fn wait(cursor: str) -> News fails { Error }
+}
+
+/// The server looks at this many paths at a time.
+const BATCH: u64 = 64
+/// The largest note and picture the server takes.
+const MAX_NOTE: u64 = 2 * 1024 * 1024
+const MAX_UPLOAD: u64 = 2_900_000
+const MAX_FILE: u64 = 16 * 1024 * 1024
+
+fn kind_of(path: str) -> str { std.text.lower(std.path.extension(path) ?? "") }
+
+fn is_text(path: str) -> bool { vault.is_note(kind_of(path)) }
+
+/// Whether both sides carry this file.
+fn carried(path: str) -> bool {
+    let ext = kind_of(path)
+    (vault.is_note(ext) || vault.is_picture(ext)) && path.len() <= 1024 && vault.visible(path) && !path.contains("\n") && !path.contains("\r")
+}

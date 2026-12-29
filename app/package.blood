@@ -24,6 +24,8 @@ Package {
         Dep { name: "side", source: .Path { path: "../lib/side" } }
         Dep { name: "board", source: .Path { path: "../lib/board" } }
         Dep { name: "sync", source: .Path { path: "../lib/sync" } }
+        Dep { name: "sync.native", source: .Path { path: "../lib/sync/native" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "site", source: .Path { path: "../lib/site" } }
         Dep { name: "mac", source: .Path { path: "../lib/mac" }, allow_ffi: true }
         Dep { name: "objc", source: .Blood, allow_ffi: true }

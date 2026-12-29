@@ -80,7 +80,7 @@ To use your own, put its path in `~/Library/Application Support/rgo-app/config.j
 
 `app` holds the window, tabs and shortcuts. Each feature is its own package in `lib`, with plain state, messages and a `draw` function.
 
-[How the code is organized](AGENTS.md) · [What each view is for](docs/views.md) · [Speed and memory](docs/performance.md) · [Sync, still experimental](lib/sync/README.md) · [Ideas for later](docs/roadmap.md)
+[How the code is organized](AGENTS.md) · [What each view is for](docs/views.md) · [Speed and memory](docs/performance.md) · [How sync works](lib/sync/README.md) · [Ideas for later](docs/roadmap.md)
 
 ## Credits
 
@@ -88,6 +88,6 @@ To use your own, put its path in `~/Library/Application Support/rgo-app/config.j
 - [Flexoki](https://stephango.com/flexoki) by Steph Ango gives the colors, [Geist Serif](https://github.com/vercel/geist-font) by Vercel the type and [Lucide](https://lucide.dev) the icons.
 - [Obsidian](https://obsidian.md) is where the workflow comes from. My [Obsidian setup](https://github.com/rodrgds/obsidian-setup) is the plugin version of it.
 - [Mermaid](https://mermaid.js.org) defines the diagram syntax, and [Pele](https://pele.run) set the bar for how they should look.
-- [Self-hosted LiveSync](https://github.com/vrtmrz/obsidian-livesync) by vrtmrz is the sync format the app can read.
+- [Self-hosted LiveSync](https://github.com/vrtmrz/obsidian-livesync) by vrtmrz carries the same vault to Obsidian on my phone.
 
 The code is [MIT](LICENSE). Geist is under the [SIL Open Font License](assets/fonts/LICENSE-geist.txt) and Lucide under the [ISC license](lib/look/LUCIDE-LICENSE).

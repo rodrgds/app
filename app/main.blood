@@ -13,6 +13,8 @@ fn State.read_slice(mut s: State) -> bool needs { std.sys.Fs, std.sys.Clock } {
     }
 }
 
+const BEHIND: str = "The sync server can’t be reached. Your edits are saved here and will sync later."
+
 fn open(root: str) -> State needs { std.sys.Fs, std.sys.Clock } fails { vault.Error, std.sys.IoError } {
     let keep = grid.properties()
     for key in find.properties() { keep.push(key.clone()) }
@@ -24,10 +26,12 @@ fn open(root: str) -> State needs { std.sys.Fs, std.sys.Clock } fails { vault.Er
 }
 
 pub fn main() -> u8 {
-    provide { ui.WindowHost, std.sys.Host, std.os.Libc, ui.desktop.Host.Live, Chooser.Native, mac.Sys, objc.MainQueueSys, objc.Runtime, Thumbnails.Native } {
+    provide { ui.WindowHost, std.sys.Host, std.os.Libc, ui.desktop.Host.Live, Chooser.Native, mac.Sys, objc.MainQueueSys, objc.Runtime, Thumbnails.Native, std.tasks.PoolTasks, http.DnsLookup, sync.Hub.Live } {
         let args = std.os.args()
         let dir = if args.is_empty() { home() } else { "" }
         let settings = setup(if dir.is_empty() { home() } else { dir.clone() })
+        // Another vault is only synced when asked, so opening one can't mix it with the real one.
+        let server = if args.is_empty() { settings.sync.clone() } else { std.sys.Env.var("RGO_SYNC") ?? "" }
         let root = if args.is_empty() { settings.vault.clone() } else { args[0].clone() }
         if root.is_empty() { std.sys.Stdio.eprintln("Put {\"vault\": \"/path/to/vault\"} in $dir/config.json"); return 2 }
         // Start before listing so an edit during startup cannot slip between the two.
@@ -56,12 +60,21 @@ pub fn main() -> u8 {
 
         mac.keep_own_session()
         mac.listen_for_links()
+        let state = if dir.is_empty() { std.sys.Env.var("RGO_STATE") ?? "" } else { "$dir/sync" }
+        let synced = !server.is_empty() && !state.is_empty()
+        // The server is on the private network, so its address is a private one.
+        let net = http.ClientFetchConfig { allow_private_ips: true, allow_http: server.starts_with("http://127.0.0.1:") }
+        scope {
+        let ear = fork { if synced { provide { http.ClientFetch(net), sync.native.Server(server) } { sync.listen() } } }
+        let hand = fork { if synced { provide { http.ClientFetch(net), sync.native.Server(server) } { sync.work(sync.Config { root: root.clone(), dir: state.clone() }) } } }
         let pane = Pane.new(settings.preview)
         defer pane.close()
         let r = ui.app.Runner.open<ui.app.Main, Msg>()
         defer r.close()
         r.set_fonts(look.faces())
         let frames: u64 = 0
+        let late: u64 = 0
+        let asked: u64 = 0
         let reading = true
         while r.next(mut s, shell, { _id, s, mut v => draw(s, mut v) }, { mut s, move m, mut cmds => on(mut s, move m, mut cmds) }) {
             if r.window(ui.app.MAIN) is .Some(info) {
@@ -81,6 +94,7 @@ pub fn main() -> u8 {
                 if info.focused != s.focused {
                     s.focused = info.focused
                     if s.focused {
+                        sync.Hub.focused()
                         s.restart_blink()
                         s.schedule_day()
                         if !s.watching { s.refresh() }
@@ -112,13 +126,23 @@ pub fn main() -> u8 {
                     s.refresh()
                     r.invalidate_all()
                 }
-                if !paths.is_empty() { s.sync(paths); r.invalidate_all() }
+                if !paths.is_empty() { sync.Hub.changed(); s.sync(paths); r.invalidate_all() }
             }
+            // Nothing reports a change without a watcher, so ask now and then while in use.
+            if !s.watching && std.sys.Clock.now() - asked > 10_000_000_000 { asked = std.sys.Clock.now(); sync.Hub.changed() }
+            let news = sync.Hub.told()
+            if !news.is_empty() { s.notice = std.text.join(news, " "); r.invalidate_all() }
+            // A short gap in the connection is nobody's concern. Edits that stay behind are.
+            if !sync.Hub.waiting() {
+                late = 0
+                if s.notice == BEHIND { s.notice = ""; r.invalidate_all() }
+            } else if late == 0 { late = std.sys.Clock.now() }
+            else if std.sys.Clock.now() - late > 60_000_000_000 && s.notice.is_empty() { s.notice = BEHIND; r.invalidate_all(); late = std.u64.MAX }
             watcher = match move watcher {
                 .Some(w) => {
                     match (try w.poll()) {
                         .Ok(paths) => {
-                            if !paths.is_empty() { s.sync(paths); r.invalidate_all() }
+                            if !paths.is_empty() { sync.Hub.changed(); s.sync(paths); r.invalidate_all() }
                             .Some(move w)
                         }
                         // Without a watcher the app looks for changes itself, on focus and on a timer.
@@ -173,6 +197,10 @@ pub fn main() -> u8 {
         }
         let _ = s.save_all()
         if !dir.is_empty() { s.remember(dir) }
+        if synced { sync.Hub.finish(2000) }
+        std.tasks.Task.cancel(move ear)
+        std.tasks.Task.cancel(move hand)
+        }
         0
     }
 }

@@ -35,7 +35,7 @@ What each view is for is in `docs/views.md`. Read it before touching any UI.
 | `site` | writing, checking and publishing the website in `site/` |
 | `form` | typed forms over a note's properties |
 | `mac` | the web view and `rgo-app://` links (macOS only) |
-| `sync` | LiveSync-compatible CouchDB replication |
+| `sync` | Keeps the vault in step with the web version's copy while the app is open; `sync.native` is its HTTPS half |
 
 A package with UI always has the same four pieces, so a new feature is a new package plus one
 registration in `app/features.blood`:

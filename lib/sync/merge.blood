@@ -1,7 +1,7 @@
 namespace sync
 
 // Keep line endings, including an unterminated final line.
-priv fn lines(text: str) -> Vec<str> {
+fn lines(text: str) -> Vec<str> {
     let result: Vec<str> = []
     let start: u64 = 0
     while start < text.len() {
@@ -12,11 +12,11 @@ priv fn lines(text: str) -> Vec<str> {
     result
 }
 
-priv struct Change { priv start: u64, priv stop: u64, priv text: str }
+struct Edit { start: u64, stop: u64, text: str }
 
 // LCS over just the changed region. Fall back to a single replacement
 // for large edits to bound memory and prefer a conflict over a guess.
-priv fn edits(base: Vec<str>, side: Vec<str>) -> Vec<Change> {
+fn edits(base: Vec<str>, side: Vec<str>) -> Vec<Edit> {
     let lo: u64 = 0
     let a = base.len()
     let b = side.len()
@@ -25,7 +25,7 @@ priv fn edits(base: Vec<str>, side: Vec<str>) -> Vec<Change> {
     let width = b - lo + 1
     let cells = (a - lo + 1) * width
     if cells > 1000000 {
-        return [Change { start: lo, stop: a, text: std.text.join(side.slice(lo, b), "") }]
+        return [Edit { start: lo, stop: a, text: std.text.join(side.slice(lo, b), "") }]
     }
     let lengths = Vec.filled<u64>(cells, 0)
     let i = a
@@ -39,7 +39,7 @@ priv fn edits(base: Vec<str>, side: Vec<str>) -> Vec<Change> {
                 else { std.num.max(lengths[k + 1], lengths[k + width]) }
         }
     }
-    let out: Vec<Change> = []
+    let out: Vec<Edit> = []
     i = lo
     let j = lo
     while i < a || j < b {
@@ -54,12 +54,12 @@ priv fn edits(base: Vec<str>, side: Vec<str>) -> Vec<Change> {
                 j += 1
             } else { i += 1 }
         }
-        out.push(Change { start, stop: i, text: move text })
+        out.push(Edit { start, stop: i, text: move text })
     }
     out
 }
 
-priv fn merge(ancestor: str, local: str, remote: str) -> Option<str> {
+fn merge(ancestor: str, local: str, remote: str) -> Option<str> {
     let base = lines(ancestor)
     let changes = edits(base, lines(local))
     changes.append_move(edits(base, lines(remote)))

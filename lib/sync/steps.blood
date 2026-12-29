@@ -1,0 +1,190 @@
+namespace sync
+
+/// A file's content on the server, or None if it is no longer the version that was listed.
+fn fetch(path: str, version: str) -> Option<Vec<u8>> needs { Remote } fails { Error } {
+    if is_text(path) {
+        let row = Remote.note(path)?
+        let .Some(r) = row else { return .None }
+        if r.version != version || vault.Version.of(r.text).hex() != version { return .None }
+        return .Some(std.bytes.of_str(r.text))
+    }
+    let bytes = Remote.picture(path)?
+    if std.enc.hex_32(std.hash.blake3(bytes.view_of())) == version { .Some(move bytes) } else { .None }
+}
+
+fn text_of(path: str, bytes: Vec<u8>) -> Option<str> {
+    if !is_text(path) { return .None }
+    let text = std.text.from_utf8_slice(bytes.view_of()) catch { _ => return .None }
+    .Some(text.clone())
+}
+
+/// Carry out one step. False when either side changed since it was looked at.
+fn Engine.take(mut e: Engine, s: Step, here: Option<Known>, there: Option<Row>, moved: Option<Known>) -> bool needs { std.sys.Fs, Remote } fails { Error } {
+    match s.kind {
+        .Same => {
+            if s.here.is_empty() { e.forget(s.path); return true }
+            let k = here ?? Known { version: s.here.clone() }
+            if !is_text(s.path) { e.agree(s.path, k, .None); return true }
+            let doc = vault.read_bounded(e.c.root, s.path, MAX_FILE) catch { x => fail local(x) }
+            if doc.version.hex() != s.here { return false }
+            e.agree(s.path, k, .Some(doc.text))
+            true
+        }
+        .Pull => {
+            let .Some(bytes) = fetch(s.path, s.there)? else { return false }
+            if !e.put(s.path, s.here, bytes)? { return false }
+            e.agree(s.path, Known { version: s.there.clone() }, text_of(s.path, bytes))
+            true
+        }
+        .Push => e.push(s, here ?? Known { version: "" })?
+        .TrashHere => {
+            vault.move_file(e.c.root, s.path, .None, s.here, MAX_FILE) catch { x => if !missing(x) { fail local(x) } }
+            e.sweep(s.path)
+            e.forget(s.path)
+            true
+        }
+        .TrashThere => {
+            if !e.send(Change { op: "trash", path: s.path.clone(), version: s.base.clone() })? { return false }
+            e.forget(s.path)
+            true
+        }
+        .MoveHere => {
+            if parent(s.to) != "" { vault.make_folder(e.c.root, parent(s.to)) catch { x => if !(x is .Io(io) && io.kind is .Exists) { fail local(x) } } }
+            vault.move_file(e.c.root, s.path, .Some(s.to.clone()), s.here, MAX_FILE) catch {
+                x => if x is .Io(io) && io.kind is .Exists { return e.occupied(s.to)? } else { fail local(x) }
+            }
+            e.sweep(s.path)
+            vault.respell(e.c.root, s.path, s.to)
+            let text = e.ancestor(s.path, s.base)
+            e.forget(s.path)
+            e.agree(s.to, Known { version: s.base.clone() }, text)
+            true
+        }
+        .MoveThere => {
+            if !e.send(Change { op: "rename", path: s.path.clone(), version: s.base.clone(), to: s.to.clone() })? { return false }
+            let text = e.ancestor(s.path, s.base)
+            e.forget(s.path)
+            e.agree(s.to, moved ?? Known { version: s.base.clone() }, text)
+            true
+        }
+        .Both => e.settle(s, here ?? Known { version: "" }, there ?? Row { path: s.path.clone() })?
+    }
+}
+
+fn Engine.send(mut e: Engine, c: Change) -> bool needs { Remote } fails { Error } {
+    e.sent = true
+    Remote.change(c)?
+}
+
+/// The name is taken. False when a file by that name appeared meanwhile, so it is looked at again.
+fn Engine.occupied(e: Engine, path: str) -> bool needs { std.sys.Fs } fails { Error } {
+    let index = vault.list(e.c.root) catch { x => fail local(x) }
+    if vault.lookup(index, path) is .Some { return false }
+    fail .Refused("A file here has the same name with different capitals.")
+}
+
+fn parent(path: str) -> str { path[..path.rfind("/") ?? 0].clone() }
+
+/// Folders left empty by a move or a deletion elsewhere go too. Removing one with files in it fails.
+fn Engine.sweep(e: Engine, path: str) needs { std.sys.Fs } {
+    let dir = parent(path)
+    while !dir.is_empty() {
+        std.sys.Fs.remove("${e.c.root}/$dir") catch { _ => return }
+        dir = parent(dir)
+    }
+}
+
+/// Write a file here in place of version `old`, "" for a new one.
+fn Engine.put(e: Engine, path: str, old: str, bytes: Vec<u8>) -> bool needs { std.sys.Fs } fails { Error } {
+    if old.is_empty() {
+        let _ = vault.create_bytes(e.c.root, path, bytes.view_of()) catch {
+            x => { if x is .Io(io) && io.kind is .Exists { return e.occupied(path)? } else { fail local(x) } }
+        }
+        return true
+    }
+    if text_of(path, bytes) is .Some(text) {
+        let doc = vault.read_bounded(e.c.root, path, MAX_FILE) catch { x => fail local(x) }
+        if doc.version.hex() != old { return false }
+        let _ = vault.write(e.c.root, path, text, doc.version) catch { x => fail local(x) }
+    } else {
+        vault.move_file(e.c.root, path, .None, old, MAX_FILE) catch { x => fail local(x) }
+        let _ = vault.create_bytes(e.c.root, path, bytes.view_of()) catch { x => fail local(x) }
+    }
+    true
+}
+
+/// Send this computer's file in place of version `s.there`, "" for a new one.
+fn Engine.push(mut e: Engine, s: Step, k: Known) -> bool needs { std.sys.Fs, Remote } fails { Error } {
+    let bytes = vault.read_bytes(e.c.root, s.path, MAX_FILE) catch { x => fail local(x) }
+    if std.enc.hex_32(std.hash.blake3(bytes.view_of())) != s.here { return false }
+    if is_text(s.path) {
+        if bytes.len() > MAX_NOTE { fail .Refused("It is larger than 2 MB.") }
+        let text = std.bytes.Bytes.into_str(move bytes) catch { _ => fail .Refused("It isn’t text.") }
+        let op = if s.there.is_empty() { "create" } else { "write" }
+        if !e.send(Change { op, path: s.path.clone(), version: s.there.clone(), text: text.clone() })? { return false }
+        e.agree(s.path, k, .Some(text))
+        return true
+    }
+    if bytes.len() > MAX_UPLOAD { fail .Refused("It is larger than 2.9 MB.") }
+    // The server never overwrites a picture. The old one goes to its trash first.
+    if !s.there.is_empty() && !e.send(Change { op: "trash", path: s.path.clone(), version: s.there.clone() })? { return false }
+    if !e.send(Change { op: "upload", path: s.path.clone(), text: std.enc.base64_str(bytes.view_of(), .Standard) })? { return false }
+    e.agree(s.path, k, .None)
+    true
+}
+
+/// Both sides changed. Lines changed on one side only are combined. Where the same lines changed, the
+/// later edit stays and the other is kept as a note of its own.
+fn Engine.settle(mut e: Engine, s: Step, here: Known, there: Row) -> bool needs { std.sys.Fs, Remote } fails { Error } {
+    let later_there = there.time * 1000000 > here.modified
+    if !is_text(s.path) {
+        if !later_there { return e.push(s, here)? }
+        let .Some(bytes) = fetch(s.path, s.there)? else { return false }
+        if !e.put(s.path, s.here, bytes)? { return false }
+        e.agree(s.path, Known { version: s.there.clone() }, .None)
+        return true
+    }
+    let doc = vault.read_bounded(e.c.root, s.path, MAX_FILE) catch { x => fail local(x) }
+    if doc.version.hex() != s.here { return false }
+    let .Some(bytes) = fetch(s.path, s.there)? else { return false }
+    let theirs = text_of(s.path, bytes) ?? return false
+    if e.ancestor(s.path, s.base) is .Some(base) && merge(base, doc.text, theirs) is .Some(merged) && sound(s.path, merged) {
+        let version = vault.write(e.c.root, s.path, merged, doc.version) catch { x => fail local(x) }
+        if merged != theirs && !e.send(Change { op: "write", path: s.path.clone(), version: s.there.clone(), text: merged.clone() })? { return false }
+        e.agree(s.path, Known { version: version.hex() }, .Some(merged))
+        return true
+    }
+    if !later_there && doc.text.len() > MAX_NOTE { fail .Refused("It is larger than 2 MB.") }
+    let other = if later_there { s.here.clone() } else { s.there.clone() }
+    if (e.copied.lookup(s.path) ?? "") != other {
+        e.keep(s.path, if later_there { doc.text.clone() } else { theirs.clone() })?
+        e.copied.insert(s.path.clone(), move other)
+    }
+    if !later_there { return e.push(s, here)? }
+    let _ = vault.write(e.c.root, s.path, theirs, doc.version) catch { x => fail local(x) }
+    e.agree(s.path, Known { version: s.there.clone() }, .Some(theirs))
+    true
+}
+
+fn Engine.keep(mut e: Engine, path: str, text: str) needs { std.sys.Fs } fails { Error } {
+    let copy = vault.create_note(e.c.root, beside(path), text) catch { x => fail local(x) }
+    e.tell("“${title(path)}” was edited in two places. The other version is in “${title(copy)}”.")
+    // Sent in the next round.
+    if carried(copy) { let _ = e.news.insert(copy.clone()) }
+}
+
+/// Combining lines can break a file that isn't prose.
+fn sound(path: str, text: str) -> bool {
+    if kind_of(path) != "json" && kind_of(path) != "canvas" { return true }
+    (try std.json.decode<std.json.Value>(text)).is_ok()
+}
+
+/// Where the other version goes: next to the note. Data files and anything the website publishes
+/// must not appear twice, so theirs go to the trash and to notes.
+fn beside(path: str) -> str {
+    if kind_of(path) != "md" { return ".trash/${title(path)}" }
+    let folder = parent(path)
+    if path.starts_with("site/") { folder = "notes" }
+    let name = "${title(path)} (other version).md"
+    if folder.is_empty() { name } else { "$folder/$name" }
+}

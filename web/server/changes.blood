@@ -9,12 +9,14 @@ struct History {
     stamps: Map<str, str>
     trail: Vec<Batch> = []
     compressed: Vec<u8> = []
+    /// A file's stamp and its version, by path.
+    versions: Map<str, str>
 }
 
 fn snapshot(index: vault.Index) -> Map<str, str> {
     let out: Map<str, str> = Map.new()
     for e in index.entries {
-        if allowed(e.path) && (note(e.ext) || picture(e.ext)) { out.insert(e.path.clone(), file_stamp(e)) }
+        if allowed(e.path) && (vault.is_note(e.ext) || vault.is_picture(e.ext)) { out.insert(e.path.clone(), file_stamp(e)) }
     }
     out
 }
@@ -43,6 +45,7 @@ fn History.record(mut h: History, index: vault.Index) {
         else { h.trail.push(Batch { from: h.latest.clone(), paths: move paths }) }
     }
     h.compressed.clear()
+    for path in h.versions.keys() { if !current.contains(path) { let _ = h.versions.remove(path) } }
     h.latest = move stamp
     h.stamps = move current
 }
@@ -79,7 +82,7 @@ fn save(root: str, c: Change, mut h: History) -> http.Response needs { std.sys.F
     if c.op != "trash" {
         let .Some(e) = vault.lookup(index, path) else { return move reply }
         let .Text(ver) = reply.body else { return move reply }
-        let bytes = vault.read_bytes(root, path, MAX_NOTE) catch { _ => return move reply }
+        let bytes = vault.read_bytes(root, path, MAX_IMAGE) catch { _ => return move reply }
         if std.enc.hex_32(std.hash.blake3(bytes.view_of())) != ver { return move reply }
         reply = reply.with_header("X-Stamp", file_stamp(e)).with_header("X-Time", "${e.mtime_ms}").with_header("X-Size", "${e.size}")
     }

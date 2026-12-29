@@ -119,6 +119,19 @@ priv fn relocate(root: str, from: str, to: str) needs { std.sys.Fs } fails { Err
     std.sys.Fs.rename(old, dest) catch { e => fail .Io(e) }
 }
 
+/// After a file moved from `from` to `to`: on a disk that ignores capitals its folders kept their old
+/// spelling. Give those that differ in nothing else the new one.
+pub fn respell(root: str, from: str, to: str) needs { std.sys.Fs } {
+    let a = parent(from).split("/")
+    let b = parent(to).split("/")
+    let above = ""
+    for i in 0..std.num.min(a.len(), b.len()) {
+        let old = child(above, a[i])
+        above = child(above, b[i])
+        if old != above && folded(old) == folded(above) && (std.sys.Fs.exists("$root/$above") ?? false) { let _ = try relocate(root, old, above) }
+    }
+}
+
 /// Obsidian's local trash. Moving a second file of the same name preserves both.
 pub fn trash(root: str, path: str) needs { std.sys.Fs } fails { Error } {
     let _ = movable(root, path)?

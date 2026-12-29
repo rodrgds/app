@@ -1,0 +1,47 @@
+/// What to do about each file that differs from the last time both sides agreed.
+namespace sync
+
+@derive(Copy, Eq, Show)
+enum Kind { Same, Pull, Push, TrashHere, TrashThere, MoveHere, MoveThere, Both }
+
+/// Versions are hashes of the content, "" for no file. `base` is what both sides last had.
+struct Step { path: str, kind: Kind, base: str, here: str, there: str, to: str = "" }
+
+fn Step.last(s: Step) -> bool { s.kind != .TrashHere && s.kind != .MoveHere }
+
+fn decide(base: str, here: str, there: str) -> Kind {
+    if here == there { return .Same }
+    if here == base { return if there.is_empty() { Kind.TrashHere } else { Kind.Pull } }
+    if there == base { return if here.is_empty() { Kind.TrashThere } else { Kind.Push } }
+    // Changed on both sides. An edit wins over a deletion.
+    if here.is_empty() { return .Pull }
+    if there.is_empty() { return .Push }
+    .Both
+}
+
+/// A file that left one path and appeared at another was moved. Moving it on the other side as well
+/// keeps it one file there, and needs no download.
+fn pair(mut steps: Vec<Step>, gone: Kind, fresh: Kind, moved: Kind) {
+    for i in 0..steps.len() {
+        if steps[i].kind != gone { continue }
+        for j in 0..steps.len() {
+            if steps[j].kind != fresh || !steps[j].base.is_empty() || kind_of(steps[j].path) != kind_of(steps[i].path) { continue }
+            let arrived = if fresh == .Push { steps[j].here.clone() } else { steps[j].there.clone() }
+            let elsewhere = if fresh == .Push { steps[j].there.is_empty() } else { steps[j].here.is_empty() }
+            if arrived != steps[i].base || !elsewhere { continue }
+            steps[i].kind = moved
+            steps[i].to = steps[j].path.clone()
+            steps[j].kind = .Same
+            steps[j].path = ""
+            break
+        }
+    }
+    steps.retain { s => !s.path.is_empty() }
+}
+
+/// Many files gone at once looks like a missing disk or an empty server, not like someone tidying up.
+fn suspicious(steps: Vec<Step>, known: u64) -> bool {
+    let gone: u64 = 0
+    for s in steps { if s.kind == .TrashHere || s.kind == .TrashThere { gone += 1 } }
+    gone > 20 && gone * 5 > known
+}

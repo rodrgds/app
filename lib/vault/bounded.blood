@@ -1,5 +1,12 @@
 namespace vault
 
+/// The files that hold text, by lowercase extension.
+pub fn is_note(ext: str) -> bool { ext == "md" || ext == "canvas" || ext == "json" || ext == "base" || ext == "planner" || ext == "txt" }
+
+pub fn is_picture(ext: str) -> bool {
+    ext == "png" || ext == "jpg" || ext == "jpeg" || ext == "webp" || ext == "gif" || ext == "svg" || ext == "avif"
+}
+
 /// A visible path as returned by list. Hidden components are private to the vault.
 pub fn visible(path: str) -> bool {
     valid(path) && !path.starts_with(".") && !path.contains("/.")

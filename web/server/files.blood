@@ -1,6 +1,8 @@
 namespace server
 
 const MAX_NOTE: u64 = 2 * 1024 * 1024
+/// What fits in a 4 MB request as base64, the most the proxy passes on.
+const MAX_UPLOAD: u64 = 2_900_000
 const MAX_IMAGE: u64 = 16 * 1024 * 1024
 const MAX_BUNDLE: u64 = 16 * 1024 * 1024
 
@@ -14,12 +16,6 @@ struct File {
     text: str = ""
 }
 
-fn note(ext: str) -> bool { ext == "md" || ext == "canvas" || ext == "json" || ext == "base" || ext == "planner" || ext == "txt" }
-
-fn picture(ext: str) -> bool {
-    ext == "png" || ext == "jpg" || ext == "jpeg" || ext == "webp" || ext == "gif" || ext == "svg"
-}
-
 fn allowed(path: str) -> bool {
     path.len() <= 1024 && vault.visible(path) && !path.contains("\n") && !path.contains("\r")
 }
@@ -30,7 +26,7 @@ fn file_stamp(e: vault.Entry) -> str { "${e.inode}:${e.modified_ns}:${e.changed_
 fn cursor(index: vault.Index) -> str {
     let buf = std.bytes.Bytes.new()
     for e in index.entries {
-        if !(note(e.ext) || picture(e.ext)) || !allowed(e.path) { continue }
+        if !(vault.is_note(e.ext) || vault.is_picture(e.ext)) || !allowed(e.path) { continue }
         buf.push_str(e.path)
         buf.push_byte(0)
         buf.push_str(file_stamp(e))
@@ -44,6 +40,32 @@ fn zipped(move bytes: Vec<u8>, stamp: str) -> http.Response {
         .with_header("Vary", "Accept-Encoding").with_content_type("application/json").with_header("X-Cursor", stamp)
 }
 
+/// Paths, sizes and versions without the text, so another computer can tell what differs. A version
+/// is worked out once and kept until the file changes.
+fn listing(root: str, paths: Vec<str>, mut h: History) -> http.Response needs { std.sys.Fs } fails { vault.Error } {
+    let index = vault.list(root)?
+    h.record(index)
+    let result: Vec<File> = []
+    for e in index.entries {
+        if !(vault.is_note(e.ext) || vault.is_picture(e.ext)) || !allowed(e.path) { continue }
+        if !paths.is_empty() && !paths.contains(e.path) { continue }
+        let stamp = file_stamp(e)
+        let version = ""
+        let known = h.versions.lookup(e.path) ?? ""
+        if known.starts_with("$stamp ") { version = known[stamp.len() + 1..].clone() }
+        else {
+            // One that can't be read is listed without a version. Left out, it would count as deleted.
+            let bytes = vault.read_bytes(root, e.path, MAX_IMAGE) catch {
+                _ => { result.push(File { path: e.path.clone(), size: e.size, time: e.mtime_ms, stamp }); continue }
+            }
+            version = std.enc.hex_32(std.hash.blake3(bytes.view_of()))
+            h.versions.insert(e.path.clone(), "$stamp $version")
+        }
+        result.push(File { path: e.path.clone(), size: e.size, time: e.mtime_ms, stamp, version })
+    }
+    http.Response.ok(std.json.encode(result)).with_content_type("application/json").with_header("X-Cursor", h.latest)
+}
+
 fn bundle(root: str, paths: Vec<str>, mut h: History, gzip: bool) -> http.Response needs { std.sys.Fs } fails { vault.Error } {
     let index = vault.list(root)?
     h.record(index)
@@ -52,10 +74,10 @@ fn bundle(root: str, paths: Vec<str>, mut h: History, gzip: bool) -> http.Respon
     }
     let result = "["
     for e in index.entries {
-        if !(note(e.ext) || picture(e.ext)) || !allowed(e.path) { continue }
+        if !(vault.is_note(e.ext) || vault.is_picture(e.ext)) || !allowed(e.path) { continue }
         if !paths.is_empty() && !paths.contains(e.path) { continue }
         let item = File { path: e.path.clone(), size: e.size, time: e.mtime_ms, stamp: file_stamp(e) }
-        if note(e.ext) {
+        if vault.is_note(e.ext) {
             if e.size > MAX_NOTE { return http.Response.status(413) }
             let bytes = vault.read_bytes(root, e.path, MAX_NOTE)?
             item.version = std.enc.hex_32(std.hash.blake3(bytes.view_of()))
@@ -81,17 +103,18 @@ struct Change { op: str, path: str, version: str, text: str, to: str }
 fn apply(root: str, c: Change) -> http.Response needs { std.sys.Fs } fails { vault.Error } {
     if !allowed(c.path) { return http.Response.status(403) }
     let ext = std.text.lower(std.path.extension(c.path) ?? "")
-    if c.op == "picture" && picture(ext) {
+    if c.op == "picture" && vault.is_picture(ext) {
         let data = vault.read_bytes(root, c.path, MAX_IMAGE)?
         let mime = if ext == "jpg" { "jpeg" } else if ext == "svg" { "svg+xml" } else { ext.clone() }
         return http.Response.bytes(200, std.bytes.Bytes.into_vec(move data)).with_content_type("image/$mime")
     }
-    if c.op == "upload" && c.version.is_empty() && picture(ext) && ext != "svg" {
+    if c.op == "upload" && c.version.is_empty() && vault.is_picture(ext) {
         let data = std.enc.base64_decode_vec(c.text, .Standard) catch { _ => return http.Response.status(400) }
-        if data.is_empty() || data.len() > MAX_NOTE { return http.Response.status(413) }
+        if data.is_empty() || data.len() > MAX_UPLOAD { return http.Response.status(413) }
         return http.Response.ok(vault.create_bytes(root, c.path, data.view_of())?.hex())
     }
-    if !note(ext) || c.text.len() > MAX_NOTE { return http.Response.status(400) }
+    let moves = c.op == "rename" || c.op == "trash"
+    if !(vault.is_note(ext) || (moves && vault.is_picture(ext))) || c.text.len() > MAX_NOTE { return http.Response.status(400) }
     if c.op == "create" && c.version.is_empty() {
         return http.Response.ok(vault.create(root, c.path, c.text)?.hex())
     }
@@ -102,11 +125,13 @@ fn apply(root: str, c: Change) -> http.Response needs { std.sys.Fs } fails { vau
         return http.Response.ok(vault.write(root, c.path, c.text, before.version)?.hex())
     }
     if c.op == "rename" && allowed(c.to) && std.text.lower(std.path.extension(c.to) ?? "") == ext && c.path != c.to {
-        vault.move_file(root, c.path, .Some(c.to.clone()), c.version, MAX_NOTE)?
+        let folder = c.to[..c.to.rfind("/") ?? 0].clone()
+        if !folder.is_empty() { vault.make_folder(root, folder) catch { e => if !(e is .Io(io) && io.kind is .Exists) { fail e.clone() } } }
+        vault.move_file(root, c.path, .Some(c.to.clone()), c.version, MAX_IMAGE)?
         return http.Response.ok(c.version.clone())
     }
     if c.op == "trash" && c.to == "" {
-        vault.move_file(root, c.path, .None, c.version, MAX_NOTE)?
+        vault.move_file(root, c.path, .None, c.version, MAX_IMAGE)?
         return http.Response.no_content()
     }
     http.Response.status(400)

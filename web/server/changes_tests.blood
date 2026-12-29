@@ -5,7 +5,7 @@ test "retained cursors include every changed path and expired cursors request a 
         let t = std.r#test.TempDir.with_prefix("rgo-history")?
         defer std.r#test.TempDir.close_quiet(move t)
         let root = t.path()
-        let history = History { stamps: Map.new() }
+        let history = History { stamps: Map.new(), versions: Map.new() }
         history.record(vault.list(root)?)
         let start = history.latest.clone()
         let _ = vault.create(root, ".private/ignore.md", "hidden")?

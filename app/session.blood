@@ -1,10 +1,11 @@
 /// What the app remembers between runs, in `~/Library/Application Support/rgo-app`, or in the
 /// browser's storage. Losing it loses nothing but the open tabs. `config.json` says where the vault is: {"vault": "/path"}.
-/// "preview" there is the address that renders site drafts, for the live preview.
+/// "preview" there is the address that renders site drafts, for the live preview. "sync" is the
+/// address of the web version, whose copy of the vault this one is kept in step with.
 namespace app
 
 @derive(std.Json)
-struct Setup { vault: str, preview: str = "" }
+struct Setup { vault: str, preview: str = "", sync: str = "" }
 
 @derive(std.Json)
 struct Session { tabs: Vec<str> = [], at: u64 = 0, dark: bool = true, collapsed: bool = false, side: f64 = 248.0, w: f64 = 1280.0, h: f64 = 820.0, spots: Vec<Spot> = [] }

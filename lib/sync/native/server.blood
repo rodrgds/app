@@ -1,0 +1,63 @@
+/// The requests of web/server, over HTTPS from this process. There is no login: the server answers
+/// on the private network only.
+namespace sync.native
+
+/// Longer than the server holds a request for changes.
+const WAIT_MS: u64 = 65_000
+
+fn send(root: str, route: str, body: str, wait: bool) -> http.ClientResponse needs { http.Client } fails { sync.Error } {
+    let limit = if wait { WAIT_MS } else { 30_000 }
+    let r = http.ClientRequest.post("$root/api/$route").with_json_body(body)
+        .with_timeout(http.ClientTimeout { connect_ms: 8000, headers_ms: limit, total_ms: limit, idle_ms: limit })
+        .with_max_response_bytes(64 * 1024 * 1024)
+    let named = try {
+        let own = r.with_header("Origin", root)?.with_header("X-Rgo", "1")?
+        if wait { own.with_header("X-Wait", "long")? } else { move own }
+    } catch { _ => fail .Offline }
+    let reply = http.Client.execute(named) catch { _ => fail .Offline }
+    if reply.status >= 500 || reply.status == 404 { fail .Offline }
+    move reply
+}
+
+fn fine(move r: http.ClientResponse) -> http.ClientResponse fails { sync.Error } {
+    if r.status == 413 { fail .Refused("It is too large.") }
+    if r.status != 200 { fail .Refused("The server answered ${r.status}.") }
+    move r
+}
+
+pub layer Server(root: str): sync.Remote needs { http.Client } {
+    fn list(paths: Vec<str>) -> Vec<sync.Row> fails { sync.Error } {
+        // On a line of its own: a `catch` takes every failure to its left.
+        let reply = fine(send(root, "list", std.json.encode(paths), false)?)?
+        reply.json<Vec<sync.Row>>() catch { _ => fail .Offline }
+    }
+    fn note(path: str) -> Option<sync.Row> fails { sync.Error } {
+        let one: Vec<str> = [path.clone()]
+        let reply = fine(send(root, "files", std.json.encode(one), false)?)?
+        let rows = reply.json<Vec<sync.Row>>() catch { _ => fail .Offline }
+        if rows.is_empty() { .None } else { .Some(rows[0].clone()) }
+    }
+    fn picture(path: str) -> Vec<u8> fails { sync.Error } {
+        let reply = send(root, "file", std.json.encode(sync.Change { op: "picture", path: path.clone() }), false)?
+        // It is gone. No content matches the version that was expected.
+        if reply.status == 409 { return [] }
+        fine(move reply)?.body.clone()
+    }
+    fn change(c: sync.Change) -> bool fails { sync.Error } {
+        let status = send(root, "file", std.json.encode(c), false)?.status
+        if status == 409 { return false }
+        if status >= 300 { fail .Refused("The server answered $status.") }
+        true
+    }
+    fn wait(cursor: str) -> sync.News fails { sync.Error } {
+        let reply = fine(send(root, "changes", cursor, true)?)?
+        let text = reply.text() catch { _ => fail .Offline }
+        let news = sync.News { cursor: "", paths: [] }
+        for line in text.split("\n") {
+            if line.starts_with("id:") { news.cursor = line[3..].trim() }
+            if line.starts_with("data:") { news.paths = std.json.decode<Vec<str>>(line[5..].trim()) catch { _ => fail .Offline } }
+        }
+        if news.cursor.len() != 64 { fail .Offline }
+        news
+    }
+}

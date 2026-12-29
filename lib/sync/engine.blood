@@ -1,0 +1,223 @@
+namespace sync
+
+pub struct Config {
+    /// The vault.
+    pub root: str
+    /// A folder outside the vault for what was last agreed on. Losing it costs one full comparison.
+    pub dir: str
+}
+
+/// A file as both sides last had it, with enough of its metadata to notice an edit without reading it.
+@derive(std.Json)
+struct Known { version: str, size: u64 = 0, modified: i64 = 0, changed: i64 = 0, inode: u64 = 0 }
+
+@derive(std.Json)
+struct Saved { format: u64, files: Map<str, Known> }
+
+fn Known.fits(k: Known, f: vault.Entry) -> bool {
+    k.size == f.size && k.modified == f.modified_ns && k.changed == f.changed_ns && k.inode == f.inode
+}
+
+pub struct Engine {
+    priv c: Config
+    priv known: Map<str, Known>
+    /// Paths to look up on the server, or everything.
+    priv news: Set<str>
+    priv all: bool = true
+    /// `known` differs from the file it was read from.
+    priv dirty: bool = false
+    /// Versions the server or this computer would not take, so they aren't tried over and over.
+    priv refused: Map<str, str>
+    /// Files read but not agreed on, so one that can't be synced is not read again after every edit.
+    priv read: Map<str, Known>
+    /// The version of each note that a conflict copy was made of, so trying again makes no other.
+    priv copied: Map<str, str>
+    /// The last pass sent something.
+    priv sent: bool = false
+    /// Things to tell the user.
+    priv said: Vec<str> = []
+}
+
+pub fn Engine.open(c: Config) -> Engine needs { std.sys.Fs } {
+    let known: Map<str, Known> = Map.new()
+    let text = std.sys.Fs.read_text("${c.dir}/state.json") catch { _ => "" }
+    if (try std.json.decode<Saved>(text)) is .Ok(old) && old.format == 1 { known = old.files.clone() }
+    Engine { c: c.clone(), known: move known, news: Set.new(), refused: Map.new(), read: Map.new(), copied: Map.new() }
+}
+
+pub fn Engine.save(mut e: Engine) needs { std.sys.Fs } {
+    std.sys.Fs.make_dir_all(e.c.dir) catch { _ => return }
+    let text = std.json.encode(Saved { format: 1, files: e.known.clone() })
+    std.sys.Fs.write_atomic("${e.c.dir}/state.json", std.bytes.of_str(text).view_of()) catch { _ => return }
+    e.dirty = false
+}
+
+pub fn Engine.look_at(mut e: Engine, paths: Vec<str>) {
+    for path in paths { if path.is_empty() { e.all = true } else { let _ = e.news.insert(path.clone()) } }
+}
+
+pub fn Engine.unsaved(e: Engine) -> bool { e.dirty }
+
+/// Whether the last pass sent anything.
+pub fn Engine.sent(e: Engine) -> bool { e.sent }
+
+/// False while some file kept changing under the last pass.
+pub fn Engine.settled(e: Engine) -> bool { e.news.is_empty() }
+
+/// Messages since the last call.
+pub fn Engine.told(mut e: Engine) -> Vec<str> { std.mem.take(mut e.said) }
+
+fn local(e: vault.Error) -> Error { .Storage(e.clone()) }
+
+fn missing(e: vault.Error) -> bool { e is .Io(io) && io.kind is .NotFound }
+
+fn title(path: str) -> str {
+    let name = std.path.file_name(path) ?? path.clone()
+    if name.ends_with(".md") { name[..name.len() - 3].clone() } else { move name }
+}
+
+/// The text both sides last had, for merging. Kept by path and checked against its version.
+fn Engine.base_file(e: Engine, path: str) -> str { "${e.c.dir}/base/${std.enc.hex_32(std.hash.blake3(path))}" }
+
+fn Engine.agree(mut e: Engine, path: str, k: Known, text: Option<str>) needs { std.sys.Fs } {
+    e.known.insert(path.clone(), k.clone())
+    e.dirty = true
+    let _ = e.refused.remove(path)
+    let _ = e.read.remove(path)
+    let _ = e.copied.remove(path)
+    if text is .Some(t) {
+        std.sys.Fs.make_dir_all("${e.c.dir}/base") catch { _ => return }
+        // Not forced to disk, unlike a note: a damaged one no longer matches its version and is ignored.
+        let fd = std.sys.Fs.open(e.base_file(path), .Truncate) catch { _ => return }
+        std.sys.Fs.write_all(fd, std.bytes.of_str(t).view_of()) catch { _ => {} }
+        std.sys.Fs.close_quiet(move fd)
+    }
+}
+
+fn Engine.forget(mut e: Engine, path: str) needs { std.sys.Fs } {
+    let _ = e.known.remove(path)
+    e.dirty = true
+    let _ = try std.sys.Fs.remove(e.base_file(path))
+}
+
+fn Engine.ancestor(e: Engine, path: str, version: str) -> Option<str> needs { std.sys.Fs } {
+    if version.is_empty() { return .None }
+    let text = std.sys.Fs.read_text(e.base_file(path)) catch { _ => return .None }
+    if vault.Version.of(text).hex() == version { .Some(move text) } else { .None }
+}
+
+/// The files here that differ from what was agreed, "" for one that is gone. Only files with new
+/// metadata are read, and the metadata is taken first, so an edit during the read is seen next time.
+fn Engine.look(mut e: Engine) -> Map<str, Known> needs { std.sys.Fs } fails { Error } {
+    let index = vault.list(e.c.root) catch { x => fail local(x) }
+    let out: Map<str, Known> = Map.new()
+    for f in index.entries {
+        if !carried(f.path) { continue }
+        let old = e.known.lookup(f.path)
+        if old is .Some(k) && k.fits(f) { continue }
+        if e.read.lookup(f.path) is .Some(k) && k.fits(f) { out.insert(f.path.clone(), move k); continue }
+        let bytes = vault.read_bytes(e.c.root, f.path, MAX_FILE) catch {
+            // It went away or can't be read now. That is not a deletion.
+            _ => continue
+        }
+        let now = Known { version: std.enc.hex_32(std.hash.blake3(bytes.view_of())), size: f.size, modified: f.modified_ns, changed: f.changed_ns, inode: f.inode }
+        if old is .Some(k) && k.version == now.version { e.known.insert(f.path.clone(), move now); e.dirty = true }
+        else { e.read.insert(f.path.clone(), now.clone()); out.insert(f.path.clone(), move now) }
+    }
+    for path in e.known.keys_view() {
+        if vault.lookup(index, path) is .None { out.insert(path.clone(), Known { version: "" }) }
+    }
+    out
+}
+
+/// The same for the server.
+fn Engine.look_there(mut e: Engine) -> Map<str, Row> needs { Remote } fails { Error } {
+    let out: Map<str, Row> = Map.new()
+    let seen: Set<str> = Set.new()
+    let asked: Vec<str> = if e.all { e.known.keys() } else { e.news.items() }
+    let rows: Vec<Row> = []
+    if e.all { rows = Remote.list([])? }
+    else {
+        let i: u64 = 0
+        while i < asked.len() {
+            let end = std.num.min(i + BATCH, asked.len())
+            let some: Vec<str> = []
+            for j in i..end { some.push(asked[j].clone()) }
+            rows.append_move(Remote.list(some)?)
+            i = end
+        }
+    }
+    for row in rows {
+        if !carried(row.path) { continue }
+        let _ = seen.insert(row.path.clone())
+        // It is there, but the server couldn't read it.
+        if row.version.is_empty() { continue }
+        if !(e.known.get_view(row.path) is .Some(k) && k.version == row.version) { out.insert(row.path.clone(), row.clone()) }
+    }
+    for path in asked {
+        if !seen.contains(path) && e.known.get_view(path) is .Some { out.insert(path.clone(), Row { path: path.clone() }) }
+    }
+    out
+}
+
+/// Bring both sides together. A file that moved on meanwhile is looked at again, a few times at most.
+/// Offline leaves the rest for the next pass. `touched` is false when nothing happened here: news that
+/// turns out to be this computer's own edit then costs one small request and no look at the folder.
+pub fn Engine.pass(mut e: Engine, touched: bool = true) needs { std.sys.Fs, Remote } fails { Error } {
+    e.sent = false
+    for round in 0..4 {
+        let there = if e.all || !e.news.is_empty() { e.look_there()? } else { Map.new<str, Row>() }
+        if round == 0 && !touched && there.is_empty() { e.all = false; e.news = Set.new(); return }
+        let here = e.look()?
+        let steps: Vec<Step> = []
+        for path in here.keys_view() {
+            if !there.contains(path) { e.plan(path, here, there, mut steps) }
+        }
+        for path in there.keys_view() { e.plan(path, here, there, mut steps) }
+        pair(mut steps, .TrashThere, .Push, .MoveThere)
+        pair(mut steps, .TrashHere, .Pull, .MoveHere)
+        if suspicious(steps, e.known.len()) {
+            steps.retain { s => s.kind != .TrashHere && s.kind != .TrashThere }
+            e.tell("Many files disappeared at once, so none were deleted. Check the vault folder.")
+        }
+        e.all = false
+        e.news = Set.new()
+        // Until a step is done its path stays on the list, so a dropped connection loses nothing.
+        for s in steps {
+            let _ = e.news.insert(s.path.clone())
+            if !s.to.is_empty() { let _ = e.news.insert(s.to.clone()) }
+        }
+        // What goes away here goes first. A name that only changed its capitals is free by then.
+        steps.sort_by { a, b => a.last().cmp(b.last()) }
+        for s in steps {
+            let done = e.take(s, here.lookup(s.path), there.lookup(s.path), here.lookup(s.to)) catch {
+                Error.Offline => fail .Offline
+                Error.Refused(reason) => {
+                    e.refused.insert(s.path.clone(), "${s.here}:${s.there}")
+                    e.tell("“${title(s.path)}” isn’t synced. $reason")
+                    true
+                }
+                Error.Storage(x) => {
+                    if !missing(x) && !(x is .Changed) {
+                        e.refused.insert(s.path.clone(), "${s.here}:${s.there}")
+                        e.tell("“${title(s.path)}” couldn’t be written here, so it isn’t synced.")
+                        true
+                    } else { false }
+                }
+            }
+            if done { let _ = e.news.remove(s.path); let _ = e.news.remove(s.to) }
+        }
+        if e.news.is_empty() { return }
+    }
+}
+
+fn Engine.tell(mut e: Engine, text: str) { if !e.said.contains(text) { e.said.push(text.clone()) } }
+
+fn Engine.plan(e: Engine, path: str, here: Map<str, Known>, there: Map<str, Row>, mut steps: Vec<Step>) {
+    let base = if e.known.get_view(path) is .Some(k) { k.version.clone() } else { "" }
+    let mine = if here.get_view(path) is .Some(k) { k.version.clone() } else { base.clone() }
+    let theirs = if there.get_view(path) is .Some(r) { r.version.clone() } else { base.clone() }
+    // Without word from the server, its side is what it was.
+    if e.refused.lookup(path) is .Some(was) && (was == "$mine:$theirs" || (!there.contains(path) && was.starts_with("$mine:"))) { return }
+    steps.push(Step { path: path.clone(), kind: decide(base, mine, theirs), base, here: mine, there: theirs })
+}

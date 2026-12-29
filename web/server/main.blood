@@ -94,6 +94,11 @@ fn answer(req: http.Request, cfg: Config, mut h: History) -> http.Response needs
             for path in paths { if !allowed(path) { return http.Response.status(403) } }
             bundle(cfg.root, paths, mut h, accepts(req.header("Accept-Encoding") ?? "", "gzip")) catch { e => error(e) }
         }
+        8 => {
+            let paths = req.json<Vec<str>>() catch { _ => return http.Response.status(400) }
+            if paths.len() > MAX_DELTA { return http.Response.status(400) }
+            listing(cfg.root, paths, mut h) catch { e => error(e) }
+        }
         3 => {
             let change = req.json<Change>() catch { _ => return http.Response.status(400) }
             save(cfg.root, change, mut h) catch { e => error(e) }
@@ -112,7 +117,7 @@ service Polls {
 }
 
 layer Web(cfg: Config): http.StreamApp, Polls needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Random, http.Client } {
-    let history: std.sync.Shared<std.sync.Mutex<History>> = std.sync.Shared.new_mutex<History>(History { stamps: Map.new() })
+    let history: std.sync.Shared<std.sync.Mutex<History>> = std.sync.Shared.new_mutex<History>(History { stamps: Map.new(), versions: Map.new() })
     let pages: std.sync.Shared<std.sync.Mutex<Vec<Frame>>> = std.sync.Shared.new_mutex<Vec<Frame>>([])
     let waiting: std.sync.Shared<std.sync.Mutex<Vec<Waiter>>> = std.sync.Shared.new_mutex<Vec<Waiter>>([])
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
@@ -123,6 +128,7 @@ layer Web(cfg: Config): http.StreamApp, Polls needs { std.sys.Fs, std.sys.Net, s
         b.add(.Post, "/api/bundle", 2)?
         b.add(.Post, "/api/file", 3)?
         b.add(.Post, "/api/files", 7)?
+        b.add(.Post, "/api/list", 8)?
         b.add(.Post, "/api/changes", 4, http.RoutePolicy { route_kind: .Sse })?
     }
     fn check_head(req: http.Request) -> http.HeadVerdict {
@@ -132,7 +138,9 @@ layer Web(cfg: Config): http.StreamApp, Polls needs { std.sys.Fs, std.sys.Net, s
     fn handle(id: http.ConnId, mut req: http.Request, date: [u8], close: bool, mut tx: std.bytes.Bytes) -> http.StreamAction {
         if req.route_id == 4 && req.body_bytes().len() == 64 {
             let since = std.text.from_utf8_slice(req.body_bytes()) ?? ""
-            let until = std.sys.Clock.now() / 1000000 + 20000
+            // A computer that syncs in the background asks for a longer wait, still below the proxy's minute.
+            let wait: u64 = if req.header("X-Wait") == .Some("long") { 50000 } else { 20000 }
+            let until = std.sys.Clock.now() / 1000000 + wait
             std.sync.Shared.with_mutex(waiting, { mut list => list.push(Waiter { id, since: since.clone(), until }) })
             tx.push_str("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nX-Accel-Buffering: no\r\nConnection: close\r\nContent-Security-Policy: $CSP\r\nX-Content-Type-Options: nosniff\r\n\r\n")
             return .StartSse { config: http.SseConfig {} }

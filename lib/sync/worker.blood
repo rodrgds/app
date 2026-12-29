@@ -1,74 +1,150 @@
+/// Two threads that sleep: one inside a request that the server answers when something changes, one
+/// until there is a change to carry over. Neither looks at anything on a timer while all is well.
 namespace sync
 
-@derive(Show, Eq)
-pub enum Status {
-    Idle
-    Syncing { done: u64, total: u64 }
-    Offline
-    Conflict(u64)
-    Error(str)
+pub enum Event {
+    /// Something in the vault may have changed.
+    Here
+    /// These changed on the server, which also means it can be reached.
+    There(Vec<str>)
+    Lost
+    Stop
 }
 
-pub fn message(error: Error) -> str {
-    match error {
-        .Offline => "Cannot reach the database",
-        .Invalid(reason) => reason.clone(),
-        .Busy => "Close this vault in Obsidian first",
-        .Changed => "A file changed during sync",
-        .MassChange => "Too many changes. Run a plan to review them",
-        .Http(code) => "Database returned HTTP $code",
-        .Storage(cause) => "Vault access failed ($cause)"
+/// Shared by the window and the two threads.
+pub shareable service Hub {
+    /// The vault changed. Cheap, and safe to call for the app's own writes and for ours.
+    fn changed()
+    /// The window came to the front. After the computer slept, the open request may be waiting on a
+    /// connection that no longer exists, so ask at once.
+    fn focused()
+    /// What the user should know since the last call.
+    fn told() -> Vec<str>
+    /// Edits made here have not reached the server.
+    fn waiting() -> bool
+    /// Send what is left, for at most this long. Whatever doesn't make it goes next time.
+    fn finish(ms: i64)
+
+    fn send(move e: Event)
+    /// None after `ns` without an event.
+    fn next(ns: u64) -> Option<Event>
+    /// The server answered. Returns whether it was unreachable until now.
+    fn heard() -> bool
+    /// The server didn't answer. Returns whether it did until now.
+    fn missed() -> bool
+    fn stopping() -> bool
+    fn report(behind: bool, news: Vec<str>)
+    fn finished()
+}
+
+fn release(move events: std.sync.Channel<Event>) { std.sync.Channel.release(move events) }
+fn discard(move said: std.sync.Mutex<Vec<str>>) { let _ = std.sync.Mutex.into_inner(move said) }
+
+pub layer Hub.Live: Hub needs { std.sys.Clock } {
+    let events: std.sync.Channel<Event> = std.sync.Channel.unbounded<Event>()
+    defer release(move events)
+    let said: std.sync.Mutex<Vec<str>> = std.sync.Mutex.new<Vec<str>>([])
+    defer discard(move said)
+    /// Wall time of the last answer, 0 before the first and while offline.
+    let last: std.sync.Atomic<i64> = std.sync.Atomic.new<i64>(0)
+    let quitting: std.sync.Atomic<bool> = std.sync.Atomic.new<bool>(false)
+    let behind: std.sync.Atomic<bool> = std.sync.Atomic.new<bool>(false)
+    let end: std.sync.Latch = std.sync.Latch.new(1)
+
+    fn changed() { let _ = events.send(.Here) }
+    fn focused() {
+        let at = last.load(.Acquire)
+        if at > 0 && std.sys.Clock.wall().ns - at > 70_000_000_000 { let _ = events.send(.There([""])) }
     }
+    fn told() -> Vec<str> { said.with { mut list => std.mem.take(mut list) } }
+    fn waiting() -> bool { behind.load(.Acquire) }
+    fn finish(ms: i64) {
+        quitting.store(true, .Release)
+        let _ = events.send(.Here)
+        let _ = events.send(.Stop)
+        let _ = end.wait_timeout(std.time.millis(ms))
+    }
+    fn send(move e: Event) { let _ = events.send(move e) }
+    fn next(ns: u64) -> Option<Event> {
+        match events.recv_timeout(ns) { .Ok(e) => .Some(move e), .Err(why) => if why == .Closed { .Some(.Stop) } else { .None } }
+    }
+    fn heard() -> bool { last.swap(std.sys.Clock.wall().ns, .AcqRel) == 0 }
+    fn missed() -> bool { last.swap(0, .AcqRel) != 0 }
+    fn stopping() -> bool { quitting.load(.Acquire) }
+    fn report(late: bool, news: Vec<str>) {
+        behind.store(late, .Release)
+        if !news.is_empty() { said.with { mut list => list.append_cloned(news) } }
+    }
+    fn finished() { end.count_down() }
 }
 
-pub fn status(progress: std.sync.Mutex<Status>) -> Status {
-    progress.with { mut value => value.clone() }
-}
+/// No cursor of the server looks like this, so it answers at once and asks for a full comparison.
+const START: str = "0000000000000000000000000000000000000000000000000000000000000000"
 
-priv fn live(c: Config, progress: std.sync.Mutex<Status>, stop: std.sync.Atomic<bool>)
-    needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks, Transport, Guard } {
-    if !c.enabled { return }
-    let wait = false
-    let delay: i64 = 500
-    while !stop.load(.Acquire) {
-        match try cycle(c, .Apply, wait, progress) {
-            .Ok(report) => {
-                progress.with { mut value =>
-                    value = if report.conflicts > 0 { Status.Conflict(report.conflicts) } else { Status.Idle }
-                }
-                wait = true
-                delay = 500
-            },
-            .Err(e) => {
-                // A leaf may arrive after its parent. A revision race needs
-                // a fresh plan, never a blind repeat of the rejected PUT.
-                let next = match e {
-                    .Offline => Status.Offline,
-                    .Changed => Status.Conflict(1),
-                    _ => Status.Error(message(e))
-                }
-                progress.with { mut value => value = next.clone() }
-                if !(e is .Offline || e is .Changed || e is .Http(404)) { return }
+pub fn listen() needs { Remote, Hub, std.tasks.Tasks } {
+    let cursor = START
+    let delay: i64 = 1000
+    while !Hub.stopping() {
+        match try Remote.wait(cursor) {
+            .Ok(news) => {
+                let _ = Hub.heard()
+                delay = 1000
+                cursor = news.cursor.clone()
+                if !news.paths.is_empty() { Hub.send(.There(news.paths.clone())) }
+            }
+            .Err(_) => {
+                if Hub.missed() { Hub.send(.Lost) }
+                cursor = START
                 std.tasks.sleep(std.time.millis(delay)) catch { std.tasks.Cancelled {} => return }
-                delay = std.num.min(delay * 2, 30000)
-                wait = false
+                delay = std.num.min(delay * 2, 30_000)
             }
         }
     }
 }
 
-/// Provide PoolTasks at the app root. The caller's event loop stays on its
-/// original thread. Returning from it cancels and joins the polling worker.
-@inline
-pub fn with_worker(c: Config, ui: |std.sync.Mutex<Status>| -> ())
-    needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks, Transport, Guard } {
-    let progress = std.sync.Mutex.new<Status>(.Idle)
-    defer { let _ = std.sync.Mutex.into_inner(move progress) }
-    let stop = std.sync.Atomic.new<bool>(false)
-    scope {
-        let task = fork { live(c, progress, stop) }
-        ui(progress)
-        stop.store(true, .Release)
-        std.tasks.Task.cancel(move task)
+const SECOND: u64 = 1_000_000_000
+/// The shortest time between two passes that send. The first edit goes at once. A note being typed is
+/// saved twice a second, and one pass takes several of those saves.
+const GAP: u64 = SECOND
+
+pub fn work(c: Config) needs { std.sys.Fs, std.sys.Clock, Remote, Hub } {
+    defer Hub.finished()
+    let e = Engine.open(c)
+    let online = false
+    let todo = false
+    let touched = true
+    let stop = false
+    let sent: Option<u64> = .None
+    let again = 15 * SECOND
+    loop {
+        // The state is written once things are quiet, not after every save of a note being typed.
+        let limit = if todo && online { again } else if e.unsaved() { 5 * SECOND } else { 86_400 * SECOND }
+        let next = Hub.next(limit)
+        loop {
+            match next {
+                .None => {}
+                .Some(.Here) => { todo = true; touched = true }
+                .Some(.There(paths)) => { e.look_at(paths); online = true; todo = true }
+                .Some(.Lost) => online = false
+                .Some(.Stop) => stop = true
+            }
+            let since = if sent is .Some(at) { std.sys.Clock.now().saturating_sub(at) } else { GAP }
+            let empty = next is .None
+            next = Hub.next(if touched && online && !stop { GAP.saturating_sub(since) } else { 0 })
+            if empty && next is .None { break }
+        }
+        if !todo || !online {
+            Hub.report(todo && !online, [])
+            if e.unsaved() { e.save() }
+            if stop { return }
+            continue
+        }
+        todo = (try e.pass(touched)) is .Err(_) || !e.settled()
+        touched = todo
+        if e.sent() { sent = .Some(std.sys.Clock.now()) }
+        // Something that keeps failing is tried less and less often.
+        again = if todo { std.num.min(again * 2, 300 * SECOND) } else { 15 * SECOND }
+        Hub.report(todo, e.told())
+        if stop { e.save(); return }
     }
 }
