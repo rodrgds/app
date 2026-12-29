@@ -9,7 +9,11 @@ pub enum Action {
     Focus(ui.Id)
 }
 
+@derive(Copy)
+pub enum Command { Close, Edit, Copy, Front, Back, New, Paste, SelectAll }
+
 pub enum Msg {
+    Menu(Command)
     Input { event: ui.InputEvent, id: ui.Id }
     Fit
     ZoomSelection

@@ -178,6 +178,7 @@ fn State.input(mut s: State, move ev: ui.InputEvent, mut out: Vec<Action>) needs
             s.down(p, button, clicks, ev.mods, mut out)
         }
         .Move => s.motion(p, ev.mods.shift || ev.mods.opt)
+        .Up { button: .Right } => {}
         .Up { .. } => {
             if p != s.pointer { s.motion(p, ev.mods.shift || ev.mods.opt) }
             s.up(s.read_only, mut out)
@@ -201,6 +202,8 @@ fn State.input(mut s: State, move ev: ui.InputEvent, mut out: Vec<Action>) needs
 pub fn on(mut s: State, move msg: Msg, mut out: Vec<Action>) needs { look.Metrics } {
     let mid = ui.canvas.Pt.new(s.width * 0.5, s.height * 0.5)
     if s.read_only && (s.editing.is_some() || s.labeling.is_some()) { s.finish() }
+    let menu = s.menu
+    if !(msg is .Input { .. }) { s.menu = .None }
     match move msg {
         .Input { event, id } => {
             s.focus = id
@@ -218,6 +221,7 @@ pub fn on(mut s: State, move msg: Msg, mut out: Vec<Action>) needs { look.Metric
         .ZoomSelection => s.fit(true)
         .Zoom(z) => s.scale_at(mid, z)
         _ if s.read_only || !(s.drag is .Idle) => return
+        .Menu(command) => if menu is .Some(m) { s.menu_action(m, command, mut out) }
         .Color(c) => s.tint(c, mut out)
         .Delete => s.remove_selected(mut out)
         .Undo => s.restore(false, mut out)
@@ -233,5 +237,6 @@ pub fn on(mut s: State, move msg: Msg, mut out: Vec<Action>) needs { look.Metric
             }
         }
     }
+    if menu.is_some() && s.menu.is_none() && !(out.any { a => a is .Focus(_) }) { out.push(.Focus(s.focus)) }
     s.settle(s.width, s.height)
 }

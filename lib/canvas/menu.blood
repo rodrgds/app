@@ -1,0 +1,104 @@
+namespace canvas
+
+@derive(Copy)
+enum Target { Empty, Card(u64), Edge }
+
+@derive(Copy)
+struct Menu { point: ui.canvas.Pt, target: Target }
+
+pub fn State.menu_open(s: State) -> bool { s.menu.is_some() }
+
+fn State.context(mut s: State, p: ui.canvas.Pt) {
+    if s.read_only || !(s.drag is .Idle) { return }
+    s.space = false
+    s.finish()
+    s.clear_selection()
+    let hit = s.at(p, 0.0)
+    let target: Target = if s.edge_at(p, hit) is .Some(i) {
+        s.edges[i].selected = true
+        .Edge
+    } else if hit is .Some(i) {
+        s.nodes[i].selected = true
+        .Card(i)
+    } else { .Empty }
+    s.menu = .Some(Menu { point: p, target })
+}
+
+/// JSON Canvas stores stacking order in the node array. Reindex edges by
+/// their stable endpoint ids after moving the card, preserving the raw objects.
+fn State.stack_card(mut s: State, i: u64, front: bool, mut out: Vec<Action>) {
+    if i >= s.nodes.len() { return }
+    let to = if front { s.nodes.len() - 1 } else { 0 }
+    if i == to { return }
+    s.checkpoint()
+    let n = s.nodes.remove(i) ?? return
+    s.nodes.insert(to, move n) ?? return
+    for k in std.num.min(i, to)..=std.num.max(i, to) { s.index.insert(s.nodes[k].id.clone(), k) }
+    out.push(.Changed)
+}
+
+fn State.menu_action(mut s: State, m: Menu, command: Command, mut out: Vec<Action>) {
+    match command {
+        .Close => {}
+        .Edit => {
+            if m.target is .Card(i) && s.zoom < DETAIL { s.scale_at(center(s.screen(s.nodes[i].box)), 1.0) }
+            s.press(.Enter, ui.Mods {}, mut out)
+        }
+        .Copy => s.press(.Char { ch: 'c' }, ui.Mods { cmd: true }, mut out)
+        .SelectAll => s.press(.Char { ch: 'a' }, ui.Mods { cmd: true }, mut out)
+        .Front | .Back => if m.target is .Card(i) { s.stack_card(i, command is .Front, mut out) }
+        .New => s.create(.Some(m.point), "text", "", mut out)
+        .Paste => {
+            s.pointer = m.point
+            s.over = true
+            out.push(.Paste)
+        }
+    }
+}
+
+fn State.colors(s: State, i: u64, p: look.Palette, mut v: ui.View<Msg>) {
+    let labels = ["Default", "Red", "Orange", "Yellow", "Green", "Cyan", "Purple"]
+    v.row("colors", ui.Box { h: .Fixed(30.0), justify: .Center }) { mut v =>
+        for k in 0..7 {
+            let code = if k == 0 { "" } else { "$k" }
+            let ink = color(code, p, p.bg)
+            let button = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(p.active), radius: look.RADIUS })
+            v.col_ix(k, ui.Box { w: .Fixed(30.0), h: .Fill, align: .Center, justify: .Center, style: button }) { mut v =>
+                let selected = s.nodes[i].color == code
+                let rim = if selected { p.text } else if k == 0 { p.muted } else { ink }
+                v.rect("dot", ui.Box { w: .Fixed(17.0), h: .Fixed(17.0), style: v.style(ui.Style { bg: .Some(ink), border: .Some(rim), border_w: if selected { 2.0 } else { 1.0 }, radius: 9.0 }) })
+            }
+            v.on_click(.Color(code))
+            v.describe_click_label(labels[k])
+        }
+    }
+}
+
+fn State.context_menu(s: State, m: Menu, p: look.Palette, mut v: ui.View<Msg>) {
+    let rows: u64 = match m.target { .Card(_) => if p.sheet.on { 6 } else { 7 }, .Empty => 4, .Edge => 2 }
+    let at = look.Spot { x: m.point.x, y: m.point.y }
+    let local = look.Palette { sheet: look.Sheet { inset: v.height() - s.height, ..p.sheet }, ..p }
+    look.menu(mut v, "menu", local, at, rows, if m.target is .Card(_) { 2 } else { 0 }, .Menu(.Close), .Some(ui.Size { w: s.width, h: s.height })) { mut v =>
+        match m.target {
+            .Card(i) => {
+                let open = s.nodes[i].kind == "link" || s.nodes[i].kind == "file"
+                look.menu_row(mut v, "edit", p, if open { "external-link" } else { "pencil" }, if open { "Open" } else { "Edit" }, "↵", .Menu(.Edit))
+                look.menu_row(mut v, "duplicate", p, "plus", "Duplicate", "⌘D", .Duplicate)
+                look.menu_row(mut v, "copy", p, "copy", "Copy", "⌘C", .Menu(.Copy))
+                if !p.sheet.on { s.colors(i, p, mut v) }
+                look.menu_rule(mut v, "order", p)
+                look.menu_row(mut v, "front", p, "chevron-up", "Bring to front", "", .Menu(.Front))
+                look.menu_row(mut v, "back", p, "chevron-down", "Send to back", "", .Menu(.Back))
+                look.menu_rule(mut v, "remove", p)
+            }
+            .Empty => {
+                look.menu_row(mut v, "new", p, "plus", "New card", "", .Menu(.New))
+                look.menu_row(mut v, "paste", p, "corner-down-left", "Paste", "⌘V", .Menu(.Paste))
+                look.menu_row(mut v, "all", p, "square-check", "Select all", "⌘A", .Menu(.SelectAll))
+                look.menu_row(mut v, "fit", p, "maximize-2", "Fit", "⌘0", .Fit)
+            }
+            .Edge => look.menu_row(mut v, "label", p, "pencil", "Edit label", "↵", .Menu(.Edit))
+        }
+        if !(m.target is .Empty) { look.menu_row(mut v, "delete", p, "trash-2", "Delete", "", .Delete, true) }
+    }
+}

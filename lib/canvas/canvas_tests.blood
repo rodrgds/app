@@ -257,3 +257,100 @@ test "pasting copied cards moves their bounds to the pointer without changing th
         assert restored.nodes[1].box.x == 1000.0
     }
 }
+
+priv fn right_click(mut s: State, x: f32, y: f32, mut out: Vec<Action>) needs { look.Metrics } {
+    event(mut s, .Down { button: .Right, clicks: 1 }, x, y, mut out)
+    event(mut s, .Up { button: .Right }, x, y, mut out)
+}
+
+priv fn choose(mut s: State, key: str) needs { std.r#test.Asserts } {
+    let w = ui.Scene.open<Msg>(256, s.width, s.height)
+    defer w.close()
+    let sh = ui.FakeShell {}
+    w.prefer(.Instant)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, paint)
+    let menu = ui.key("canvas").child("actions").child("menu").child("frame").child("card").child("commands")
+    let .Some(box) = w.rect_of(menu.child(key)) else { assert false; return }
+    let p = center(box)
+    w.input_with(mut s, .Down { x: p.x, y: p.y }, paint, update)
+    w.input_with(mut s, .Up { x: p.x, y: p.y }, paint, update)
+}
+
+test "right drag never pans or moves cards, and menu stacking survives save and undo" {
+    provide { look.Metrics.Fixed } {
+        let s = new(PAIR)?
+        let out: Vec<Action> = []
+        s.space = true
+        event(mut s, .Down { button: .Right, clicks: 1 }, 95.0, 60.0, mut out)
+        event(mut s, .Move, 215.0, 150.0, mut out)
+        event(mut s, .Up { button: .Right }, 215.0, 150.0, mut out)
+        assert s.left == 0.0 && s.top == 0.0 && text(s) == PAIR
+        s.space = false
+        right_click(mut s, 95.0, 60.0, mut out)
+        choose(mut s, "front")
+        let saved = new(text(s))?
+        assert saved.nodes[1].id == "a" && s.index.get("a")? == 1
+        right_click(mut s, 95.0, 60.0, mut out)
+        choose(mut s, "back")
+        assert s.nodes[0].id == "a" && s.index.get("a")? == 0
+        on(mut s, .Undo, mut out)
+        on(mut s, .Undo, mut out)
+        assert text(s) == PAIR
+    }
+}
+
+test "empty space and wire context menus act on their original target" {
+    provide { look.Metrics.Fixed } {
+        let s = new(PAIR)?
+        let out: Vec<Action> = []
+        drag(mut s, 200.0, 60.0, 400.0, 60.0, mut out)
+        right_click(mut s, 300.0, 60.0, mut out)
+        choose(mut s, "label")
+        event(mut s, .Text { text: "Next" }, 0.0, 0.0, mut out)
+        assert s.edges[0].label == "Next"
+        right_click(mut s, 300.0, 60.0, mut out)
+        choose(mut s, "delete")
+        assert s.edges.is_empty() && s.nodes.len() == 2
+        right_click(mut s, 240.0, 470.0, mut out)
+        choose(mut s, "new")
+        assert s.nodes.len() == 3 && center(s.nodes[2].box) == ui.canvas.Pt.new(240.0, 470.0)
+    }
+}
+
+test "editing through the card menu puts keystrokes back in the card" {
+    let s = new(PAIR)?
+    let out: Vec<Action> = []
+    provide { look.Metrics.Fixed } { right_click(mut s, 95.0, 60.0, mut out) }
+    let w = ui.Scene.open<Msg>(256, s.width, s.height)
+    defer w.close()
+    let sh = ui.FakeShell {}
+    w.prefer(.Instant)
+    let events: Vec<ui.Input> = [.Down { x: 149.0, y: 80.0 }, .Up { x: 149.0, y: 80.0 }, .Commit { text: "!" }]
+    for ev in events {
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, paint)
+        w.input_with(mut s, ev, paint, update)
+    }
+    assert s.nodes[0].body == "**A**!"
+}
+
+test "the phone menu keeps Delete on screen below the page header" {
+    let s = new(PAIR)?
+    let out: Vec<Action> = []
+    provide { look.Metrics.Fixed } {
+        s.settle(390.0, 750.0)
+        right_click(mut s, 95.0, 60.0, mut out)
+    }
+    let w = ui.Scene.open<Msg>(256, 390.0, 844.0)
+    defer w.close()
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}) { state, mut v =>
+        let p = look.dark()
+        p.sheet = look.Sheet { on: true, top: 47.0, bottom: 34.0 }
+        v.col("page", ui.Box { h: .Fill, pad: ui.Insets { top: 94.0 } }) { mut v =>
+            draw(state, p, mut v) { move msg => move msg }
+        }
+    }
+    let menu = ui.key("page").child("canvas").child("actions").child("menu").child("frame").child("card").child("commands")
+    let row = w.rect_of(menu.child("delete")) ?? fail std.NotFound {}
+    assert row.bottom() <= 810.0 && row.h >= look.TOUCH
+}
