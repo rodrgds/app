@@ -22,9 +22,8 @@ async function journalKey() {
   }
   throw Error("No local journal");
 }
-const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-export const post = (route, body = "") => fetch("/api/" + route, {
-  method: "POST", headers: {"X-Rgo":"1"}, body, signal: AbortSignal.timeout(30000)
+export const post = (route, body = "", signal = AbortSignal.timeout(30000)) => fetch("/api/" + route, {
+  method: "POST", headers: {"X-Rgo":"1"}, body, signal
 });
 const change = (op, path, text = "", version = "", to = "") => ({op, path, version, text, to});
 const uploads = new Map();
@@ -201,35 +200,65 @@ export async function files() {
     if (changes.length) emit(101);
   }
 
+  let poll, nextPoll, retrySave, backoff=500;
+  const visible=()=>navigator.onLine && !document.hidden;
+  function schedule(delay=0) {
+    clearTimeout(nextPoll);
+    if (visible() && !poll && !queue.length && !flushing) nextPoll=setTimeout(watch,delay);
+  }
   async function watch() {
-    let delay=500;
-    while (true) {
-      try {
-        const base=cursor;
-        const change=event(await (await post("changes",base)).text());
-        if (change.paths.length && base===cursor && !queue.length && !flushing) {
-          const generation=revision;
-          const all=!change.cursor || change.paths.includes("");
-          const patch=await fetchRows(all?null:change.paths);
-          // Files can change again between the event and the row request.
-          // Ask from the old cursor again so we receive the union of paths.
-          if (!all && change.cursor!==patch.cursor) continue;
-          if (generation!==revision) continue;
-          if (!await cache.update(base,patch)) {
-            const cached=await cache.load();
-            if (generation===revision && cached) refresh({...cached,full:true});
-          } else if (generation===revision) refresh(patch);
-        } else if (queue.length) await sleep(600);
-        retry=false; delay=500; status();
-        if (queue.length) flush();
-      } catch {
-        retry=true; status(); await sleep(delay); delay=Math.min(delay*2,8000);
+    if (!visible() || poll || queue.length || flushing) return;
+    const request=new AbortController();
+    poll=request;
+    const timeout=setTimeout(()=>request.abort(),30000);
+    let delay=0;
+    try {
+      const base=cursor;
+      const response=await post("changes",base,request.signal);
+      if (!response.ok) throw Error("Changes unavailable");
+      const change=event(await response.text());
+      backoff=500; retry=false;
+      if (!visible() || !change.paths.length || base!==cursor || queue.length || flushing) return;
+      const generation=revision;
+      const all=!change.cursor || change.paths.includes("");
+      const patch=await fetchRows(all?null:change.paths);
+      // Files can change again between the event and the row request.
+      // Ask from the old cursor again so we receive the union of paths.
+      if (!all && change.cursor!==patch.cursor) return;
+      if (generation!==revision) return;
+      if (!await cache.update(base,patch)) {
+        const cached=await cache.load();
+        if (generation===revision && cached) refresh({...cached,full:true});
+      } else if (generation===revision) refresh(patch);
+    } catch {
+      if (!request.signal.aborted) {
+        retry=true; delay=backoff; backoff=Math.min(backoff*2,8000);
       }
+    } finally {
+      clearTimeout(timeout);
+      poll=null;
+      status();
+      schedule(delay);
     }
   }
-
+  function resume() {
+    clearTimeout(retrySave);
+    if (visible()) {
+      retry=false; backoff=500;
+      flush(); schedule();
+    } else {
+      clearTimeout(nextPoll);
+      poll?.abort();
+      // A foreground edit can still be waiting for its debounce. Send it
+      // once when hiding, without cancelling a save that already started.
+      if (navigator.onLine && pending) { clearTimeout(pending); flush(); }
+    }
+    status();
+  }
   async function flush() {
-    if (flushing || conflict || refused || !queue.length) return;
+    if (!navigator.onLine || flushing || conflict || refused || !queue.length) return;
+    clearTimeout(pending); pending=null;
+    clearTimeout(retrySave);
     flushing = true;
     try {
       while (queue.length) {
@@ -278,8 +307,10 @@ export async function files() {
         retry = false;
         persist();
       }
-    } catch { retry = true; setTimeout(flush, 2500); }
-    finally { flushing = false; status(); }
+    } catch {
+      retry=true;
+      if (visible()) retrySave=setTimeout(flush,2500);
+    } finally { flushing=false; status(); schedule(); }
   }
   function enqueue(code, name, data) {
     if (code===7) {
@@ -295,7 +326,7 @@ export async function files() {
       for (let i=queue.length-1;i>=0;i--) if (queue[i].path === name) queue.splice(i,1);
       if (conflict.remote) view.set(name,conflict.remote);
       else view.delete(name);
-      conflict = null; persist(); setTimeout(flush); return true;
+      conflict = null; persist(); setTimeout(flush); schedule(); return true;
     }
     if (!name.startsWith("v/")) return false;
     const path = name.slice(2);
@@ -321,7 +352,7 @@ export async function files() {
       return true;
     }
     const tail = queue.at(-1);
-    const combine=op.op==="write" && tail && tail!==queue[0] && tail.path===path && tail.op==="write";
+    const combine=op.op==="write" && tail && (!flushing || tail!==queue[0]) && tail.path===path && tail.op==="write";
     const original=tail?.text;
     if (combine) tail.text=data;
     else queue.push(op);
@@ -351,9 +382,11 @@ export async function files() {
     },
     enqueue,
     start(send) {
-      emit = send; status(); flush(); watch();
-      addEventListener("online", () => { retry = false; status(); flush(); });
-      addEventListener("offline", status);
+      emit=send;
+      addEventListener("online",resume);
+      addEventListener("offline",resume);
+      document.addEventListener("visibilitychange",resume);
+      resume();
       addEventListener("beforeunload", e => { if (failed) { e.preventDefault(); e.returnValue = ""; } });
     }
   };
