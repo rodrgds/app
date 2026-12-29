@@ -1,0 +1,286 @@
+/// What a phone shows around the page: the header, the drawer, the round button and the sheets it
+/// opens, and the buttons above the keyboard. `mobile.blood` says where they are.
+namespace app
+
+const TITLE_PT: f32 = 16.0
+const TOOL_H: f32 = 48.0
+const TOOL_W: f32 = 48.0
+const GLYPH: f32 = 22.0
+
+struct Offer { icon: str, label: str }
+
+/// What the round button offers, in the order of `State.offer`.
+fn menu() -> Vec<Offer> {
+    [
+        Offer { icon: "list-checks", label: "New task" }
+        Offer { icon: "square-pen", label: "New note" }
+        Offer { icon: "calendar-days", label: "Today’s note" }
+        Offer { icon: "pen-line", label: "New blog post" }
+        Offer { icon: "heart", label: "New fave" }
+        Offer { icon: "laptop", label: "New use" }
+    ]
+}
+
+/// The buttons above the keyboard, in the order of `State.use_tool`.
+fn tools() -> Vec<Offer> {
+    [
+        Offer { icon: "square-check", label: "Checkbox" }
+        Offer { icon: "list", label: "Bullet" }
+        Offer { icon: "list-indent-increase", label: "Indent" }
+        Offer { icon: "list-indent-decrease", label: "Outdent" }
+        Offer { icon: "link", label: "Link to a note" }
+        Offer { icon: "bold", label: "Bold" }
+        Offer { icon: "italic", label: "Italic" }
+        Offer { icon: "image", label: "Picture" }
+        Offer { icon: "undo-2", label: "Undo" }
+    ]
+}
+
+/// How far the buttons can scroll. The one that hides the keyboard stays in its corner.
+fn State.tools_over(s: State) -> f32 { std.num.max(tools().len().to_f32() * TOOL_W + 8.0 - (s.w - TOOL_W - 8.0), 0.0) }
+
+fn State.tool_at(s: State, x: f32) -> Option<u64> {
+    if x > s.w - TOOL_W - 8.0 { return .Some(tools().len()) }
+    let i = ((x - 4.0 - s.hand.tools.x) / TOOL_W).to_u64()
+    if i < tools().len() { .Some(i) } else { .None }
+}
+
+fn face(color: ui.Color, size: f32, weight: u8 = ui.FACE_REGULAR) -> ui.Style { ui.Style { color: .Some(color), font: ui.Font.sized(size, weight), text_trim: .Cap } }
+
+/// A button a finger hits: 44 pt around a small picture.
+fn press(mut v: ui.View<Msg>, key: str, p: look.Palette, icon: str, label: str, ink: ui.Color, move msg: Msg) {
+    let st = v.style(ui.Style { radius: 10.0, pressed_bg: .Some(p.active), bg: .Some(ui.Color.clear()) })
+    v.row(key, ui.Box { w: .Fixed(look.TOUCH), h: .Fixed(look.TOUCH), align: .Center, justify: .Center, style: st }) { mut v => look.icon(mut v, "icon", icon, GLYPH, ink) }
+    v.on_click(move msg)
+    v.describe_label(label)
+}
+
+/// One line of a sheet or a list, as wide as the screen.
+fn line(mut v: ui.View<Msg>, i: u64, icon: str, label: str, more: str, on: bool, height: f32, p: look.Palette, move msg: Msg) {
+    let st = v.style(ui.Style { bg: .Some(if on { p.active } else { ui.Color.clear() }), pressed_bg: .Some(p.active) })
+    v.row_ix(i, ui.Box { h: .Fixed(height), gap: 16.0, align: .Center, pad: ui.Insets.xy(20.0, 0.0), style: st }) { mut v =>
+        look.icon(mut v, "icon", icon, GLYPH, if on { p.accent } else { p.side_muted })
+        v.text_box("label", label, .Fill, .Fixed(height), v.style(face(p.text, TITLE_PT)))
+        if !more.is_empty() { v.text("more", more, v.style(face(p.muted, 13.0))) }
+    }
+    v.on_click(move msg)
+    v.describe_label(label)
+}
+
+fn shade(mut v: ui.View<Msg>, key: str, left: f32, much: f32, msg: Option<Msg>) {
+    let st = v.style(ui.Style { overlay: true, blocks_input: msg is .Some, bg: .Some(ui.Color.from_rgb(0x000000, much)) })
+    v.row(key, ui.Box { h: .Fill, pad: ui.Insets { left } }) { mut v =>
+        v.rect("shade", ui.Box { w: .Fill, h: .Fill, style: st })
+        if msg is .Some(m) { v.on_click(m.clone()) }
+        v.decorative()
+    }
+}
+
+fn phone(s: State, p: look.Palette, mut v: ui.View<Msg>) {
+    let drawer = s.hand.drawer.x
+    let back = s.hand.back.x
+    let sliding = drawer > 0.0 || back > 0.0
+    if back > 0.0 {
+        if s.hand.under is .Some(under) {
+            // The page behind moves a third as far, so it seems to lie deeper.
+            let x = (back - s.w) / 3.0
+            v.row("under", ui.Box { w: .Fixed(s.w), h: .Fill, pad: ui.Insets { left: x } }) { mut v =>
+                v.col("page", ui.Box { w: .Fixed(s.w), h: .Fill }) { mut v => header(s, under, p, mut v); body(s, under, p, mut v) }
+            }
+        }
+        shade(mut v, "behind", 0.0, 0.3 * (1.0 - back / s.w), .None)
+    }
+    let x = drawer + back
+    v.row("root", ui.Box { w: .Fixed(s.w + x), h: .Fill, pad: ui.Insets { left: x } }) { mut v =>
+        let st = v.style(ui.Style { bg: .Some(p.bg), overlay: back > 0.0, blocks_input: false, clip_children: true, shadow_blur: if sliding { 24.0 } else { 0.0 }, shadow_alpha: if sliding { 0.4 } else { 0.0 } })
+        v.col("main", ui.Box { w: .Fixed(s.w), h: .Fill, style: st }) { mut v =>
+            header(s, s.tabs[s.at].page, p, mut v)
+            pulled(s, p, mut v)
+            body(s, s.tabs[s.at].page, p, mut v)
+            if s.tooling() { toolbar(s, p, mut v) }
+            if s.mobile.keyboard > 0.0 { v.spacer("keyboard", .Fill, .Fixed(s.mobile.keyboard)) }
+        }
+    }
+    if s.fab_shown() && s.hand.fab.x < 0.99 { round(s, x, p, mut v) }
+    if drawer > 0.0 {
+        let w = s.drawer_width()
+        shade(mut v, "aside", drawer, 0.45 * drawer / w, .Some(.Run(.ToggleSidebar)))
+        v.row("drawer", ui.Box { w: .Fixed(drawer), h: .Fill, pad: ui.Insets { left: drawer - w } }) { mut v =>
+            let st = v.style(ui.Style { bg: .Some(p.bg), overlay: true, clip_children: true })
+            v.col("places", ui.Box { w: .Fixed(w), h: .Fill, pad: ui.Insets { top: s.mobile.top, bottom: s.mobile.bottom }, style: st }) { mut v =>
+                side.draw(s.side, p, mut v) { move m => Msg.Side(move m) }
+            }
+        }
+    }
+    match s.hand.panel {
+        .Menu => offers(s, p, mut v)
+        .Tabs => open_tabs(s, p, mut v)
+        .None => {}
+    }
+}
+
+fn header(s: State, page: Page, p: look.Palette, mut v: ui.View<Msg>) {
+    let bg = v.style(ui.Style { bg: .Some(p.bg) })
+    v.row("header", ui.Box { h: .Fixed(s.bar()), align: .Center, pad: ui.Insets { left: 4.0 + s.mobile.left, right: 4.0 + s.mobile.right, top: s.mobile.top }, style: bg }) { mut v =>
+        press(mut v, "menu", p, "menu", "Show sidebar", p.side_muted, .Run(.ToggleSidebar))
+        if page is .Note(_) && !s.tabs[s.at].back.is_empty() { press(mut v, "back", p, "chevron-left", "Go back", p.side_muted, .Run(.Back)) }
+        // A page says its own name large, right below.
+        let name = if page is .Note(_) { title(page) } else { "" }
+        v.text_box("title", name, .Fill, .Fixed(look.TOUCH), v.style(ui.Style { pad: ui.Insets.xy(6.0, 0.0), ..face(p.text, TITLE_PT, ui.FACE_SEMIBOLD) }))
+        let st = v.style(ui.Style { radius: 10.0, bg: .Some(ui.Color.clear()), pressed_bg: .Some(p.active) })
+        v.row("tabs", ui.Box { w: .Fixed(look.TOUCH), h: .Fixed(look.TOUCH), align: .Center, justify: .Center, style: st }) { mut v =>
+            let box = v.style(ui.Style { radius: 6.0, border: .Some(p.side_muted), border_w: 1.75 })
+            v.row("count", ui.Box { w: .Fixed(21.0), h: .Fixed(21.0), align: .Center, justify: .Center, style: box }) { mut v =>
+                v.text("n", "${s.tabs.len()}", v.style(face(p.side_muted, 12.0, ui.FACE_SEMIBOLD)))
+            }
+        }
+        v.on_click(.Panel(.Tabs))
+        v.describe_label("Open tabs")
+        press(mut v, "search", p, "search", "Go to note", p.side_muted, .Run(.Switch))
+    }
+}
+
+/// The room a page pulled down leaves, saying what letting go does.
+fn pulled(s: State, p: look.Palette, mut v: ui.View<Msg>) {
+    let y = s.hand.pull.x
+    if y <= 0.0 { return }
+    let ready = y >= PULL
+    let clip = v.style(ui.Style { clip_children: true })
+    v.row("pull", ui.Box { h: .Fixed(y), align: .Center, justify: .Center, gap: 8.0, style: clip }) { mut v =>
+        let ink = (if ready { p.accent } else { p.muted }).with_alpha(std.num.clamp((y - 14.0) / 30.0, 0.0, 1.0))
+        look.icon(mut v, "icon", "search", 18.0, ink)
+        v.text("say", if ready { "Let go to search" } else { "Pull to search" }, v.style(face(ink, 14.0, ui.FACE_MEDIUM)))
+    }
+}
+
+fn round(s: State, x: f32, p: look.Palette, mut v: ui.View<Msg>) {
+    let at = s.fab_box()
+    v.row("add", ui.Box { w: .Fixed(at.x + x + at.w), h: .Fixed(at.y + at.h), pad: ui.Insets { left: at.x + x, top: at.y } }) { mut v =>
+        let st = v.style(ui.Style { bg: .Some(p.accent), pressed_bg: .Some(p.accent_hover), radius: FAB / 2.0, shadow_blur: 16.0, shadow_dy: 4.0, shadow_alpha: 0.3, overlay: true })
+        v.row("button", ui.Box { w: .Fixed(at.w), h: .Fixed(at.h), align: .Center, justify: .Center, style: st }) { mut v => look.icon(mut v, "plus", "plus", 26.0, p.bg) }
+        v.on_click(.Panel(.Menu))
+        v.describe_label("New")
+    }
+}
+
+fn offers(s: State, p: look.Palette, mut v: ui.View<Msg>) {
+    look.modal(mut v, "menu", p, s.w, .Panel(.None)) { mut v =>
+        let list = menu()
+        for i in 0..list.len() { line(mut v, i, list[i].icon, list[i].label, "", s.hand.pick == .Some(i), MENU_ROW, p, .Pick(i)) }
+    }
+}
+
+fn icon_of(page: Page) -> str {
+    match page {
+        .Note(path) => if ends_in(path, "canvas") { "layout-dashboard" } else { "file-text" }
+        .View(id) => { for g in places() { for x in g.places { if x.id == id { return x.icon.clone() } } }; "file-text" }
+        .Empty => "plus"
+    }
+}
+
+fn open_tabs(s: State, p: look.Palette, mut v: ui.View<Msg>) {
+    look.modal(mut v, "tabs", p, s.w, .Panel(.None)) { mut v =>
+        v.row("head", ui.Box { h: .Fixed(TAB_ROW), align: .Center, pad: ui.Insets { left: 20.0, right: 8.0 } }) { mut v =>
+            v.text_box("title", if s.tabs.len() == 1 { "1 tab" } else { "${s.tabs.len()} tabs" }, .Fill, .Fixed(TAB_ROW), v.style(face(p.text, 17.0, ui.FACE_SEMIBOLD)))
+            press(mut v, "new", p, "plus", "New tab", p.accent, .Run(.NewTab))
+        }
+        v.scroll("list", ui.Box { h: .Fixed(s.tab_room()) }) { mut v =>
+            for i in 0..s.tabs.len() {
+                let x = if i == s.hand.row_at { s.hand.row.x } else { 0.0 }
+                let st = v.style(ui.Style { bg: .Some(if x < 0.0 { p.red } else { ui.Color.clear() }), clip_children: true })
+                v.row_at("tab", i, ui.Box { w: .Fixed(s.w), h: .Fixed(TAB_ROW), style: st }) { mut v =>
+                    v.row("slide", ui.Box { w: .Fixed(s.w + x), h: .Fill, pad: ui.Insets { left: x }, style: v.style(ui.Style { bg: .Some(p.raised) }) }) { mut v =>
+                        line(mut v, 0, icon_of(s.tabs[i].page), title(s.tabs[i].page), "", i == s.at, TAB_ROW, p, .PickTab(i))
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn toolbar(s: State, p: look.Palette, mut v: ui.View<Msg>) {
+    let bg = v.style(ui.Style { bg: .Some(p.raised), clip_children: true })
+    v.row("tools", ui.Box { h: .Fixed(TOOL_H), align: .Center, style: bg }) { mut v =>
+        let clip = v.style(ui.Style { clip_children: true })
+        v.row("strip", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets { left: 4.0 + s.hand.tools.x }, style: clip }) { mut v =>
+            let list = tools()
+            for i in 0..list.len() { tool(mut v, i, list[i].icon, list[i].label, p) }
+        }
+        v.rect("line", ui.Box { w: .Fixed(1.0), h: .Fixed(24.0), style: v.style(ui.Style { bg: .Some(p.edge) }) })
+        tool(mut v, tools().len(), "keyboard-off", "Hide the keyboard", p)
+        v.rect("end", ui.Box { w: .Fixed(7.0), h: .Fixed(1.0) })
+    }
+}
+
+fn tool(mut v: ui.View<Msg>, i: u64, icon: str, label: str, p: look.Palette) {
+    let st = v.style(ui.Style { radius: 10.0, bg: .Some(ui.Color.clear()), pressed_bg: .Some(p.active) })
+    v.row_ix(i, ui.Box { w: .Fixed(TOOL_W), h: .Fixed(TOOL_H), align: .Center, justify: .Center, style: st }) { mut v => look.icon(mut v, "icon", icon, GLYPH, p.text) }
+    v.on_click(.Tool(i))
+    v.describe_label(label)
+}
+
+/// An empty tab on a phone: the notes used last, within reach of a thumb.
+fn phone_start(s: State, p: look.Palette, mut v: ui.View<Msg>) {
+    v.col("start", ui.Box { h: .Fill, pad: ui.Insets { top: 12.0 } }) { mut v =>
+        v.row("recent", ui.Box { h: .Fixed(36.0), align: .Center, pad: ui.Insets.xy(20.0, 0.0) }) { mut v => v.text("label", "Recent", v.style(face(p.side_muted, 13.0, ui.FACE_SEMIBOLD))) }
+        let list = s.latest()
+        for i in 0..list.len() { line(mut v, i, icon_of(page_for(list[i])), name_of(list[i]), "", false, TAB_ROW, p, .OpenPath(list[i].clone())) }
+    }
+}
+
+/// Do what a menu item says.
+fn State.offer(mut s: State, i: u64, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, ui.WindowHost, Chooser } {
+    s.hand.write = true
+    match i {
+        0 => {
+            s.show(.View(TASKS), false)
+            handle(mut s, .Board(.Add(ui.key("window").child("root").child("main").child("board").child("page"), true, "")), mut cmds)
+        }
+        1 => run(mut s, .NewNote)
+        2 => run(mut s, .Today)
+        3 => s.open_link("?new=posts", mut cmds)
+        4 => s.open_link("?new=faves", mut cmds)
+        _ => s.open_link("?new=uses", mut cmds)
+    }
+    if s.finding() || s.cover() is .Menu { s.leave_sheet() } else { s.hand.panel = .None }
+}
+
+fn State.use_tool(mut s: State, i: u64, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, ui.WindowHost, Chooser } {
+    let .Some(n) = s.current() else { return }
+    let rev = s.notes[n].e.doc.rev
+    let key: Option<(ui.KeyIn, ui.Mods)> = match i {
+        2 => .Some((.Tab, ui.Mods {}))
+        3 => .Some((.Tab, ui.Mods { shift: true }))
+        5 => .Some((.Char { ch: 'b' }, ui.Mods { cmd: true }))
+        6 => .Some((.Char { ch: 'i' }, ui.Mods { cmd: true }))
+        8 => .Some((.Char { ch: 'z' }, ui.Mods { cmd: true }))
+        _ => .None
+    }
+    if key is .Some(k) { handle(mut s, .Edit(.Key { key: k.0, mods: k.1 }), mut cmds); return }
+    match i {
+        0 => s.notes[n].e.toggle_list("- [ ] ")
+        1 => s.notes[n].e.toggle_list("- ")
+        // Typing it opens the suggestions, as it does by hand.
+        4 => { handle(mut s, .Edit(.Text("[[")), mut cmds); return }
+        7 => { paste_picture(mut s, n, mut cmds); return }
+        _ => { s.notes[n].e.focused = false; cmds.focus(ui.NO_KEY); return }
+    }
+    provide { look.Metrics.Host(s.host) } { s.notes[n].e.reveal() }
+    if s.notes[n].e.doc.rev != rev { changed(mut s, mut cmds) }
+}
+
+/// Lay out the page a swipe back is about to uncover.
+fn State.peek(mut s: State) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
+    if !(s.hand.hold is .Back) && s.hand.back.x <= 0.0 { return }
+    let back = s.tabs[s.at].back.len()
+    if back == 0 { return }
+    let to = s.tabs[s.at].back[back - 1].clone()
+    if to is .Note(path) && !s.load(path) { return }
+    // The site keeps one entry open at a time, so its form can't be on both pages.
+    if to is .Note(path) && site.kind(path) is .Some { return }
+    let here = std.mem.replace(mut s.tabs[s.at].page, to.clone())
+    if to is .View(_) { s.load_place() }
+    s.fit()
+    s.tabs[s.at].page = move here
+    s.hand.under = .Some(move to)
+}

@@ -1,0 +1,81 @@
+/// A finger for trying the phone layout on the desktop, for pictures and by hand. RGO_PHONE=1 opens the
+/// app as a phone (RGO_PHONE=360x740 for another size). RGO_TOUCH plays a script before the picture is
+/// taken, one step per frame:
+///   d30,400 finger down    m200,400 move there over ten frames    f200,400 the same in three
+///   u finger up            k320 keyboard this high                w20 wait twenty frames
+///   tHello types Hello (_ is a space)
+namespace app
+
+@derive(Copy)
+enum Step { Down(f32, f32), Move(f32, f32), Up, Keyboard(f32), Type(u8), Rest }
+
+pub struct Finger {
+    steps: Vec<Step> = []
+    at: u64 = 0
+    x: f32 = 0.0
+    y: f32 = 0.0
+    /// Sixty frames a second whatever the real speed, so a script always gives the same picture.
+    pub now: f64 = 1000.0
+    /// The app took this touch, so it is no click.
+    taken: bool = false
+    moved: bool = false
+}
+
+fn number(t: str) -> f32 { (std.num.parse_f64(t) catch { _ => 0.0 }).to_f32() }
+
+fn pair(t: str) -> (f32, f32) { let c = t.find(",") ?? t.find("x") ?? return (0.0, 0.0); (number(t[..c]), number(t[c + 1..])) }
+
+fn script(text: str) -> Finger {
+    let f = Finger {}
+    let x: f32 = 0.0
+    let y: f32 = 0.0
+    for word in text.split(" ") {
+        if word.is_empty() { continue }
+        let rest = word[1..]
+        match word.byte(0) {
+            'd' => { let (a, b) = pair(rest); x = a; y = b; f.steps.push(.Down(a, b)) }
+            'm' | 'f' => {
+                let (a, b) = pair(rest)
+                let n: u64 = if word.byte(0) == 'm' { 10 } else { 3 }
+                for i in 1..=n { let k = i.to_f32() / n.to_f32(); f.steps.push(.Move(x + (a - x) * k, y + (b - y) * k)) }
+                x = a
+                y = b
+            }
+            'u' => f.steps.push(.Up)
+            'k' => f.steps.push(.Keyboard(number(rest)))
+            'w' => for _ in 0..number(rest).to_u64() { f.steps.push(.Rest) }
+            't' => for i in 0..rest.len() { f.steps.push(.Type(rest.byte(i))) }
+            _ => {}
+        }
+    }
+    f
+}
+
+/// Play one step. What the app doesn't take goes to the window, as a browser would send it.
+fn Finger.play(mut f: Finger, mut s: State) -> Vec<ui.Input> needs { std.sys.Fs, ui.WindowHost } {
+    f.now += 1000.0 / 60.0
+    let out: Vec<ui.Input> = []
+    if f.at >= f.steps.len() { return out }
+    let step = f.steps[f.at]
+    f.at += 1
+    match step {
+        .Down(x, y) => { f.x = x; f.y = y; f.moved = false; f.taken = touch(mut s, 1, 1, x, y, f.now) }
+        .Move(x, y) => {
+            let dy = f.y - y
+            f.moved = true
+            f.x = x
+            f.y = y
+            if touch(mut s, 1, 2, x, y, f.now) { f.taken = true } else if !f.taken { out.push(.Wheel { x, y, dy, precise: true }) }
+        }
+        .Up => {
+            if touch(mut s, 1, 3, f.x, f.y, f.now) { f.taken = true }
+            if !f.taken && !f.moved { out.push(.Down { x: f.x, y: f.y }); out.push(.Up { x: f.x, y: f.y }) }
+        }
+        .Keyboard(h) => { s.mobile.keyboard = h; s.fit() }
+        .Type(c) => { let t = ""; t.push_char(std.text.Char(if c == '_' { 32 } else { c.to_u32() })); out.push(.Commit { text: move t }) }
+        .Rest => {}
+    }
+    out
+}
+
+fn Finger.done(f: Finger) -> bool { f.at >= f.steps.len() }

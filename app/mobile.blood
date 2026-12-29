@@ -8,7 +8,7 @@
 /// - it calls `animate` on every step, also ones that no touch caused, and draws again while that
 ///   returns true. Standing still costs nothing.
 /// Work that needs files waits in `Hand.due`. The host sends `.Settle` whenever `State.refocus` is
-/// set, and that does it.
+/// set, and that does it. `State.typing` says whether the on-screen keyboard should be up.
 ///
 /// Which way a finger goes is decided once, after 8 pt:
 /// - right from the left edge, in a note opened from somewhere: back
@@ -40,16 +40,34 @@ enum Hold {
     /// On the page beside the open drawer. Lifting there closes it.
     Aside
     Drawer
+    Back
+    Pull
+    Sheet
+    /// On the round button, or sliding from it over what it offers.
+    Fab
+    /// Pushing a tab out of the list.
+    Row(u64)
+    /// On the bar above the keyboard, which scrolls sideways.
+    Tools
     /// Taken, but nothing follows it.
     Spent
 }
 
+/// What the app itself opens as a sheet. Everything else comes from the features.
+@derive(Copy, Eq)
+pub enum Panel { None, Menu, Tabs }
+
+/// Whose sheet is on screen.
+@derive(Copy, Eq)
+enum Cover { None, Find, Name, Board, Site, Menu, Tabs }
+
 pub struct Hand {
     hold: Hold = .None
     id: u32 = 0
-    /// Where it went down, where it is, and how fast it moves in points per second.
+    /// Where it went down and when, where it is, and how fast it moves in points per second.
     x0: f32 = 0.0
     y0: f32 = 0.0
+    t0: f64 = 0.0
     x: f32 = 0.0
     y: f32 = 0.0
     vx: f32 = 0.0
@@ -62,23 +80,181 @@ pub struct Hand {
     drawer: motion.Value = motion.Value { x: 0.0, v: 0.0, to: 0.0 }
     /// `side.collapsed` as this file last left it, to notice when someone else changes it.
     collapsed: bool = true
+    /// How far the page is pushed aside to go back, and what shows under it.
+    back: motion.Value = motion.Value { x: 0.0, v: 0.0, to: 0.0 }
+    under: Option<Page> = .None
+    /// How far the page is pulled down.
+    pull: motion.Value = motion.Value { x: 0.0, v: 0.0, to: 0.0 }
+    panel: Panel = .None
+    /// Points the sheet is below its place, and whose it is.
+    sheet: motion.Value = motion.Value { x: 0.0, v: 0.0, to: 0.0 }
+    cover: Cover = .None
+    leaving: bool = false
+    /// The item under a finger that slid here from the round button.
+    pick: Option<u64> = .None
+    /// 0 in its place, 1 slid away.
+    fab: motion.Value = motion.Value { x: 0.0, v: 0.0, to: 0.0 }
+    /// The highest or lowest the finger got while scrolling this way.
+    turn: f32 = 0.0
+    row: motion.Value = motion.Value { x: 0.0, v: 0.0, to: 0.0 }
+    row_at: u64 = 0
+    tools: motion.Value = motion.Value { x: 0.0, v: 0.0, to: 0.0 }
+    /// Waits for the next `.Settle`.
+    due: Option<Msg> = .None
+    /// The note about to open is for writing, so the keyboard comes up with it.
+    write: bool = false
     clock: f64 = 0.0
 }
 
 const NARROW: f32 = 680.0
 const SLOP: f32 = 8.0
+/// Where a drag to the right means back.
+const EDGE_W: f32 = 28.0
 const GLIDE: motion.Spring = motion.Spring { duration: 0.34, bounce: 0.0 }
+const HEADER: f32 = 44.0
+pub const FAB: f32 = 56.0
+const FAB_GAP: f32 = 16.0
+const MENU_ROW: f32 = 52.0
+const TAB_ROW: f32 = 52.0
+/// Pulled this far, letting go opens the quick switcher.
+const PULL: f32 = 64.0
+/// Holding the round button this long opens it without letting go.
+const HOLD_MS: f64 = 170.0
 
 /// Whether the phone layout is on.
 pub fn State.phone(s: State) -> bool { s.mobile.touch && s.w < NARROW }
 
+/// The bar at the top of the page.
+pub fn State.bar(s: State) -> f32 { if s.phone() { s.mobile.top + HEADER } else { BAR } }
+
+/// What the page has below the bar.
+pub fn State.page_height(s: State) -> f32 { s.h - s.bar() - s.foot() }
+
+/// What the keyboard and the buttons above it take from the page.
+fn State.foot(s: State) -> f32 { if s.phone() { s.mobile.keyboard + (if s.tooling() { TOOL_H } else { 0.0 }) } else { 0.0 } }
+
+/// The buttons for writing are up: a note has the keyboard.
+fn State.tooling(s: State) -> bool {
+    if !s.phone() || s.mobile.keyboard <= 0.0 || s.finding() { return false }
+    s.current() is .Some(i) && s.notes[i].board is .None && s.notes[i].e.focused
+}
+
+/// Whether something on screen takes text, so a phone's keyboard should be up. Fields say so themselves.
+pub fn State.typing(s: State) -> bool { s.current() is .Some(i) && s.notes[i].board is .None && s.notes[i].e.focused && !s.finding() }
+
 fn State.drawer_width(s: State) -> f32 { std.num.min(320.0, s.w - 56.0) }
+
+fn State.cover(s: State) -> Cover {
+    if s.finding() { return .Find }
+    if s.naming is .Some(n) && !n.here { return .Name }
+    let id = s.place()
+    if id == TASKS && s.planner is .Some(pl) && board.covered(pl.board) { return .Board }
+    if is_site(id) && site.in_panel(s.site) { return .Site }
+    match s.hand.panel { .Menu => .Menu, .Tabs => .Tabs, .None => .None }
+}
+
+fn State.sheet_foot(s: State) -> f32 { std.num.max(s.mobile.keyboard, std.num.max(s.mobile.bottom, 12.0)) }
+
+/// How far a sheet has to travel to be gone. Those whose contents decide get a fair guess.
+fn State.sheet_height(s: State, c: Cover) -> f32 {
+    let foot = look.GRABBER + s.sheet_foot()
+    match c {
+        .None => 0.0
+        .Find | .Site => s.h - s.mobile.top - look.SHEET_GAP
+        .Name => foot + 72.0
+        .Menu => foot + MENU_ROW * menu().len().to_f32()
+        .Tabs => foot + TAB_ROW + s.tab_room()
+        .Board => std.num.min(s.h, 460.0 + s.mobile.keyboard)
+    }
+}
+
+fn State.tab_room(s: State) -> f32 { std.num.min(TAB_ROW * s.tabs.len().to_f32(), s.h * 0.55) }
+
+/// Where the sheets are, for the palette.
+fn State.sheet(s: State) -> look.Sheet {
+    if !s.phone() { return look.Sheet {} }
+    let c = s.cover()
+    let height = std.num.max(s.sheet_height(c), 1.0)
+    // One that just opened hasn't been placed yet.
+    let y = if s.reduced { 0.0 } else if c != s.hand.cover { height } else { s.hand.sheet.x }
+    look.Sheet { on: true, y, shade: 1.0 - std.num.clamp(y / height, 0.0, 1.0), top: s.mobile.top, bottom: s.sheet_foot(), tall: c is .Find | .Site }
+}
+
+/// Bring a sheet that just opened up from the bottom. Called after every message.
+fn State.meet_sheet(mut s: State) {
+    let c = s.cover()
+    if c == s.hand.cover { return }
+    let height = s.sheet_height(c)
+    // One that takes over from another goes on from its top edge.
+    let shown = if s.hand.cover is .None { 0.0 } else { s.sheet_height(s.hand.cover) - s.hand.sheet.x }
+    s.hand.sheet = motion.Value { x: std.num.max(height - shown, 0.0), v: 0.0, to: 0.0 }
+    s.hand.cover = c
+    s.hand.leaving = false
+    s.hand.row = motion.rest(0.0)
+    s.hand.clock = 0.0
+}
+
+/// Let the sheet slide out. What it belongs to closes once it is gone.
+fn State.leave_sheet(mut s: State) {
+    s.hand.sheet.to = s.sheet_height(s.hand.cover)
+    s.hand.leaving = true
+    s.hand.pick = .None
+}
+
+/// The message that closes whatever is on the sheet.
+fn State.closing(s: State) -> Msg {
+    match s.hand.cover {
+        .Find => .Find(.Dismiss)
+        .Board => .Board(.Dismiss)
+        .Site => .Site(.Edit(.Close))
+        .Name => .Dismiss
+        _ => .Panel(.None)
+    }
+}
+
+/// Whether a message only closes the sheet, so it can slide out first.
+fn State.dismisses(s: State, msg: Msg) -> bool {
+    if s.hand.leaving || s.reduced || !s.phone() || s.hand.cover != s.cover() { return false }
+    match s.hand.cover {
+        .None => false
+        .Find => msg is .Find(.Dismiss)
+        .Board => msg is .Board(.Dismiss)
+        .Site => msg is .Site(.Edit(.Close))
+        .Name => msg is .Dismiss
+        _ => msg is .Panel(.None)
+    }
+}
+
+/// Do something with files as soon as the host comes by.
+fn State.soon(mut s: State, move msg: Msg) {
+    s.hand.due = .Some(move msg)
+    s.refocus = true
+}
+
+/// The round button is there: nothing is open, nobody types.
+fn State.fab_shown(s: State) -> bool { s.phone() && s.mobile.keyboard <= 0.0 && s.cover() is .None && s.viewer is .None }
+
+fn State.fab_box(s: State) -> ui.Rect {
+    let lift = std.num.max(s.mobile.bottom, 8.0) + FAB_GAP
+    ui.Rect { x: FAB_GAP, y: s.h - lift - FAB + s.hand.fab.x * (FAB + lift), w: FAB, h: FAB }
+}
+
+/// The menu item under a point.
+fn State.item_at(s: State, y: f32) -> Option<u64> {
+    let top = s.h - s.sheet_height(.Menu) + look.GRABBER
+    if y < top { return .None }
+    let i = ((y - top) / MENU_ROW).to_u64()
+    if i < menu().len() { .Some(i) } else { .None }
+}
 
 /// Where something let go of at this speed would come to rest.
 fn rest_of(x: f32, v: f32) -> f32 { x + v * 0.25 }
 
+/// Give way less and less, never more than `most`.
+fn rubber(x: f32, most: f32) -> f32 { (1.0 - 1.0 / (x * 0.55 / most + 1.0)) * most }
+
 pub fn touch(mut s: State, id: u32, kind: u32, x: f32, y: f32, time_ms: f64) -> bool {
-    if !s.phone() { return false }
+    if !s.phone() || s.viewer is .Some { return false }
     if kind == 1 { return s.press(id, x, y, time_ms) }
     if s.hand.hold is .None || s.hand.id != id { return false }
     let dt = ((time_ms - s.hand.at) / 1000.0).to_f32()
@@ -100,7 +276,7 @@ pub fn touch(mut s: State, id: u32, kind: u32, x: f32, y: f32, time_ms: f64) -> 
     // A finger that stopped before lifting throws nothing.
     if dt > 0.08 || kind == 4 { s.hand.vx = 0.0; s.hand.vy = 0.0 }
     let took = s.holding()
-    s.release()
+    s.release(kind == 4)
     s.hand.hold = .None
     s.hand.clock = time_ms
     took
@@ -110,18 +286,28 @@ fn State.holding(s: State) -> bool { !(s.hand.hold is .None | .Undecided | .Page
 
 fn State.press(mut s: State, id: u32, x: f32, y: f32, time_ms: f64) -> bool {
     // A second finger ends what the first one began.
-    if !(s.hand.hold is .None) && s.hand.id != id { s.release(); s.hand.hold = .Spent; s.hand.id = id; return true }
+    if !(s.hand.hold is .None) && s.hand.id != id { s.release(true); s.hand.hold = .Spent; s.hand.id = id; return true }
     s.hand.id = id
     s.hand.x0 = x
     s.hand.y0 = y
+    s.hand.t0 = time_ms
     s.hand.x = x
     s.hand.y = y
     s.hand.vx = 0.0
     s.hand.vy = 0.0
     s.hand.at = time_ms
+    s.hand.turn = y
     s.hand.hold = .Undecided
+    // Something on its way is caught where it is.
+    if !(s.cover() is .None) {
+        if motion.moving(s.hand.sheet) && !(s.hand.sheet.to == 0.0 && s.hand.sheet.x < 4.0) { s.grab_sheet(); return true }
+        return false
+    }
     if motion.moving(s.hand.drawer) { s.grab_drawer(); return true }
-    if s.hand.drawer.x > 0.0 && x > s.hand.drawer.x { s.hand.hold = .Aside }
+    if s.hand.drawer.x > 0.0 { if x > s.hand.drawer.x { s.hand.hold = .Aside }; return s.holding() }
+    if s.tooling() && y > s.h - s.foot() { s.hand.hold = .Tools; s.hand.tools = motion.rest(s.hand.tools.x); s.hand.from = s.hand.tools.x; s.hand.grip = x; return true }
+    let f = s.fab_box()
+    if s.fab_shown() && s.hand.fab.x < 0.5 && x > f.x - 6.0 && x < f.x + f.w + 6.0 && y > f.y - 6.0 && y < f.y + f.h + 6.0 { s.hand.hold = .Fab; s.hand.clock = time_ms }
     s.holding()
 }
 
@@ -132,30 +318,128 @@ fn State.grab_drawer(mut s: State) {
     s.hand.grip = s.hand.x
 }
 
+fn State.grab_sheet(mut s: State) {
+    s.hand.sheet = motion.rest(s.hand.sheet.x)
+    s.hand.leaving = false
+    s.hand.hold = .Sheet
+    s.hand.from = s.hand.sheet.x
+    s.hand.grip = s.hand.y
+}
+
 fn State.decide(mut s: State) {
     let dx = s.hand.x - s.hand.x0
     let dy = s.hand.y - s.hand.y0
     let aside = s.hand.hold is .Aside
     let level = dx.abs() > dy.abs()
-    if level && (s.hand.drawer.x > 0.0 || dx > 0.0) { s.grab_drawer(); return }
     s.hand.hold = if aside { .Spent } else { .Page }
+    if !(s.cover() is .None) {
+        if level {
+            if s.row_under(s.hand.y0) is .Some(i) { s.hand.hold = .Row(i); s.hand.row_at = i; s.hand.row = motion.rest(0.0); s.hand.grip = s.hand.x }
+            return
+        }
+        // What scrolls inside a tall sheet keeps scrolling. Its top strip and field always move the sheet.
+        let tall = s.hand.cover is .Find | .Site
+        if !tall || s.hand.y0 < s.mobile.top + look.SHEET_GAP + look.GRABBER + 56.0 { s.grab_sheet() }
+        return
+    }
+    if level {
+        if s.hand.drawer.x > 0.0 { s.grab_drawer(); return }
+        if dx < 0.0 || s.sideways() { return }
+        if s.hand.x0 < EDGE_W && s.current() is .Some && !s.tabs[s.at].back.is_empty() {
+            s.hand.hold = .Back
+            s.hand.grip = s.hand.x
+            s.soon(.Peek)
+            return
+        }
+        s.grab_drawer()
+        return
+    }
+    if dy > 0.0 && !aside && s.mobile.keyboard <= 0.0 && s.at_top() { s.hand.hold = .Pull; s.hand.grip = s.hand.y }
 }
 
-fn State.follow_finger(mut s: State) {
-    if s.hand.hold is .Drawer {
-        s.hand.drawer = motion.rest(std.num.clamp(s.hand.from + s.hand.x - s.hand.grip, 0.0, s.drawer_width()))
-        s.show_side(true)
+/// A canvas moves in every direction, so only its edge belongs to the drawer.
+fn State.sideways(s: State) -> bool { s.hand.x0 >= EDGE_W && s.current() is .Some(i) && s.notes[i].board is .Some }
+
+fn State.at_top(s: State) -> bool {
+    if s.current() is .Some(i) { return s.notes[i].board is .None && s.notes[i].e.at_top() }
+    match s.place() {
+        "tasks" => s.planner is .Some(pl) && board.at_top(pl.board)
+        "notes" | "people" => grid.at_top(s.grid)
+        "daily" => false
+        "quarters" => s.quarters.at_top()
+        id => if is_site(id) { site.at_top(s.site) } else { true }
     }
 }
 
-fn State.release(mut s: State) {
+fn State.row_under(s: State, y: f32) -> Option<u64> {
+    if !(s.hand.cover is .Tabs) { return .None }
+    let top = s.h - s.sheet_height(.Tabs) + look.GRABBER + TAB_ROW
+    if y < top { return .None }
+    let i = ((y - top) / TAB_ROW).to_u64()
+    if i < s.tabs.len() { .Some(i) } else { .None }
+}
+
+fn State.follow_finger(mut s: State) {
+    let dx = s.hand.x - s.hand.grip
+    let dy = s.hand.y - s.hand.grip
+    match s.hand.hold {
+        .Drawer => { s.hand.drawer = motion.rest(std.num.clamp(s.hand.from + dx, 0.0, s.drawer_width())); s.show_side(true) }
+        .Back => s.hand.back = motion.rest(std.num.clamp(dx, 0.0, s.w))
+        .Pull => s.hand.pull = motion.rest(rubber(std.num.max(dy, 0.0), 180.0))
+        .Sheet => { let y = s.hand.from + dy; s.hand.sheet = motion.rest(if y < 0.0 { -rubber(-y, 60.0) } else { y }) }
+        .Row(_) => s.hand.row = motion.rest(std.num.min(dx, 0.0))
+        .Tools => s.hand.tools = motion.rest(std.num.clamp(s.hand.from + dx, -s.tools_over(), 0.0))
+        .Fab => {
+            let far = std.num.max((s.hand.x - s.hand.x0).abs(), (s.hand.y - s.hand.y0).abs())
+            if far > 12.0 && !(s.hand.panel is .Menu) { s.hand.panel = .Menu; s.meet_sheet() }
+            // Until the finger moves, it is only holding the button, not pointing at an item.
+            s.hand.pick = if far > 12.0 { s.item_at(s.hand.y) } else { .None }
+        }
+        .Page => {
+            // The round button steps aside while reading on, and comes back with the first look up.
+            if (s.hand.y - s.hand.turn) * (if s.hand.fab.to > 0.0 { -1.0 } else { 1.0 }) > 0.0 { s.hand.turn = s.hand.y }
+            if (s.hand.y - s.hand.turn).abs() > 14.0 && s.cover() is .None { s.hand.fab.to = if s.hand.fab.to > 0.0 { 0.0 } else { 1.0 }; s.hand.turn = s.hand.y; s.hand.clock = s.hand.at }
+        }
+        _ => {}
+    }
+}
+
+fn State.release(mut s: State, dropped: bool) {
     match s.hand.hold {
         .Drawer => {
-            let w = s.drawer_width()
             s.hand.drawer.v = s.hand.vx
-            s.move_drawer(rest_of(s.hand.drawer.x, s.hand.vx) > w / 2.0)
+            s.move_drawer(rest_of(s.hand.drawer.x, s.hand.vx) > s.drawer_width() / 2.0)
         }
-        .Aside => s.move_drawer(false)
+        .Aside => if !dropped { s.move_drawer(false) }
+        .Back => {
+            s.hand.back.v = s.hand.vx
+            s.hand.back.to = if !dropped && rest_of(s.hand.back.x, s.hand.vx) > s.w * 0.45 { s.w } else { 0.0 }
+        }
+        .Pull => {
+            if !dropped && s.hand.pull.x >= PULL { s.soon(.Run(.Switch)) }
+            s.hand.pull.to = 0.0
+        }
+        .Sheet => {
+            s.hand.sheet.v = s.hand.vy
+            s.hand.sheet.to = 0.0
+            let height = s.sheet_height(s.hand.cover)
+            if !dropped && s.hand.sheet.x > 0.0 && rest_of(s.hand.sheet.x, s.hand.vy) > std.num.min(height * 0.5, 220.0) { s.leave_sheet() }
+        }
+        .Row(_) => {
+            s.hand.row.v = s.hand.vx
+            s.hand.row.to = if !dropped && rest_of(s.hand.row.x, s.hand.vx) < -s.w * 0.45 { -s.w } else { 0.0 }
+        }
+        .Fab => {
+            if dropped { return }
+            if s.hand.pick is .Some(i) { s.soon(.Pick(i)) } else if !(s.hand.panel is .Menu) { s.hand.panel = .Menu; s.meet_sheet() }
+        }
+        .Tools => {
+            let still = std.num.max((s.hand.x - s.hand.x0).abs(), (s.hand.y - s.hand.y0).abs()) <= SLOP
+            if still && !dropped { if s.tool_at(s.hand.x) is .Some(i) { s.soon(.Tool(i)) } } else {
+                s.hand.tools.v = s.hand.vx
+                s.hand.tools.to = std.num.clamp(rest_of(s.hand.tools.x, s.hand.vx), -s.tools_over(), 0.0)
+            }
+        }
         _ => {}
     }
 }
@@ -171,18 +455,53 @@ fn State.move_drawer(mut s: State, open: bool) {
     s.show_side(true)
 }
 
+/// A new page is on: whatever was half way belongs to the old one.
+fn State.land(mut s: State) {
+    s.hand.back = motion.rest(0.0)
+    s.hand.under = .None
+    s.hand.fab.to = 0.0
+    if s.hand.drawer.to > 0.0 { s.move_drawer(false) }
+}
+
 /// Move everything that is still on its way. True while there is more to come.
 pub fn animate(mut s: State, time_ms: f64) -> bool {
     if !s.phone() { return false }
     // Everything that opens or shuts the sidebar only sets `collapsed`. Here it becomes a slide.
     if s.side.collapsed != s.hand.collapsed { s.move_drawer(!s.side.collapsed) }
-    let still = !motion.moving(s.hand.drawer)
-    if still { s.hand.clock = 0.0; return s.holding() }
+    s.meet_sheet()
+    if s.hand.hold is .Fab && !(s.hand.panel is .Menu) {
+        if time_ms - s.hand.t0 > HOLD_MS { s.hand.panel = .Menu; s.meet_sheet() }
+        return true
+    }
     // The first frame after a rest has no past to catch up on.
     let dt = if s.hand.clock > 0.0 { std.num.clamp(((time_ms - s.hand.clock) / 1000.0).to_f32(), 0.0, 0.05) } else { 0.0 }
     s.hand.clock = time_ms
-    if s.reduced { s.hand.drawer = motion.rest(s.hand.drawer.to) }
-    let _ = motion.advance(mut s.hand.drawer, GLIDE, dt, 0.5)
-    if !motion.moving(s.hand.drawer) && s.hand.drawer.x == 0.0 { s.show_side(false) }
-    true
+    let more = s.advance(dt)
+    if !more { s.hand.clock = 0.0 }
+    more || s.holding() || s.hand.due is .Some
+}
+
+fn State.advance(mut s: State, dt: f32) -> bool {
+    let quick = if s.reduced { 10.0 } else { dt }
+    let more = false
+    if motion.moving(s.hand.drawer) {
+        if !motion.advance(mut s.hand.drawer, GLIDE, quick, 0.5) && s.hand.drawer.x == 0.0 { s.show_side(false) }
+        more = true
+    }
+    if motion.moving(s.hand.sheet) {
+        if !motion.advance(mut s.hand.sheet, GLIDE, quick, 0.5) && s.hand.leaving { s.soon(s.closing()) }
+        more = true
+    }
+    if motion.moving(s.hand.back) {
+        if !motion.advance(mut s.hand.back, GLIDE, quick, 0.5) { if s.hand.back.x > 0.0 { s.soon(.Run(.Back)) } else { s.hand.under = .None } }
+        more = true
+    }
+    if motion.moving(s.hand.row) {
+        if !motion.advance(mut s.hand.row, GLIDE, quick, 0.5) && s.hand.row.x < 0.0 { s.soon(.CloseTab(s.hand.row_at)) }
+        more = true
+    }
+    if motion.moving(s.hand.pull) { let _ = motion.advance(mut s.hand.pull, GLIDE, quick, 0.5); more = true }
+    if motion.moving(s.hand.tools) { let _ = motion.advance(mut s.hand.tools, GLIDE, quick, 0.5); more = true }
+    if motion.moving(s.hand.fab) { let _ = motion.advance(mut s.hand.fab, GLIDE, quick, 0.004); more = true }
+    more
 }

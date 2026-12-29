@@ -120,7 +120,7 @@ pub const BAR: f32 = 38.0
 pub const MIN_HEIGHT: f32 = 700.0
 const SAVE_MS: i64 = 500
 
-pub fn State.palette(s: State) -> look.Palette { if s.dark { look.dark() } else { look.light() } }
+pub fn State.palette(s: State) -> look.Palette { look.Palette { sheet: s.sheet(), ..if s.dark { look.dark() } else { look.light() } } }
 
 /// The room right of the sidebar.
 fn State.room(s: State) -> f32 { if s.side.collapsed || s.phone() { s.w } else { s.w - s.side.width } }
@@ -166,11 +166,11 @@ pub fn State.fit(mut s: State) needs { std.sys.Fs, ui.WindowHost } {
     s.fit_place()
     let .Some(i) = s.current() else { return }
     let room = s.page_width()
-    let col = std.num.min(room - 96.0, look.LINE_WIDTH)
-    if s.notes[i].board is .Some { s.fit_board(i, room, s.h - BAR); return }
+    let col = std.num.min(room - (if s.phone() { 40.0 } else { 96.0 }), look.LINE_WIDTH)
+    if s.notes[i].board is .Some { s.fit_board(i, room, s.page_height()); return }
     s.notes[i].e.left = std.f32.floor((room - col) / 2.0)
     s.fit_head(i, col)
-    provide { look.Metrics.Host(s.host) } { s.notes[i].e.settle(col, s.h - BAR) }
+    provide { look.Metrics.Host(s.host) } { s.notes[i].e.settle(col, s.page_height()) }
 }
 
 /// Write a note if it has edits. False when it could not be saved.
@@ -347,7 +347,8 @@ fn State.arrive(mut s: State) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost }
         s.recent.truncate(50)
     }
     for i in 0..s.notes.len() { s.notes[i].e.focused = false }
-    if s.current() is .Some(i) { s.notes[i].e.focused = true; s.notes[i].e.blink = true }
+    s.land()
+    if s.current() is .Some(i) && (!s.phone() || s.hand.write) { s.notes[i].e.focused = true; s.notes[i].e.blink = true }
     s.prune()
     s.load_place()
     s.fit()

@@ -30,6 +30,14 @@ pub fn main() -> u8 {
 
         if std.sys.Env.var("RGO_LIGHT") is .Some { s.dark = false }
         let press = std.sys.Env.var("RGO_KEYS") ?? ""
+        let finger = script(std.sys.Env.var("RGO_TOUCH") ?? "")
+        if std.sys.Env.var("RGO_PHONE") is .Some(size) {
+            let (w, h) = pair(size)
+            s.w = if w > 0.0 { w } else { 390.0 }
+            s.h = if h > 0.0 { h } else { 844.0 }
+            s.mobile = Mobile { top: 47.0, bottom: 34.0, touch: true }
+            s.side.collapsed = true
+        }
 
         let watcher: Option<vault.native.Watcher> = .None
         defer { if move watcher is .Some(w) { w.close() } }
@@ -109,6 +117,18 @@ pub fn main() -> u8 {
                     c.push_char(std.text.Char(if e.mods.shift && ch >= 'a' && ch <= 'z' { ch - 32 } else { ch }))
                     if press.contains(c) { let _ = r.send(mut s, ui.app.MAIN, .Run(e.cmd), { mut s, move m, mut cmds => on(mut s, move m, mut cmds) }) }
                 }
+            }
+            if s.mobile.touch && frames > 6 && !reading {
+                let input = finger.play(mut s)
+                let more = animate(mut s, finger.now)
+                if more || !input.is_empty() || !finger.done() { r.invalidate_all(); r.wake_now() }
+                if s.refocus { let _ = r.send(mut s, ui.app.MAIN, .Settle, { mut s, move m, mut cmds => on(mut s, move m, mut cmds) }) }
+                if !input.is_empty() && move r.take_slot(0) is .Some(lw) {
+                    for ev in input { lw.session.scene.input_with(mut s, ev, { s, mut v => draw(s, mut v) }, { mut s, move m, move cmds => on(mut s, move m, mut cmds); move cmds }) }
+                    r.restore_slot(0, move lw)
+                }
+                // The picture shows what is on screen when the script ends.
+                if !finger.done() { frames = std.num.min(frames, 12) }
             }
             if !shot.is_empty() {
                 if frames == 20 { r.with_window(ui.app.MAIN) { mut w => let _ = w.screenshot(shot) } }

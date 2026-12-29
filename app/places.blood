@@ -26,7 +26,7 @@ pub fn State.load_place(mut s: State) needs { std.sys.Fs, std.sys.Clock, ui.Wind
 /// Lay the place on screen out for the window's size.
 pub fn State.fit_place(mut s: State) needs { ui.WindowHost } {
     let w = s.page_width()
-    let h = s.h - BAR
+    let h = s.page_height()
     provide { look.Metrics.Host(s.host) } {
         match s.place() {
             "notes" | "people" => s.grid.settle(w, h)

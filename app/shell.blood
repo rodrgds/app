@@ -36,12 +36,17 @@ pub enum Msg {
     Keep(bool)
     Dismiss
     Quit
+    /// The phone's own sheets, what is picked in them, and the buttons above the keyboard.
+    Panel(Panel)
+    Pick(u64)
+    Tool(u64)
+    Peek
 }
 
 pub fn shell(s: State, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
     let size = ui.Size { w: s.w, h: s.h }
     sh.window_with(ui.app.MAIN, "rgo-app", ui.app.WindowSpec {
-        kind: .Standard { initial_size: size, min: .Some(ui.Size { w: 560.0, h: MIN_HEIGHT }), toolbar: .Unified {} }
+        kind: .Standard { initial_size: size, min: .Some(if s.mobile.touch { ui.Size { w: 320.0, h: 480.0 } } else { ui.Size { w: 560.0, h: MIN_HEIGHT } }), toolbar: .Unified {} }
         theme: if s.dark { .Dark } else { .Light }
     })
     // Closing the window asks too, so an unsaved note is never lost behind a closed window.
@@ -55,7 +60,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     let p = s.palette()
     let root = v.style(ui.Style { bg: .Some(p.bg) })
     v.stack("window", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
-        page(s, p, mut v)
+        if s.phone() { phone(s, p, mut v) } else { page(s, p, mut v) }
         find.draw(s.find, p, mut v) { move m => Msg.Find(move m) }
         if s.naming is .Some(n) && !n.here { rename_window(n, p, mut v) }
         if s.viewer is .Some(o) { viewer(o, mut v) }
@@ -73,25 +78,30 @@ fn page(s: State, p: look.Palette, mut v: ui.View<Msg>) {
         if s.preview is .Some(pv) && s.covered(pv) { preview(s, pv, p, mut v); return }
         v.col("main", ui.Box.fill()) { mut v =>
             tabs(s, p, mut v)
-            if !s.notice.is_empty() { notice(s.notice, p, mut v) }
-            match s.tabs[s.at].page {
-                .Note(path) => {
-                    let .Some(i) = s.find_note(path) else { return }
-                    if s.notes[i].conflict { conflict(p, mut v) }
-                    if s.notes[i].board is .Some(b) { canvas.draw(b, p, mut v) { move m => Msg.Canvas(move m) } } else {
-                        let clip = v.style(ui.Style { clip_children: true })
-                        v.stack("note", ui.Box { w: .Fill, h: .Fill, style: clip }) { mut v =>
-                            edit.draw(s.notes[i].e, p, mut v) { move m => Msg.Edit(move m) }
-                            head(s, s.notes[i], p, mut v)
-                            if s.naming is .Some(n) && n.here && s.notes[i].e.title_box() is .Some(r) { title_field(n, r, p, mut v) }
-                        }
-                    }
-                }
-                .View(id) => place(s, id, p, mut v)
-                .Empty => start(s, p, mut v)
-            }
+            body(s, s.tabs[s.at].page, p, mut v)
         }
         if s.preview is .Some(pv) { preview(s, pv, p, mut v) }
+    }
+}
+
+/// Everything below the bar.
+fn body(s: State, page: Page, p: look.Palette, mut v: ui.View<Msg>) {
+    if !s.notice.is_empty() { notice(s.notice, p, mut v) }
+    match page {
+        .Note(path) => {
+            let .Some(i) = s.find_note(path) else { return }
+            if s.notes[i].conflict { conflict(p, mut v) }
+            if s.notes[i].board is .Some(b) { canvas.draw(b, p, mut v) { move m => Msg.Canvas(move m) } } else {
+                let clip = v.style(ui.Style { clip_children: true })
+                v.stack("note", ui.Box { w: .Fill, h: .Fill, style: clip }) { mut v =>
+                    edit.draw(s.notes[i].e, p, mut v) { move m => Msg.Edit(move m) }
+                    head(s, s.notes[i], p, mut v)
+                    if s.naming is .Some(n) && n.here && s.notes[i].e.title_box() is .Some(r) { title_field(n, r, p, mut v) }
+                }
+            }
+        }
+        .View(id) => place(s, id, p, mut v)
+        .Empty => if s.phone() { phone_start(s, p, mut v) } else { start(s, p, mut v) }
     }
 }
 
@@ -131,20 +141,29 @@ fn blank(heading: str, hint: str, p: look.Palette, mut v: ui.View<Msg>) {
 pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
     needs { std.sys.Fs, std.sys.Clock, std.sys.Process, ui.WindowHost, Chooser } {
     let searching = s.finding()
+    if s.dismisses(msg) { s.leave_sheet(); cmds.focus(ui.NO_KEY); return }
     // Doing something else keeps the name typed so far.
     if s.naming is .Some(n) && n.here && (msg is .Edit(.Down { .. }) || msg is .PickTab(_) || msg is .Side(_) || msg is .Run(_)) { handle(mut s, .Rename, mut cmds) }
     let naming = s.naming is .Some
+    let covered = s.cover()
     handle(mut s, move msg, mut cmds)
+    s.meet_sheet()
     if s.naming is .Some(n) {
         if !naming && n.here { cmds.focus(ui.key("window").child("root").child("main").child("note").child("title").child("name")) }
         else if !naming { cmds.focus(ui.key("window").child("rename").child("frame").child("card").child("body").child("name")) }
     } else if s.finding() {
         if !searching { cmds.focus(find.field_id(ui.key("window"))) }
+        s.refocus = false
+    } else if s.phone() && !s.hand.write {
+        // Opening a note to read it doesn't bring up the keyboard.
+        s.refocus = false
+        if !(covered is .None) && s.cover() is .None { cmds.focus(ui.NO_KEY) }
     } else if s.refocus || searching || naming {
         s.refocus = false
         let main = ui.key("window").child("root").child("main")
         if s.current() is .Some(i) { cmds.focus(if s.notes[i].board is .Some { main.child("canvas") } else { main.child("note").child("editor") }) }
     }
+    s.hand.write = false
 }
 
 fn handle(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
@@ -175,7 +194,7 @@ fn handle(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
             let left = s.w - s.page_width()
             let .Some(pl) = std.mem.replace(mut s.planner, .None) else { return }
             pl.board.inset_x = left
-            pl.board.inset_y = BAR
+            pl.board.inset_y = s.bar() + s.foot()
             board.on(mut pl.board, pl.store, today, move m, mut out)
             s.planner = .Some(move pl)
             for a in out {
@@ -235,7 +254,7 @@ fn handle(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
         .Link(url) => s.open_link(url, mut cmds)
         .StepPicture(by) => s.step_picture(by)
         .CloseViewer => { s.close_viewer(); s.refocus = true }
-        .Settle => {}
+        .Settle => if std.mem.replace(mut s.hand.due, .None) is .Some(m) { s.refocus = false; handle(mut s, m.clone(), mut cmds) }
         .Run(cmd) => run(mut s, cmd)
         .PickTab(i) => s.pick_tab(i)
         .CloseTab(i) => s.close_tab(i)
@@ -252,6 +271,10 @@ fn handle(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
             if !s.watching { s.refresh() }
         }
         .Keep(mine) => s.settle_conflict(mine)
+        .Panel(panel) => { s.hand.panel = panel; s.hand.pick = .None }
+        .Pick(i) => s.offer(i, mut cmds)
+        .Tool(i) => { s.use_tool(i, mut cmds); s.refocus = false }
+        .Peek => s.peek()
         .Dismiss => { s.notice = ""; let _ = s.stop_naming() }
         .Quit => {
             s.flush_tasks()
@@ -280,7 +303,7 @@ fn editor(mut s: State, i: u64, a: edit.Action, mut cmds: ui.Cmds<Msg>)
         .Suggest(.Some(q)) => {
             let .Some(at) = s.notes[i].e.caret_box() else { find.dismiss(mut s.find); return }
             s.completing = q.from
-            find.suggest(mut s.find, s.index, q.kind, q.text, at.x + s.w - s.page_width(), at.y + at.h + BAR)
+            find.suggest(mut s.find, s.index, q.kind, q.text, at.x + s.w - s.page_width(), at.y + at.h + s.bar())
         }
         .Suggest(.None) => if s.find.mode is .Suggest { find.dismiss(mut s.find) }
     }
