@@ -165,6 +165,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
     let capturing = s.capturing()
     let covered = s.cover()
     handle(mut s, move msg, mut cmds)
+    s.leave_preview()
     s.meet_sheet()
     if s.seek is .Some && !seeking { cmds.focus(s.page_id().child("note").child("seek").child("bar").child("query")); s.refocus = false }
     if s.capturing() { s.refocus = false }

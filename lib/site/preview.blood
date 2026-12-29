@@ -14,12 +14,24 @@ pub fn preview_request(path: str, text: str, media: str) -> str {
 
 /// Keeps the scroll position between renders. The public site doesn't have new pictures yet, so
 /// the page asks for them by number and gets them through `rgoPicture`. It asks in its title, which
-/// a web view can read, and by message, which a page around it gets. Nothing moves: the page is new
-/// after every pause in typing, and would play its entrance each time.
-const SCRIPT: str = r#"<style>*,*::before,*::after{animation-duration:0s!important;animation-delay:0s!important;transition:none!important}</style><script>(function(){
-var mm=matchMedia.bind(window),run=Element.prototype.animate;
-window.matchMedia=function(q){var no=function(){};return /reduced-motion:\s*reduce/.test(q)?{matches:true,media:q,addEventListener:no,removeEventListener:no}:mm(q)};
+/// a web view can read, and by message, which a page around it gets. It moves like the real site, but
+/// the page is new after every pause in typing, so only the first one plays its entrance. In the
+/// browser links open a tab: the site doesn't let itself be shown inside another page.
+const SCRIPT: str = r#"<script>(function(){
+if(window.rgoAgain||window.name==="again"){
+var still=document.createElement("style"),run=Element.prototype.animate;
+still.textContent="*,*::before,*::after{animation-duration:0s!important;animation-delay:0s!important;transition:none!important}";
+document.documentElement.appendChild(still);
 Element.prototype.animate=function(){var a=run.apply(this,arguments);try{a.finish()}catch(e){}return a};
+addEventListener("load",function(){setTimeout(function(){still.remove();Element.prototype.animate=run},400)});
+}
+if(parent!==window)addEventListener("click",function(e){
+var a=e.target.closest&&e.target.closest("a[href]");
+if(!a||e.defaultPrevented)return;
+var raw=a.getAttribute("href");
+e.preventDefault();
+if(raw.charAt(0)==='#'){var t=document.getElementById(decodeURIComponent(raw.slice(1)));if(t)t.scrollIntoView({behavior:"smooth"});return}
+if(/^https?:|^mailto:/.test(a.href))open(a.href,"_blank","noopener")});
 var K="rgo-preview-y",want={},ids=[],up=parent!==window?parent:null;
 function tell(m){if(up)up.postMessage(m,"*")}
 function y(){try{return +sessionStorage.getItem(K)||0}catch(e){return 0}}
@@ -44,12 +56,12 @@ pub fn preview_path(request: str) -> str { (std.json.decode<PreviewDraft>(reques
 
 /// The rendered page with the script in its head. Pictures and styles load from the site itself.
 /// The long bio is folded into the home page, so its own preview opens it.
-pub fn preview_page(html: str, path: str) -> str {
+pub fn preview_page(html: str, path: str, again: bool = false) -> str {
     let low = std.text.lower(html)
     let head = low.find("<head") ?? html.len()
     let at = std.text.find_byte_in(html, head, html.len(), '>') + 1
     if at > html.len() { at = 0 }
-    "${html[..at]}<base href=\"$SITE_URL/\">${if path == "site/pages/about.md" { "<script>rgoAbout=1</script>" } else { "" }}$SCRIPT${html[at..]}"
+    "${html[..at]}<base href=\"$SITE_URL/\">${if path == "site/pages/about.md" { "<script>rgoAbout=1</script>" } else { "" }}${if again { "<script>rgoAgain=1</script>" } else { "" }}$SCRIPT${html[at..]}"
 }
 
 /// The pictures a page's title asks for.

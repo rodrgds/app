@@ -211,9 +211,16 @@ fn State.leave_sheet(mut s: State) {
     s.hand.pick = .None
 }
 
-/// The message that closes whatever is on the sheet.
-fn State.closing(s: State) -> Msg {
-    match s.hand.cover {
+/// What lies over the page, as the message that closes it.
+pub fn State.covering(s: State) -> Option<Msg> {
+    if s.viewer is .Some { return .Some(.CloseViewer) }
+    if s.phone() && s.hand.drawer.to > 0.0 { return .Some(.Run(.ToggleSidebar)) }
+    let c = s.cover()
+    if c is .None { .None } else { .Some(closing(c)) }
+}
+
+fn closing(c: Cover) -> Msg {
+    match c {
         .Find => .Find(.Dismiss)
         .Board | .Task => .Board(.Dismiss)
         .Site => .Site(.Edit(.Close))
@@ -503,7 +510,7 @@ fn State.advance(mut s: State, dt: f32) -> bool {
         more = true
     }
     if motion.moving(s.hand.sheet) {
-        if !motion.advance(mut s.hand.sheet, GLIDE, quick, 0.5) && s.hand.leaving { s.soon(s.closing()) }
+        if !motion.advance(mut s.hand.sheet, GLIDE, quick, 0.5) && s.hand.leaving { s.soon(closing(s.hand.cover)) }
         more = true
     }
     if motion.moving(s.hand.back) {

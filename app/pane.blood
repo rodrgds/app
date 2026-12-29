@@ -82,7 +82,7 @@ fn Pane.collect(mut p: Pane, mut s: State) -> bool needs { std.sys.Fs, std.sys.P
         let html = std.sys.Fs.read_text(p.out) catch { _ => { s.previewed(.Offline, ""); return true } }
         std.sys.Fs.remove(p.out) catch { _ => {} }
         p.title = ""
-        p.show(site.preview_page(html, if s.preview is .Some(pv) { pv.path.clone() } else { "" }), s)
+        p.show(site.preview_page(html, if s.preview is .Some(pv) { pv.path.clone() } else { "" }, p.view is .Some), s)
     }
     s.previewed(match code { 200 => .Ready, 422 => .Problems, 0 => .Offline, _ => .Refused(code) }, if parts.len() > 1 { parts[1].clone() } else { "" })
     true

@@ -3,9 +3,11 @@ namespace site
 test "A preview sends the draft, scripts the page once, and finds the pictures it asks for" {
     assert preview_request("site/posts/a.md", "Hi \"you\"\n", "") == "{\"path\":\"site/posts/a.md\",\"text\":\"Hi \\\"you\\\"\\n\",\"media\":null}"
     let page = preview_page("<!doctype html><html><HEAD lang=x><title>T</title></HEAD><body></body></html>", "site/posts/a.md")
-    assert page.starts_with("<!doctype html><html><HEAD lang=x><base href=\"https://rgo.pt/\"><style>")
+    assert page.starts_with("<!doctype html><html><HEAD lang=x><base href=\"https://rgo.pt/\"><script>")
     assert preview_path(preview_request("site/pages/about.md", "", "")) == "site/pages/about.md"
     assert page.ends_with("</script><title>T</title></HEAD><body></body></html>")
+    assert !page.contains("<script>rgoAgain=1</script>")
+    assert preview_page("<head></head>", "site/posts/a.md", true).contains("<script>rgoAgain=1</script>")
     assert preview_wants("My post").is_empty()
     assert preview_wants("rgo-pictures 12 7") == [12, 7]
     let media = "{\"version\":1,\"files\":[{\"id\":7,\"file\":\"a.png\",\"mimeType\":\"image/png\",\"alt\":\"\",\"contrast\":null}]}"

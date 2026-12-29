@@ -1,0 +1,16 @@
+/// What the mouse pointer looks like over a place in the window. Buttons and fields are known to the
+/// host; this knows what the app draws by itself.
+namespace app
+
+pub fn State.cursor_at(s: State, x: f32, y: f32) -> look.Cursor {
+    if !(s.cover() is .None) || s.viewer is .Some || y < s.bar() { return .Arrow }
+    let px = x - (s.w - s.room())
+    let py = y - s.bar()
+    if px < 0.0 || px >= s.page_width() { return .Arrow }
+    let .Some(i) = s.current() else { return .Arrow }
+    if s.notes[i].board is .Some(b) { return b.cursor(px, py) }
+    let e: view edit.State = s.notes[i].e
+    if px < e.left - 4.0 || px > e.left + e.width + 4.0 { return .Arrow }
+    if e.head_y() is .Some(top) && py < top + e.head_height() { return .Arrow }
+    .Text
+}

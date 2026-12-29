@@ -25,6 +25,36 @@ fn State.handle(s: State, i: u64, p: ui.canvas.Pt) -> Drag {
     .Resize { item: Start { i, box: s.nodes[i].box, selected: true }, x, y }
 }
 
+/// The pointer's shape at a place on the board.
+pub fn State.cursor(s: State, x: f32, y: f32) -> look.Cursor {
+    let p = ui.canvas.Pt.new(x, y)
+    match s.drag {
+        .Pan { .. } => return .Grabbing
+        .Move(_) => return .Move
+        .Resize { x: dx, y: dy, .. } => return edge_cursor(dx, dy)
+        .Wire { .. } => return .Cross
+        _ => {}
+    }
+    if s.space { return .Grab }
+    if s.panel().contains(x, y) { return .Pointer }
+    let .Some(i) = s.at(p, if s.zoom < DETAIL { 0.0 } else { 7.0 }) else { return .Arrow }
+    if s.editing == .Some(i) { return .Text }
+    let w = s.world(p)
+    for run in s.nodes[i].layout.runs {
+        if (!run.target.is_empty() || run.task is .Some) && run.box.contains(w.x - s.nodes[i].box.x, w.y - s.nodes[i].box.y) { return .Pointer }
+    }
+    if s.read_only || s.zoom < DETAIL { return .Arrow }
+    match s.handle(i, p) {
+        .Wire { .. } => .Cross
+        .Resize { x: dx, y: dy, .. } => edge_cursor(dx, dy)
+        _ => .Arrow
+    }
+}
+
+fn edge_cursor(x: f32, y: f32) -> look.Cursor {
+    if y == 0.0 { .Columns } else if x == 0.0 { .Rows } else if x == y { .Falling } else { .Rising }
+}
+
 fn State.edit_at(mut s: State, i: u64, p: ui.canvas.Pt, shift: bool) {
     let w = s.world(p)
     let b = s.nodes[i].box

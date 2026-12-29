@@ -1,0 +1,5 @@
+namespace look
+
+/// The shape of the mouse pointer.
+@derive(Copy, Eq)
+pub enum Cursor { Arrow, Pointer, Text, Columns, Rows, Grab, Grabbing, Move, Cross, Falling, Rising }

@@ -122,7 +122,7 @@ fn phone(s: State, p: look.Palette, mut v: ui.View<Msg>) {
         // The sheet of a page doesn't reach over the header, so its shade ends here.
         let st = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.from_rgb(0x000000, (if p.dark { 0.56 } else { 0.32 }) * sheet.shade)) })
         v.rect("lid", ui.Box { h: .Fixed(sheet.inset), style: st })
-        v.on_click(s.closing())
+        v.on_click(closing(s.hand.cover))
         v.decorative()
     }
     if s.fab_shown() && s.hand.fab.x < 0.99 { round(s, x, p, mut v) }

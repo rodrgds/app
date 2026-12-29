@@ -44,6 +44,11 @@ pub fn State.toggle_preview(mut s: State) needs { std.sys.Fs, ui.WindowHost } {
     s.fit()
 }
 
+/// The preview belongs to one page. Going anywhere else closes it.
+fn State.leave_preview(mut s: State) needs { std.sys.Fs, ui.WindowHost } {
+    if s.preview is .Some(pv) && s.previewable() != .Some(pv.path.clone()) { s.preview = .None; s.fit() }
+}
+
 fn State.widen_preview(mut s: State) needs { std.sys.Fs, ui.WindowHost } {
     let .Some(pv) = std.mem.replace(mut s.preview, .None) else { return }
     pv.wide = !pv.wide
@@ -81,9 +86,7 @@ pub fn State.preview_box(s: State) -> Option<ui.Rect> {
 /// Look at the draft, a few times a second. The request to send, once the writing rests.
 pub fn State.next_draft(mut s: State) -> Option<str> needs { std.sys.Fs } {
     let .Some(pv) = std.mem.replace(mut s.preview, .None) else { return .None }
-    // It keeps showing the last entry while something else is open.
-    let path = s.previewable() ?? pv.path.clone()
-    if path != pv.path { pv = Preview { path: path.clone(), wide: pv.wide, shown: pv.shown } }
+    let path = pv.path.clone()
     let due: Option<str> = .None
     if s.text_of(path) is .Some(text) {
         if text != pv.seen { pv.seen = move text } else if pv.seen != pv.sent {
