@@ -1,5 +1,6 @@
 /// BOX=diagram WITH=diagram tools/pkg app build app.diagram_demo.main --release
 /// build/pkg/diagram/ws/out/app.diagram_demo.main FILE.mmd [--width 700] [--light] [--shot out.png]
+/// Add --bench for host read and paint timings, or use --bench alone for fixed metrics.
 namespace app.diagram_demo
 
 priv struct Demo {
@@ -30,6 +31,24 @@ priv fn benchmark(n: u64) needs { std.sys.Clock, std.sys.Stdio, look.Metrics } {
         if i >= 5 { times.push(elapsed) }
     }
     times.sort()
+    let drawing = diagram.read(s, 700.0)
+    let v = ui.View.empty<u8>(700.0, 740.0)
+    let area = ui.Rect.new(0.0, 0.0, drawing.size.w, drawing.size.h)
+    let palette = look.dark()
+    diagram.draw(drawing, area, palette, mut v)
+    let paints: Vec<u64> = []
+    let allocations: u64 = 0
+    for _ in 0..50 {
+        v.begin()
+        let count = std.perf.heap_allocs()
+        let start = std.sys.Clock.now()
+        diagram.draw(drawing, area, palette, mut v)
+        let elapsed = std.sys.Clock.now()-start
+        allocations += std.perf.heap_allocs()-count
+        paints.push(elapsed)
+    }
+    paints.sort()
+    std.sys.Stdio.eprintln("$n nodes, draw at 700 × 740 pt, median ${paints[25]/1000} us, p95 ${paints[47]/1000} us, $allocations allocations over 50 warm draws")
     std.sys.Stdio.eprintln("$n nodes, read at 700 pt, median ${times[25]/1000} us, p95 ${times[47]/1000} us")
 }
 
@@ -73,6 +92,7 @@ pub fn main() -> u8 {
         defer r.close()
         r.set_fonts(look.faces())
         let frames: u64 = 0
+        let saved = false
         while r.next(mut d, { d, mut sh => sh.window(ui.app.MAIN, "rgo-app · Diagram", d.width, d.height) },
             { _id, d, mut v => draw(d, mut v) }, { mut _d, move _msg, mut _cmds => {} }) {
             let host = r.window_handle(ui.app.MAIN)
@@ -88,11 +108,12 @@ pub fn main() -> u8 {
             frames += 1
             if shot.is_empty() { continue }
             if frames == 10 {
-                r.with_window(ui.app.MAIN) { mut w => let _ = w.screenshot(shot) }
+                r.with_window(ui.app.MAIN) { mut w => saved = w.screenshot(shot) }
                 r.request_quit()
             }
             r.wake_now()
         }
+        if !shot.is_empty() && !saved { std.sys.Stdio.eprintln("Could not save $shot"); return 3 }
         0
     }
 }
