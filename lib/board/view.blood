@@ -152,7 +152,8 @@ priv fn tools(mut v: ui.View<Msg>, root: ui.Id, t: tasks.Task, tag: f32, p: look
             let on = look.Palette { hover: p.active, active: p.edge, ..p }
             look.icon_button(mut v, "schedule", on, "calendar", "Schedule", .Date(.Schedule(root, t.id.clone())))
             look.icon_button(mut v, "edit", on, "pencil", "Edit task", .Open(root, t.id.clone()))
-            look.icon_button(mut v, "more", on, "ellipsis", "More actions", .More(t.id.clone()))
+            look.icon_button(mut v, "more", on, "ellipsis", "More actions", .More(t.id.clone(), look.Spot {}))
+            v.on_input_masked(ui.InputMask.of(.Down)) { move ev => if ev.kind is .Down { button: .Left, .. } { .Send(.More(t.id.clone(), look.spot(ev))) } else { .Pass } }
         }
     }
 }
@@ -173,7 +174,7 @@ priv fn render_row(root: ui.Id, mut v: ui.View<Msg>, s: State, store: tasks.Stor
                 task(root, mut v, s, row, store.tasks[row.ix], width, today, s.cursor == i, p)
                 v.on_click(.Open(root, store.tasks[row.ix].id.clone()))
                 v.describe_click_label(store.tasks[row.ix].title)
-                v.on_right_click(.More(store.tasks[row.ix].id.clone()))
+                v.on_input_masked(ui.InputMask.of(.Down)) { move ev => if ev.kind is .Down { button: .Right, .. } { .Send(.More(store.tasks[row.ix].id.clone(), look.spot(ev))) } else { .Pass } }
                 if s.page is .Upcoming {
                     // ui captures every press on a draggable control, including
                     // stationary clicks. Preserve activation within click slop.
@@ -323,7 +324,7 @@ pub fn draw<M: std.Clone + std.Storable>(s: State, store: tasks.Store, today: st
             }
             if !s.pending.is_empty() { toast(mut v, s, p) }
             let up = look.on_raised(p)
-            if s.more != "" { more_actions(mut v, up) }
+            if s.more != "" { more_actions(mut v, s, up) }
             if s.picker is .Some(pick) {
                 date_picker(mut v, pick, today, s.inset_y, up)
             } else if s.detail is .Some(d) {

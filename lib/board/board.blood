@@ -16,6 +16,7 @@ pub struct State {
     priv quick: Option<Quick> = .None
     priv cursor: u64 = std.u64.MAX
     priv more: str = ""
+    priv more_at: look.Spot = look.Spot {}
     priv drop: Option<Drop> = .None
     priv rows: Vec<Row> = []
     priv height: f32 = 0.0
@@ -27,7 +28,7 @@ pub struct State {
 pub enum Msg {
     Show(Page)
     Key(ui.Id, ui.KeyIn, f32)
-    More(str)
+    More(str, look.Spot)
     Command(Command)
     Drag(u64, ui.DragEvent)
     Add(ui.Id, bool, str)
@@ -96,7 +97,7 @@ priv fn undo(mut s: State, store: tasks.Store, today: str, i: u64, mut out: Vec<
 pub fn on(mut s: State, store: tasks.Store, today: str, move msg: Msg, mut out: Vec<Action>) {
     match move msg {
         .Key(root, key, room) => navigate(mut s, store, today, root, key, room, mut out)
-        .More(id) => s.more = id.clone()
+        .More(id, at) => { s.more = id.clone(); if at.y > 0.0 { s.more_at = at } }
         .Command(command) => command_task(mut s, store, today, command, mut out)
         .Drag(i, ev) => drag_task(mut s, store, today, i, ev, mut out)
         .Open(root, id) => open_detail(mut s, store, root, id, mut out)

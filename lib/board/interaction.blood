@@ -25,15 +25,14 @@ priv fn command_task(mut s: State, store: tasks.Store, today: str, command: Comm
     out.push(.Change(.Edit(id, move patch)))
 }
 
-priv fn more_actions(mut v: ui.View<Msg>, p: look.Palette) {
-    look.modal(mut v, "more", p, 260.0, .Dismiss) { mut v =>
-        v.col("commands", ui.Box { pad: ui.Insets.xy(8.0, 8.0) }) { mut v =>
-            look.nav_row(mut v, "today", p, "calendar", "Schedule for today", 0, false, .Command(.Today))
-            look.nav_row(mut v, "clear", p, "x", "Remove date", 0, false, .Command(.Unschedule))
-            look.nav_row(mut v, "inbox", p, "inbox", "Move to Inbox", 0, false, .Command(.Inbox))
-            look.divider(mut v, "rule", p)
-            look.nav_row(mut v, "delete", p, "trash-2", "Delete task", 0, false, .Command(.Delete))
-        }
+priv fn more_actions(mut v: ui.View<Msg>, s: State, p: look.Palette) {
+    let at = look.Spot { x: s.more_at.x - s.inset_x, y: s.more_at.y - s.inset_y }
+    look.menu(mut v, "more", p, at, 4, 1, .Dismiss) { mut v =>
+        look.menu_row(mut v, "today", p, "calendar", "Schedule for today", "T", .Command(.Today))
+        look.menu_row(mut v, "clear", p, "x", "Remove date", "", .Command(.Unschedule))
+        look.menu_row(mut v, "inbox", p, "inbox", "Move to Inbox", "", .Command(.Inbox))
+        look.menu_rule(mut v, "rule", p)
+        look.menu_row(mut v, "delete", p, "trash-2", "Delete task", "⌫", .Command(.Delete), true)
     }
 }
 
