@@ -1,7 +1,7 @@
 namespace vault
 
 priv fn link_index(mut index: Index) {
-    let table: Map<str, Vec<u64>> = Map.new()
+    let table: Map<str, Vec<u64>> = Map.with_capacity(index.entries.len())
     for i in 0..index.entries.len() {
         let file: view Entry = index.entries[i]
         table.push_entry(folded(leaf(file.path)), i)

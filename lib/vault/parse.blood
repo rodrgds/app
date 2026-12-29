@@ -159,7 +159,9 @@ priv fn scan_text(mut item: Entry, text: str) -> Vec<Destination> {
                     let title = s[count..].trim()
                     item.headings.push(Heading { level: count.to_u8(), text: move title, line })
                 }
-                inline_links(mut item, mut spans, raw, pos, line, false)
+                if raw.contains("[") || raw.contains("#") {
+                    inline_links(mut item, mut spans, raw, pos, line, false)
+                }
             }
         }
         pos = after_line(text, end)

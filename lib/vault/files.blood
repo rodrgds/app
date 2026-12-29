@@ -16,10 +16,14 @@ pub struct Document { pub text: str, pub version: Version }
 priv fn valid(path: str) -> bool {
     if path.is_empty() || path.contains("\\") || path.contains("\x00") { return false }
     if path.len() > 1 && path.byte(1) == ':' { return false }
-    for part in path.split("/") {
+    let start: u64 = 0
+    loop {
+        let end = std.text.find_byte_in(path, start, path.len(), '/')
+        let part: view str = path[start..end]
         if part == "" || part == "." || part == ".." { return false }
+        if end == path.len() { return true }
+        start = end + 1
     }
-    true
 }
 
 priv fn parent(path: str) -> str {
@@ -37,19 +41,20 @@ priv fn child(folder: str, name: str) -> str {
 // also use O_NOFOLLOW when opening the leaf (never wait for a pipe or device).
 priv fn checked(root: str, path: str) -> str needs { std.sys.Fs } fails { Error } {
     if !valid(path) { fail .InvalidPath }
-    let dir = root.clone()
-    let parts = path.split("/")
-    for i in 0..parts.len() {
-        let st = std.sys.Fs.lstat(dir) catch { e => fail .Io(e) }
-        if !(st.kind is .Dir) { fail .InvalidPath }
-        dir = child(dir, parts[i])
+    require_dir(root)?
+    let full = child(root, path)
+    let start = full.len() - path.len()
+    loop {
+        let slash = std.text.find_byte_in(full, start, full.len(), '/')
+        if slash == full.len() { return full }
+        require_dir(full[..slash])?
+        start = slash + 1
     }
-    dir
 }
 
 priv fn load(full: str) -> str needs { std.sys.Fs } fails { Error } {
     let bytes = std.sys.Fs.read_regular_bounded_nofollow(full, std.u64.MAX) catch { e => fail .Io(e) }
-    bytes.to_str() catch { std.Malformed {} => fail .InvalidUtf8 }
+    std.bytes.Bytes.into_str(move bytes) catch { std.Malformed {} => fail .InvalidUtf8 }
 }
 
 pub fn read(root: str, path: str) -> Document needs { std.sys.Fs } fails { Error } {
