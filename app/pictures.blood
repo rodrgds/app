@@ -14,8 +14,10 @@ pub fn State.next_picture(mut s: State) -> bool needs { std.sys.Fs, ui.WindowHos
         s.fit()
         return true
     }
+    if is_site(id) { return s.next_on_site() }
     let .Some(i) = s.current() else { return false }
     if s.notes[i].board is .Some { return s.next_on_board(i) }
+    if s.next_in_head(i) { return true }
     let target = s.notes[i].e.wanted.pop() ?? return false
     let room = s.notes[i].e.picture_room(target)
     let path = vault.resolve(s.index, s.notes[i].path, target) ?? ""
@@ -40,6 +42,7 @@ pub fn release(host: u64, ids: Vec<ui.ImageId>) needs { ui.WindowHost } {
 /// screenshots are saved at twice their size on this display.
 fn State.upload(mut s: State, path: str, room: ui.Size) -> Option<(ui.ImageId, ui.Size)> needs { std.sys.Fs, ui.WindowHost } {
     let ext = std.text.lower(std.path.extension(path) ?? "")
+    if ext == "svg" { return s.upload_svg(path, room) }
     if !(ext == "png" || ext == "jpg" || ext == "jpeg" || ext == "webp") { return .None }
     let bytes = std.sys.Fs.read("${s.root}/$path") catch { _ => return .None }
     let need = ui.Size { w: room.w * 2.0, h: room.h * 2.0 }
@@ -56,6 +59,17 @@ fn State.upload(mut s: State, path: str, room: ui.Size) -> Option<(ui.ImageId, u
     .Some((ui.ImageId { raw: id }, ui.Size { w: w * k / 2.0, h: h * k / 2.0 }))
 }
 
+fn State.upload_svg(mut s: State, path: str, room: ui.Size) -> Option<(ui.ImageId, ui.Size)> needs { std.sys.Fs, ui.WindowHost } {
+    let bytes = std.sys.Fs.read("${s.root}/$path") catch { _ => return .None }
+    let edge = std.num.clamp((std.num.min(room.w, room.h) * 2.0).to_u64(), 16, 1024)
+    let art = svg.render(bytes.view_of(), edge, edge) catch { _ => return .None }
+    s.last_image += 1
+    let id = s.last_image
+    if ui.WindowHost.image(s.host, id.to_u64(), art.pixels.view_of(), edge, edge) == 0 { return .None }
+    let side = edge.to_f32() / 2.0
+    .Some((ui.ImageId { raw: id }, ui.Size { w: side, h: side }))
+}
+
 /// Phone photos are many times larger than they are shown, and JPEG can skip that detail up front.
 fn decode(bytes: [u8], need: ui.Size) -> image.Image fails { image.Error } {
     let caps = image.Caps.default()
@@ -69,4 +83,5 @@ fn decode(bytes: [u8], need: ui.Size) -> image.Image fails { image.Error } {
 pub fn forget_pictures(host: u64, note: Note) needs { ui.WindowHost } {
     release(host, note.e.images.map { im => im.id })
     if note.board is .Some(b) { release(host, b.images.map { im => im.id }) }
+    if note.form is .Some(f) { for pic in f.thumbnails.values_view() { release(host, [pic.id]) } }
 }

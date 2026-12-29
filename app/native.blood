@@ -1,0 +1,26 @@
+/// What only the desktop app can do.
+namespace app
+
+pub layer Chooser.Native: Chooser needs { ui.desktop.Host, std.sys.Fs, std.sys.Clock, std.sys.Env } {
+    fn picture() -> Option<str> {
+        let opts = ui.desktop.OpenFileOptions { allowed_extensions: ["png", "jpg", "jpeg", "webp", "svg"] }
+        let paths = ui.desktop.open_files(opts) catch { _ => return .None }
+        if paths is .Some(list) && !list.is_empty() { .Some(list[0].clone()) } else { .None }
+    }
+    fn pasted() -> Option<str> {
+        // A copied file keeps its name; a screenshot gets the time as one.
+        let files = ui.desktop.clipboard_read_files() catch { _ => [] }
+        if !files.is_empty() { return .Some(files[0].clone()) }
+        let png = ui.desktop.clipboard_read_png() catch { _ => return .None }
+        let .Some(bytes) = png else { return .None }
+        let path = "${std.sys.temp_dir()}/Pasted image ${std.sys.Clock.wall().ns / 1000000000}.png"
+        std.sys.Fs.write(path, bytes) catch { _ => return .None }
+        .Some(path)
+    }
+}
+
+/// For tests and hosts without a file picker.
+pub layer Chooser.Nothing: Chooser {
+    fn picture() -> Option<str> { .None }
+    fn pasted() -> Option<str> { .None }
+}

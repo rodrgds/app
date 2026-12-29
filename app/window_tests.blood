@@ -12,7 +12,7 @@ fn rig(move s: State) -> Rig {
     r
 }
 
-fn send(mut r: Rig, ev: ui.Input) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, ui.WindowHost } {
+fn send(mut r: Rig, ev: ui.Input) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, ui.WindowHost, Chooser } {
     let got: Vec<Msg> = []
     let s = r.s
     r.w.input_with(mut got, ev, { _g, mut v => draw(s, mut v) }, { mut g, move m, move cmds => g.push(move m); move cmds })
@@ -25,12 +25,12 @@ fn send(mut r: Rig, ev: ui.Input) needs { std.sys.Fs, std.sys.Clock, std.sys.Pro
     if focus is .Some(id) { send(mut r, .Focus { id }) }
 }
 
-fn key(mut r: Rig, ch: u32, shift: bool = false) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, ui.WindowHost } {
+fn key(mut r: Rig, ch: u32, shift: bool = false) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, ui.WindowHost, Chooser } {
     send(mut r, .Key { key: .Char { ch }, mods: ui.Mods { cmd: true, shift } })
 }
 
 test "a new note takes typing without a click, and Cmd+S saves it" {
-    provide { std.sys.Host, ui.WindowHost } {
+    provide { std.sys.Host, ui.WindowHost, Chooser.Nothing } {
         let t = std.r#test.TempDir.with_prefix("rgo-app")?
         defer std.r#test.TempDir.close_quiet(move t)
         let r = rig(fixture(t.path())?)
@@ -47,7 +47,7 @@ test "a new note takes typing without a click, and Cmd+S saves it" {
 }
 
 test "Cmd+P finds a note, opens it and gives the keyboard back" {
-    provide { std.sys.Host, ui.WindowHost } {
+    provide { std.sys.Host, ui.WindowHost, Chooser.Nothing } {
         let t = std.r#test.TempDir.with_prefix("rgo-app")?
         defer std.r#test.TempDir.close_quiet(move t)
         let r = rig(fixture(t.path())?)
@@ -61,7 +61,7 @@ test "Cmd+P finds a note, opens it and gives the keyboard back" {
 }
 
 test "picking a [[ suggestion finishes the link and keeps the keyboard in the note" {
-    provide { std.sys.Host, ui.WindowHost } {
+    provide { std.sys.Host, ui.WindowHost, Chooser.Nothing } {
         let t = std.r#test.TempDir.with_prefix("rgo-app")?
         defer std.r#test.TempDir.close_quiet(move t)
         let r = rig(fixture(t.path())?)
@@ -77,7 +77,7 @@ test "picking a [[ suggestion finishes the link and keeps the keyboard in the no
 }
 
 test "pinning a card writes one property into its note and moves the card up" {
-    provide { std.sys.Host, ui.WindowHost } {
+    provide { std.sys.Host, ui.WindowHost, Chooser.Nothing } {
         let t = std.r#test.TempDir.with_prefix("rgo-app")?
         defer std.r#test.TempDir.close_quiet(move t)
         let r = rig(fixture(t.path())?)

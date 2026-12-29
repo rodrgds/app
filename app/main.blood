@@ -13,11 +13,11 @@ fn open(root: str) -> State needs { std.sys.Fs, std.sys.Clock } fails { vault.Er
     let today = std.time.local(std.sys.Clock.wall())?.date
     let bar = side.new(places(), today)
     bar.calendar.days = daily_days(index)
-    State { root: root.clone(), index: move index, side: move bar, find: find.new(), grid: grid.new(.Notes), days: year.days(today), quarters: year.quarters(today), tabs: [Tab { page: .Empty }] }
+    State { root: root.clone(), index: move index, side: move bar, find: find.new(), grid: grid.new(.Notes), days: year.days(today), quarters: year.quarters(today), site: site.new(), tabs: [Tab { page: .Empty }] }
 }
 
 pub fn main() -> u8 {
-    provide { ui.WindowHost, std.sys.Host, std.os.Libc } {
+    provide { ui.WindowHost, std.sys.Host, std.os.Libc, ui.desktop.Host.Live, Chooser.Native } {
         let args = std.os.args()
         let dir = if args.is_empty() { home() } else { "" }
         let root = if args.is_empty() { vault_path(dir) } else { args[0].clone() }

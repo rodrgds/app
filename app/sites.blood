@@ -1,0 +1,271 @@
+/// The site pages, and the property forms at the top of notes. `lib/site` decides what to do and
+/// says so in actions; this file carries them out on the vault's files.
+namespace app
+
+/// Pictures from outside the vault. The desktop asks the system, the browser has its own way.
+pub service Chooser {
+    /// Ask for a picture file. The path may be anywhere.
+    fn picture() -> Option<str>
+    /// A picture on the clipboard, saved as a file or already one.
+    fn pasted() -> Option<str>
+}
+
+pub fn is_site(place: str) -> bool { match place { "posts" | "pages" | "cv" | "uses" | "faves" | "socials" => true, _ => false } }
+
+/// Read the site's files the first time something needs them, and after files come or go.
+fn State.load_site(mut s: State) needs { std.sys.Fs } {
+    s.site.today = s.today()
+    if s.site_ready { return }
+    for path in site.refresh(mut s.site, s.index) {
+        let text = s.text_of(path) ?? continue
+        site.put(mut s.site, path, text)
+    }
+    s.site_ready = true
+    s.site_open = ""
+}
+
+fn State.show_site(mut s: State, place: str) needs { std.sys.Fs } {
+    let fresh = !s.site_ready
+    s.load_site()
+    if fresh || s.site.place != place { site.show(mut s.site, place); s.site_open = "" }
+}
+
+/// The text of a note as it is now, unsaved edits included.
+fn State.text_of(s: State, path: str) -> Option<str> needs { std.sys.Fs } {
+    if s.find_note(path) is .Some(i) { return .Some(s.notes[i].text()) }
+    match (try vault.read(s.root, path)) { .Ok(doc) => .Some(doc.text.clone()), .Err(_) => .None }
+}
+
+/// Give a file a new text, through its editor when it is open so undo reaches it. True when saved.
+fn State.put_text(mut s: State, path: str, text: str) -> bool needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
+    if s.find_note(path) is .Some(i) {
+        s.notes[i].e.reload(text)
+        if !s.save(i) { return false }
+    } else {
+        let doc = vault.read(s.root, path) catch { e => { s.notice = why(e); return false } }
+        let _ = vault.write(s.root, path, text, doc.version) catch { e => { s.notice = why(e); return false } }
+    }
+    s.sync([path.clone()])
+    true
+}
+
+/// Bring the form at the top of a note in step with its text.
+fn State.load_head(mut s: State, i: u64) needs { std.sys.Fs, ui.WindowHost } {
+    if s.notes[i].board is .Some { return }
+    let path = s.notes[i].path.clone()
+    let on_site = site.kind(path) is .Some
+    if on_site { s.load_site() }
+    let rev = s.notes[i].rev()
+    if s.notes[i].head_rev == .Some(rev) && (!on_site || s.site_open == path) { return }
+    s.notes[i].head_rev = .Some(rev)
+    let text = s.notes[i].text()
+    if on_site {
+        let _ = site.edit(mut s.site, path, text)
+        s.site_open = path
+        s.notes[i].form = .None
+        return
+    }
+    let e = vault.Entry { path: path.clone(), name: "", folder: "", ext: "md", size: 0, mtime_ms: 0, ctime_ms: 0, props: [], tags: [], aliases: [], links: [], headings: [] }
+    vault.parse(mut e, text)
+    // Properties that can't be read stay visible as text, so they can be repaired.
+    if e.props.is_empty() && !s.notes[i].naming_property { s.notes[i].form = .None; return }
+    let f = form.infer(text, e.props.view_of())
+    f.today = s.today()
+    if s.notes[i].form is .Some(old) {
+        f.collapsed = old.collapsed
+        // A picture stays while its property says the same.
+        for key in old.thumbnails.keys_view() {
+            let .Some(pic) = old.thumbnails.get_view(key) else { continue }
+            if form.value(old, key) == form.value(f, key) { f.thumbnails.insert(key.clone(), form.Thumbnail { id: pic.id, w: pic.w, h: pic.h }) } else { release(s.host, [pic.id]) }
+        }
+    }
+    s.notes[i].form = .Some(move f)
+}
+
+fn State.fit_head(mut s: State, i: u64, width: f32) needs { std.sys.Fs, ui.WindowHost } {
+    s.load_head(i)
+    let on_site = site.kind(s.notes[i].path) is .Some
+    // The site's form shows the title itself.
+    if on_site { s.notes[i].e.title = "" }
+    let room: Option<f32> = if s.notes[i].form is .Some(f) { .Some(form.height(f, width) + HEAD_GAP) } else if on_site { .Some(site.header_height(s.site, width) + HEAD_GAP) } else { .None }
+    s.notes[i].e.set_head(room)
+}
+
+const HEAD_GAP: f32 = 18.0
+
+/// The form, drawn over the space the editor leaves for it and scrolling with it.
+fn head(s: State, n: Note, p: look.Palette, mut v: ui.View<Msg>) {
+    let .Some(y) = n.e.head_y() else { return }
+    let height = n.e.head_height() - HEAD_GAP
+    v.col("head", ui.Box { w: .Fixed(n.e.left + n.e.width), h: .Fixed(std.num.max(y + height, 0.0)), pad: ui.Insets { left: n.e.left, top: y } }) { mut v =>
+        v.col("fields", ui.Box { w: .Fixed(n.e.width), h: .Fixed(height) }) { mut v =>
+            if n.form is .Some(f) { form.draw(f, n.e.width, p, mut v) { move m => Msg.Form(move m) } } else {
+                site.header(s.site, n.e.width, p, mut v) { move m => Msg.Site(move m) }
+            }
+        }
+        v.on_input_masked(ui.InputMask.of(.Wheel)) { move ev => match ev.kind { .Wheel { dy, .. } => .Send(Msg.Edit(.Wheel { dy: -dy })), _ => .Pass } }
+    }
+}
+
+/// A form at the top of an ordinary note.
+fn State.on_form(mut s: State, i: u64, move m: form.Msg, mut cmds: ui.Cmds<Msg>)
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, ui.WindowHost, Chooser } {
+    s.load_head(i)
+    let .Some(f) = std.mem.replace(mut s.notes[i].form, .None) else { return }
+    let out: Vec<form.Action> = []
+    form.on(mut f, move m, mut out)
+    if f.active.is_empty() { s.notes[i].naming_property = false }
+    s.notes[i].form = .Some(move f)
+    let path = s.notes[i].path.clone()
+    for a in out {
+        match a {
+            .Focus(id) => cmds.focus(id)
+            .OpenUrl(url) => browse(mut s, url)
+            .Jump(_) => {}
+            .OpenLink(name) => s.follow_from(path, name, false)
+            .Change(patch) => {
+                let text = form.apply(patch, s.notes[i].text()) catch { _ => { s.notice = "These properties can't be changed safely"; return } }
+                let _ = s.put_text(path, text)
+            }
+            .Image(name, source) => {
+                let from = chosen(source) ?? return
+                let to = s.bring(from, "attachments") ?? return
+                s.set_property(path, name, .Some(.Text("[[$to]]")))
+            }
+        }
+    }
+    s.fit()
+}
+
+fn State.on_site(mut s: State, move m: site.Msg, mut cmds: ui.Cmds<Msg>)
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, ui.WindowHost, Chooser } {
+    // Typing in the body since the form was made would make its changes look stale.
+    if s.current() is .Some(i) { s.load_head(i) }
+    let out: Vec<site.Action> = []
+    site.on(mut s.site, move m, mut out)
+    for a in out { if !s.do_site(a, mut cmds) { break } }
+    s.fit()
+}
+
+/// Carry out one action. False stops the ones after it.
+fn State.do_site(mut s: State, a: site.Action, mut cmds: ui.Cmds<Msg>) -> bool
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, ui.WindowHost, Chooser } {
+    match a {
+        .Open(path) => s.show(.Note(path.clone()), false)
+        .Jump { path, line } => s.show_line(path, line, false)
+        .OpenUrl(url) => browse(mut s, url)
+        .Focus(id) => cmds.focus(id)
+        .Insert(text) => if s.current() is .Some(i) { s.notes[i].e.insert(text); changed(mut s, mut cmds) }
+        .Read(path) => s.open_panel(path)
+        .Property(patch) => {
+            let text = site.apply(patch, s.text_of(patch.path) ?? return false) catch { _ => { s.notice = "This note changed. Try again."; s.reopen(patch.path); return false } }
+            if !s.put_text(patch.path, text) { return false }
+            s.reopen(patch.path)
+        }
+        .Create { path, text } => {
+            let _ = vault.create(s.root, path, text) catch { e => { s.notice = why(e); return false } }
+            s.sync([path.clone()])
+        }
+        .Write { path, text } => return s.put_text(path, text)
+        .DeleteSnapshot(path) => {
+            vault.trash(s.root, path) catch { e => { s.notice = why(e); return false } }
+            s.sync([path.clone()])
+        }
+        .Copy { from, to } => return s.copy_in(from, to)
+        .Publish(request) => {
+            let now = std.sys.Clock.wall()
+            let local = std.time.local(now) catch { _ => { s.notice = "Couldn't read the time"; return false } }
+            let steps: Vec<site.Action> = []
+            site.publication(request, s.text_of(request.path) ?? return false, now, local, mut steps) catch { _ => { s.notice = "This note changed. Try again."; s.reopen(request.path); return false } }
+            for step in steps { if !s.do_site(step, mut cmds) { return false } }
+            s.reopen(request.path)
+        }
+        .PickPicture { path, key, source } => {
+            let from = chosen(source) ?? return true
+            let asset = s.picture_info(from, key) ?? return false
+            // The note's form has to be the open one for the new picture to land in it.
+            s.reopen(path)
+            let steps: Vec<site.Action> = []
+            site.insert_picture(s.site, asset, s.text_of(site.MEDIA) ?? "", std.sys.Clock.wall(), mut steps) catch { _ => { s.notice = "Couldn't add that picture"; return false } }
+            for step in steps { if !s.do_site(step, mut cmds) { return false } }
+        }
+    }
+    true
+}
+
+/// Open a collection entry in the panel over its page.
+fn State.open_panel(mut s: State, path: str) needs { std.sys.Fs } {
+    s.load_site()
+    let _ = site.edit(mut s.site, path, s.text_of(path) ?? return, true)
+    s.site_open = path.clone()
+}
+
+/// Show the form again after its file changed.
+fn State.reopen(mut s: State, path: str) needs { std.sys.Fs, ui.WindowHost } {
+    if is_site(s.place()) { s.open_panel(path); return }
+    if s.find_note(path) is .Some(i) { s.notes[i].head_rev = .None; s.load_head(i) }
+}
+
+fn chosen(source: form.Source) -> Option<str> needs { Chooser } {
+    match source { .Pick => Chooser.picture(), .Paste => Chooser.pasted(), .File(path) => .Some(path.clone()), .Bytes { .. } => .None }
+}
+
+fn State.picture_info(mut s: State, from: str, key: str) -> Option<site.Asset> needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read(from) catch { _ => { s.notice = "Couldn't read that picture"; return .None } }
+    let ext = std.text.lower(std.path.extension(from) ?? "")
+    if ext == "svg" { return .Some(site.Asset { from: from.clone(), original: std.path.file_name(from) ?? "", mime: "image/svg+xml", key: key.clone() }) }
+    let .Some(info) = image.probe(bytes.view_of(), image.Caps.default()) else { s.notice = "That file isn't a picture"; return .None }
+    let mime = match info.format { .Jpeg => "image/jpeg", .Png => "image/png", .Webp => "image/webp", _ => { s.notice = "Use a JPEG, PNG, WebP or SVG picture"; return .None } }
+    .Some(site.Asset { from: from.clone(), original: std.path.file_name(from) ?? "", mime: mime.clone(), w: info.w.to_u64(), h: info.h.to_u64(), key: key.clone() })
+}
+
+/// Copy a file from anywhere to a new path in the vault. Never replaces one.
+fn State.copy_in(mut s: State, from: str, to: str) -> bool needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
+    if to.starts_with(".") || to.contains("/.") { return false }
+    let _ = std.sys.Fs.copy_file_with(from, "${s.root}/$to", std.sys.CopyOptions { overwrite: .FailIfExists }) catch { _ => { s.notice = "Couldn't copy the picture into the vault"; return false } }
+    s.sync([to.clone()])
+    true
+}
+
+/// Copy a picture into a folder under a free name. Returns that name.
+fn State.bring(mut s: State, from: str, folder: str) -> Option<str> needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
+    let _ = s.picture_info(from, "") ?? return .None
+    let ext = std.path.extension(from) ?? "png"
+    let stem = name_of(from)
+    let n: u64 = 1
+    let name = "$stem.$ext"
+    while vault.lookup(s.index, "$folder/$name") is .Some { n += 1; name = "$stem $n.$ext" }
+    vault.make_folder(s.root, folder) catch { _ => {} }
+    if s.copy_in(from, "$folder/$name") { .Some(name) } else { .None }
+}
+
+/// Load the next picture a site page shows. True when there was one.
+fn State.next_on_site(mut s: State) -> bool needs { std.sys.Fs, ui.WindowHost } {
+    let list = site.wanted(s.site)
+    if list.is_empty() { return false }
+    let want = list[0]
+    let (id, size) = s.upload(want.path, want.size) ?? (ui.ImageId { raw: 0 }, want.size)
+    site.image_ready(mut s.site, want.path, site.Image { id, w: size.w, h: size.h })
+    true
+}
+
+/// Load the next picture among a note's properties. True when there was one.
+fn State.next_in_head(mut s: State, i: u64) -> bool needs { std.sys.Fs, ui.WindowHost } {
+    if site.kind(s.notes[i].path) is .Some { return s.next_on_site() }
+    let .Some(f) = std.mem.replace(mut s.notes[i].form, .None) else { return false }
+    let list = form.wanted(f)
+    if !list.is_empty() {
+        let path = vault.resolve(s.index, s.notes[i].path, list[0].target) ?? ""
+        let (id, size) = s.upload(path, list[0].size) ?? (ui.ImageId { raw: 0 }, list[0].size)
+        f.thumbnails.insert(list[0].key.clone(), form.Thumbnail { id, w: size.w, h: size.h })
+    }
+    s.notes[i].form = .Some(move f)
+    !list.is_empty()
+}
+
+fn State.leave_site(mut s: State) needs { ui.WindowHost } {
+    let ids: Vec<ui.ImageId> = []
+    for im in s.site.images.values_view() { ids.push(im.id) }
+    s.site.images.clear()
+    release(s.host, ids)
+}

@@ -11,6 +11,7 @@ pub fn State.load_place(mut s: State) needs { std.sys.Fs, std.sys.Clock, ui.Wind
     let grid_of: Option<grid.Kind> = if id == "notes" { .Some(.Notes) } else if id == "people" { .Some(.People) } else { .None }
     if grid_of != .Some(s.grid.kind) { release(s.host, s.grid.drop_images()) }
     if grid_of is .Some(kind) { s.load_grid(kind) }
+    if is_site(id) { s.show_site(id) } else { s.leave_site() }
     match id {
         "tasks" => if s.planner is .None || s.tasks_stale { s.load_tasks() }
         "daily" => s.days.set(s.side.calendar.days.clone(), s.side.calendar.today)
@@ -31,7 +32,7 @@ pub fn State.fit_place(mut s: State) needs { ui.WindowHost } {
             "notes" | "people" => s.grid.settle(w, h)
             "daily" => s.days.settle(w, h)
             "quarters" => s.quarters.settle(w, h)
-            _ => {}
+            id => if is_site(id) { site.resize(mut s.site, w, h) }
         }
     }
 }
@@ -45,6 +46,7 @@ pub fn place(s: State, id: str, p: look.Palette, mut v: ui.View<Msg>) {
         "notes" | "people" => grid.draw(s.grid, p, mut v) { move m => Msg.Grid(move m) }
         "daily" => s.days.draw(p, mut v) { move m => Msg.Days(move m) }
         "quarters" => s.quarters.draw(p, mut v) { move m => Msg.Quarters(move m) }
+        id if is_site(id) => site.draw(s.site, p, mut v) { move m => Msg.Site(move m) }
         _ => blank(title(s.tabs[s.at].page), "This page isn't built yet", p, mut v)
     }
 }

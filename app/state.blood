@@ -26,6 +26,11 @@ pub struct Note {
     pub drawn: u64 = 0
     /// The board was already placed in the window once.
     pub placed: bool = false
+    /// The properties of an ordinary note, and the revision the form was made from.
+    pub form: Option<form.State> = .None
+    pub head_rev: Option<u64> = .None
+    /// A note without properties is getting its first.
+    pub naming_property: bool = false
 }
 
 /// Grows with every edit.
@@ -78,6 +83,10 @@ pub struct State {
     pub grid: grid.State
     pub days: year.Days
     pub quarters: year.Quarters
+    pub site: site.State
+    /// The site's files are read, and which note its form shows.
+    pub site_ready: bool = false
+    pub site_open: str = ""
     /// The note being given a new name.
     pub naming: Option<Naming> = .None
     /// The picture shown large over the page.
@@ -136,7 +145,7 @@ fn name_of(path: str) -> str {
 pub fn ends_in(path: str, ext: str) -> bool { std.text.lower(std.path.extension(path) ?? "") == ext }
 
 /// Lay the current note out for the window's size.
-pub fn State.fit(mut s: State) needs { ui.WindowHost } {
+pub fn State.fit(mut s: State) needs { std.sys.Fs, ui.WindowHost } {
     if s.host == 0 { return }
     s.fit_place()
     let .Some(i) = s.current() else { return }
@@ -144,6 +153,7 @@ pub fn State.fit(mut s: State) needs { ui.WindowHost } {
     let col = std.num.min(room - 96.0, look.LINE_WIDTH)
     if s.notes[i].board is .Some { s.fit_board(i, room, s.h - BAR); return }
     s.notes[i].e.left = std.f32.floor((room - col) / 2.0)
+    s.fit_head(i, col)
     provide { look.Metrics.Host(s.host) } { s.notes[i].e.settle(col, s.h - BAR) }
 }
 
@@ -204,11 +214,18 @@ pub fn State.sync(mut s: State, paths: Vec<str>) needs { std.sys.Fs, std.sys.Clo
     let news: Vec<str> = []
     for path in paths { if path.is_empty() || s.is_news(path) { news.push(path.clone()) } }
     if news.is_empty() { return }
+    let known: Set<str> = Set.new()
+    for path in news { if vault.lookup(s.index, path) is .Some { let _ = known.insert(path.clone()) } }
     vault.refresh(mut s.index, news) catch { e => { s.notice = why(e); return } }
     s.side.calendar.days = daily_days(s.index)
     let all = news.contains("")
     for path in news {
         if all || path.starts_with("daily/") || path.starts_with("inbox/") || path.starts_with("quarters/") || path.starts_with("_setup/") { s.tasks_stale = true }
+    }
+    for path in news {
+        if !path.is_empty() && !path.starts_with("site/") { continue }
+        // A file that came or went changes what others may link to, so everything is read again.
+        if s.site_ready && known.contains(path) && vault.lookup(s.index, path) is .Some { site.put(mut s.site, path, s.text_of(path) ?? continue) } else { s.site_ready = false }
     }
     if s.searchable { if all { s.searchable = false } else { for path in news { s.put_search(path) } } }
     for i in 0..s.notes.len() {

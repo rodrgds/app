@@ -10,6 +10,9 @@ pub enum Msg {
     Grid(grid.Msg)
     Days(year.DayMsg)
     Quarters(year.QuarterMsg)
+    Site(site.Msg)
+    /// The properties of an ordinary note.
+    Form(form.Msg)
     /// Typing in the rename window.
     Naming(ui.FieldChange)
     Rename
@@ -68,7 +71,11 @@ fn page(s: State, p: look.Palette, mut v: ui.View<Msg>) {
                     let .Some(i) = s.find_note(path) else { return }
                     if s.notes[i].conflict { conflict(p, mut v) }
                     if s.notes[i].board is .Some(b) { canvas.draw(b, p, mut v) { move m => Msg.Canvas(move m) } } else {
-                        edit.draw(s.notes[i].e, p, mut v) { move m => Msg.Edit(move m) }
+                        let clip = v.style(ui.Style { clip_children: true })
+                        v.stack("note", ui.Box { w: .Fill, h: .Fill, style: clip }) { mut v =>
+                            edit.draw(s.notes[i].e, p, mut v) { move m => Msg.Edit(move m) }
+                            head(s, s.notes[i], p, mut v)
+                        }
                     }
                 }
                 .View(id) => place(s, id, p, mut v)
@@ -153,7 +160,7 @@ fn blank(heading: str, hint: str, p: look.Palette, mut v: ui.View<Msg>) {
 }
 
 pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
-    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, ui.WindowHost } {
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, ui.WindowHost, Chooser } {
     let searching = s.finding()
     let naming = s.naming is .Some
     handle(mut s, move msg, mut cmds)
@@ -163,12 +170,13 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
         if !searching { cmds.focus(find.field_id(ui.key("window"))) }
     } else if s.refocus || searching || naming {
         s.refocus = false
-        if s.current() is .Some(i) { cmds.focus(ui.key("window").child("root").child("main").child(if s.notes[i].board is .Some { "canvas" } else { "editor" })) }
+        let main = ui.key("window").child("root").child("main")
+        if s.current() is .Some(i) { cmds.focus(if s.notes[i].board is .Some { main.child("canvas") } else { main.child("note").child("editor") }) }
     }
 }
 
 fn handle(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
-    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, ui.WindowHost } {
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, ui.WindowHost, Chooser } {
     match move msg {
         .Side(m) => {
             let width = s.page_width()
@@ -218,6 +226,8 @@ fn handle(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
             s.quarters.on(move m, mut out)
             for a in out { s.on_quarters(a, mut cmds) }
         }
+        .Site(m) => s.on_site(move m, mut cmds)
+        .Form(m) => if s.current() is .Some(i) { s.on_form(i, move m, mut cmds) }
         .Naming(change) => {
             let .Some(n) = std.mem.replace(mut s.naming, .None) else { return }
             let _ = n.field.apply_change(change)
@@ -253,7 +263,7 @@ fn handle(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
         .Run(cmd) => run(mut s, cmd)
         .PickTab(i) => s.pick_tab(i)
         .CloseTab(i) => s.close_tab(i)
-        .Autosave(n) => if n == s.edits { let _ = s.save_all() }
+        .Autosave(n) => if n == s.edits { let _ = s.save_all(); s.fit() }
         .Blink => if s.current() is .Some(i) { s.notes[i].e.blink = !s.notes[i].e.blink }
         .Look => {
             let now = std.time.local(std.sys.Clock.wall()) catch { _ => return }
@@ -276,11 +286,11 @@ fn handle(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
 }
 
 fn editor(mut s: State, i: u64, a: edit.Action, mut cmds: ui.Cmds<Msg>)
-    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, ui.WindowHost } {
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, ui.WindowHost, Chooser } {
     match a {
         .Copy(text) => { let _ = ui.engine.host_clipboard_write(s.host, text) }
         .Paste => {
-            let .Some(text) = ui.engine.host_clipboard_read(s.host) else { return }
+            let .Some(text) = ui.engine.host_clipboard_read(s.host) else { paste_picture(mut s, i, mut cmds); return }
             s.notes[i].e.insert(text)
             provide { look.Metrics.Host(s.host) } { s.notes[i].e.reveal() }
             changed(mut s, mut cmds)
@@ -298,6 +308,15 @@ fn editor(mut s: State, i: u64, a: edit.Action, mut cmds: ui.Cmds<Msg>)
         }
         .Suggest(.None) => if s.find.mode is .Suggest { find.dismiss(mut s.find) }
     }
+}
+
+/// Paste a picture into the text: into the site's assets for a site note, else into attachments.
+fn paste_picture(mut s: State, i: u64, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, ui.WindowHost, Chooser } {
+    let path = s.notes[i].path.clone()
+    if site.kind(path) is .Some { let _ = s.do_site(.PickPicture { path, key: "", source: .Paste }, mut cmds); return }
+    let from = Chooser.pasted() ?? return
+    let name = s.bring(from, "attachments") ?? return
+    if s.find_note(path) is .Some(i) { s.notes[i].e.insert("![[$name]]"); changed(mut s, mut cmds); s.fit() }
 }
 
 fn changed(mut s: State, mut cmds: ui.Cmds<Msg>) {

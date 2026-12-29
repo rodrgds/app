@@ -138,3 +138,26 @@ test "a task isn't changed on disk while its note has edits that can't be saved"
         assert vault.read(s.root, "notes/A.md")?.text == "See [[B]] and [[Missing]]\n- [ ] later\n"
     }
 }
+
+test "a post's fields and a note's properties are edited in the file, nothing else in it changes" {
+    provide { std.sys.Host, ui.WindowHost, Chooser.Nothing } {
+        let t = std.r#test.TempDir.with_prefix("rgo-app")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let s = fixture(t.path())?
+        let note = "---\n# mine\ntags: [a]   # keep\nmood: ok\n---\nBody\n"
+        let _ = vault.create(s.root, "notes/P.md", note)?
+        let _ = vault.create(s.root, "site/posts/x.md", "---\ntitle: X\nslug: x\n---\nText\n")?
+        s.refresh()
+        let cmds = ui.Cmds.new<Msg>()
+        s.show(.Note("notes/P.md"), false)
+        s.notes[0].e.insert("My ")
+        handle(mut s, .Form(.Set("mood", "good")), mut cmds)
+        assert vault.read(s.root, "notes/P.md")?.text == note.replace("ok", "good").replace("Body", "My Body")
+        s.show(.Note("site/posts/x.md"), false)
+        handle(mut s, .Site(.Edit(.Form(.Set("title", "Two")))), mut cmds)
+        assert vault.read(s.root, "site/posts/x.md")?.text.starts_with("---\ntitle: Two\n")
+        // The same field changes again from the panel on the Posts page's own list.
+        s.show(.View("posts"), false)
+        assert s.site.entries.any { e => e.title == "Two" }
+    }
+}
