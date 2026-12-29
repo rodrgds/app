@@ -122,7 +122,7 @@ fn State.press(mut s: State, key: ui.KeyIn, mods: ui.Mods, mut out: Vec<Action>)
     }
 }
 
-fn State.input(mut s: State, move ev: ui.InputEvent, mut out: Vec<Action>) needs { Metrics } {
+fn State.input(mut s: State, move ev: ui.InputEvent, mut out: Vec<Action>) needs { look.Metrics } {
     let p = ui.canvas.Pt.new(ev.x, ev.y)
     match move ev.kind {
         .Down { button, clicks } => {
@@ -150,7 +150,7 @@ fn State.input(mut s: State, move ev: ui.InputEvent, mut out: Vec<Action>) needs
     }
 }
 
-pub fn on(mut s: State, move msg: Msg, mut out: Vec<Action>) needs { Metrics } {
+pub fn on(mut s: State, move msg: Msg, mut out: Vec<Action>) needs { look.Metrics } {
     let mid = ui.canvas.Pt.new(s.width * 0.5, s.height * 0.5)
     let at = s.world(mid)
     if s.read_only && s.editing.is_some() { s.finish() }

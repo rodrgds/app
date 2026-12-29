@@ -89,7 +89,7 @@ fn State.controls(mut s: State, p: ui.canvas.Pt, mut out: Vec<Action>) -> bool {
     false
 }
 
-fn State.down(mut s: State, p: ui.canvas.Pt, button: ui.Button, clicks: u32, mods: ui.Mods, mut out: Vec<Action>) needs { Metrics } {
+fn State.down(mut s: State, p: ui.canvas.Pt, button: ui.Button, clicks: u32, mods: ui.Mods, mut out: Vec<Action>) needs { look.Metrics } {
     s.origin = p
     s.pointer = p
     if button is .Middle || s.space { s.drag = .Pan { x: s.left, y: s.top }; return }

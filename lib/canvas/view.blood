@@ -59,7 +59,7 @@ fn arrow(mut c: ui.canvas.Ctx, pt: ui.canvas.Pt, side: u8, ink: ui.Color, size: 
     c.tri_solid(pt, foot.translate(x, y), foot.translate(-x, -y), ink, 0)
 }
 
-fn wire(mut c: ui.canvas.Ctx, q: Curve, ink: ui.Color, weight: f32, first: bool, last: bool) {
+priv fn wire(mut c: ui.canvas.Ctx, q: Curve, ink: ui.Color, weight: f32, first: bool, last: bool) {
     let h = std.num.max(5.0, weight * 4.5)
     let a = direction(q.start)
     let d = direction(q.end)

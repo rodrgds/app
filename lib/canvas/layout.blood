@@ -1,27 +1,6 @@
 /// Card layout stays in document coordinates. A zoom only changes the transform.
 namespace canvas
 
-pub service Metrics {
-    fn offsets(t: str, size: f32, face: u8, at: Vec<u64>, mut xs: Vec<f32>)
-}
-
-pub layer Metrics.Host(host: u64): Metrics needs { ui.WindowHost } {
-    fn offsets(t: str, size: f32, face: u8, at: Vec<u64>, mut xs: Vec<f32>) {
-        let bytes = std.bytes.of_str(t)
-        let count = ui.host_field_offsets(host, bytes, size, face.to_u64(), at, mut xs)
-        if count == 0 { fixed(size, at, mut xs) }
-    }
-}
-
-fn fixed(size: f32, at: Vec<u64>, mut xs: Vec<f32>) {
-    xs.clear()
-    for i in 0..at.len() { xs.push(i.to_f32() * size * 0.52) }
-}
-
-pub layer Metrics.Fixed: Metrics {
-    fn offsets(_t: str, size: f32, _face: u8, at: Vec<u64>, mut xs: Vec<f32>) { fixed(size, at, mut xs) }
-}
-
 pub struct Image { pub target: str, pub id: ui.ImageId, pub w: f32, pub h: f32 }
 
 const DETAIL: f32 = 0.32
@@ -59,7 +38,7 @@ fn Layout.wrap(mut l: Layout) {
     l.y += l.h
 }
 
-fn Layout.span(mut l: Layout, t: str, size: f32, face: u8, flags: u16, target: str, muted: bool, offset: u64) needs { Metrics } {
+fn Layout.span(mut l: Layout, t: str, size: f32, face: u8, flags: u16, target: str, muted: bool, offset: u64) needs { look.Metrics } {
     if t.is_empty() {
         if l.raw { l.cells.push(Cell { at: offset, x: l.x, y: l.y }) }
         return
@@ -67,7 +46,7 @@ fn Layout.span(mut l: Layout, t: str, size: f32, face: u8, flags: u16, target: s
     let at: Vec<u64> = []
     let xs: Vec<f32> = []
     for i in 0..=t.len() { if t.is_char_boundary(i) { at.push(i) } }
-    Metrics.offsets(t, size, face, at, mut xs)
+    look.Metrics.offsets(t, size, face, at, mut xs)
     let i: u64 = 0
     while i + 1 < at.len() {
         let j = i
@@ -94,7 +73,7 @@ fn Layout.span(mut l: Layout, t: str, size: f32, face: u8, flags: u16, target: s
     if l.raw { l.cells.push(Cell { at: offset + t.len(), x: l.x, y: l.y }) }
 }
 
-fn Layout.line(mut l: Layout, t: str, m: mark.Line, offset: u64) needs { Metrics } {
+fn Layout.line(mut l: Layout, t: str, m: mark.Line, offset: u64) needs { look.Metrics } {
     let size = look.TEXT_PT
     let list = m.block is .Bullet || m.block is .Ordered || m.block is .Task { .. }
     l.indent = if list { PAD + 22.0 + m.depth.to_f32() * 18.0 } else { PAD }
@@ -124,7 +103,7 @@ fn Layout.line(mut l: Layout, t: str, m: mark.Line, offset: u64) needs { Metrics
     l.y += l.h
 }
 
-fn Layout.lines(mut l: Layout, t: str) needs { Metrics } {
+fn Layout.lines(mut l: Layout, t: str) needs { look.Metrics } {
     let state: mark.State = .Body
     let m = mark.Line {}
     let start: u64 = 0
@@ -158,7 +137,7 @@ fn picture(n: Node) -> bool {
     }
 }
 
-fn layout(n: Node, raw: bool, previews: Map<str, str>) -> Layout needs { Metrics } {
+fn layout(n: Node, raw: bool, previews: Map<str, str>) -> Layout needs { look.Metrics } {
     let l = Layout { width: n.box.w, raw }
     if raw || n.kind == "text" { l.lines(n.body) }
     else if n.kind == "link" || n.kind == "file" {
@@ -203,14 +182,14 @@ fn State.image(s: State, target: str) -> Option<view Image> {
     .None
 }
 
-pub fn State.preview(mut s: State, path: str, body: str) needs { Metrics } {
+pub fn State.preview(mut s: State, path: str, body: str) needs { look.Metrics } {
     let end = body.floor_char_boundary(std.num.min(body.len(), 2048))
     s.previews.insert(path.clone(), body[0..end].clone())
     for n in mut s.nodes { if n.kind == "file" && n.body == path { n.layout.width = -1.0 } }
     s.settle(s.width, s.height)
 }
 
-pub fn State.settle(mut s: State, width: f32, height: f32) needs { Metrics } {
+pub fn State.settle(mut s: State, width: f32, height: f32) needs { look.Metrics } {
     s.width = width
     s.height = height
     s.visible.clear()

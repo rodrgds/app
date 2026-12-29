@@ -22,19 +22,19 @@ priv const PAIR: str = r#"{
     "version":{"unknown":true}
 }"#
 
-priv fn event(mut s: State, move kind: ui.InputKind, x: f32, y: f32, mut out: Vec<Action>) needs { Metrics } {
+priv fn event(mut s: State, move kind: ui.InputKind, x: f32, y: f32, mut out: Vec<Action>) needs { look.Metrics } {
     let ev = ui.InputEvent { kind: move kind, x, y, rect: ui.Rect.new(0.0, 0.0, 1000.0, 720.0), mods: ui.Mods {}, time_ns: 55 }
     on(mut s, .Input { event: move ev, id: ui.key("canvas") }, mut out)
 }
 
-priv fn drag(mut s: State, ax: f32, ay: f32, bx: f32, by: f32, mut out: Vec<Action>) needs { Metrics } {
+priv fn drag(mut s: State, ax: f32, ay: f32, bx: f32, by: f32, mut out: Vec<Action>) needs { look.Metrics } {
     event(mut s, .Down { button: .Left, clicks: 1 }, ax, ay, mut out)
     event(mut s, .Move, bx, by, mut out)
     event(mut s, .Up { button: .Left }, bx, by, mut out)
 }
 
 test "one snapped drag patches only x and is undone and redone as one edit" {
-    provide { Metrics.Fixed } {
+    provide { look.Metrics.Fixed } {
         let s = new(PAIR)?
         let out: Vec<Action> = []
         drag(mut s, 90.0, 45.0, 129.0, 45.0, mut out)
@@ -49,7 +49,7 @@ test "one snapped drag patches only x and is undone and redone as one edit" {
 }
 
 test "connect side to side, annotate, duplicate both endpoints and undo" {
-    provide { Metrics.Fixed } {
+    provide { look.Metrics.Fixed } {
         let s = new(PAIR)?
         let out: Vec<Action> = []
         drag(mut s, 200.0, 60.0, 400.0, 60.0, mut out)
@@ -75,7 +75,7 @@ test "connect side to side, annotate, duplicate both endpoints and undo" {
 }
 
 test "type and erase UTF-8 in a new card, then browse the saved canvas read only" {
-    provide { Metrics.Fixed } {
+    provide { look.Metrics.Fixed } {
         let s = new(PAIR)?
         let out: Vec<Action> = []
         event(mut s, .Down { button: .Left, clicks: 2 }, 500.0, 350.0, mut out)
