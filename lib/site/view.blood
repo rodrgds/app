@@ -141,7 +141,9 @@ priv fn render_row(mut v: ui.View<Msg>, s: State, r: u64, focus: ui.Id, p: look.
 }
 
 priv fn toolbar(mut v: ui.View<Msg>, s: State, focus: ui.Id, p: look.Palette) {
-    v.col("top", ui.Box { h: .Fixed(TOP), pad: ui.Insets { top: 26.0 } }) { mut v =>
+    // A finger needs a taller row under the title, taken from the space above it.
+    let field = if p.sheet.on { look.TOUCH } else { 36.0 }
+    v.col("top", ui.Box { h: .Fixed(TOP), pad: ui.Insets { top: 62.0 - field } }) { mut v =>
         v.row("heading", ui.Box { h: .Fixed(44.0), align: .Center, gap: 12.0 }) { mut v =>
             v.text("title", s.heading, v.style(font(p.text, 34.0, look.SERIF)))
             v.describe_heading()
@@ -155,7 +157,7 @@ priv fn toolbar(mut v: ui.View<Msg>, s: State, focus: ui.Id, p: look.Palette) {
                 else { look.text_button(mut v, "new", p, "New ${s.singular}", .Primary, .New(focus, "")) }
             }
         }
-        v.row("search", ui.Box { h: .Fixed(36.0), align: .Center, gap: 8.0 }) { mut v =>
+        v.row("search", ui.Box { h: .Fixed(field), align: .Center, gap: 8.0 }) { mut v =>
             if s.creating {
                 let st = v.style(look.input_style(p))
                 v.text_field("title", "Title", s.title, ui.FieldSpec { style: st }) { move change => .Title(move change) }

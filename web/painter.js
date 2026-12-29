@@ -152,7 +152,7 @@ function styleOf(face, size, align) {
   let style = styles.get(key)
   if (!style) {
     if (styles.size > 200) styles.clear()
-    style = { font: (FACES[face] ?? FACES[0]).replace('{s}', String(size)), align: ['left', 'center', 'right'][align] ?? 'left', ink: new Map() }
+    style = { font: (FACES[face] ?? FACES[0]).replace('{s}', String(size)), align: ['left', 'center', 'right'][align] ?? 'left', ink: new Map(), cut: new Map() }
     styles.set(key, style)
   }
   return style
@@ -163,18 +163,44 @@ function inkOf(ctx, style, text) {
   if (!ink) {
     if (style.ink.size > 2000) style.ink.clear()
     const m = ctx.measureText(text)
-    ink = [m.actualBoundingBoxLeft, m.actualBoundingBoxAscent, m.actualBoundingBoxRight, m.actualBoundingBoxDescent]
+    ink = [m.actualBoundingBoxLeft, m.actualBoundingBoxAscent, m.actualBoundingBoxRight, m.actualBoundingBoxDescent, m.width]
     style.ink.set(text, ink)
   }
   return ink
 }
 
+// Text wider than its box ends in an ellipsis, by the same rule as on the Mac. A field scrolls its
+// text inside a clip of its own instead.
+function shortened(ctx, style, r) {
+  const { text, w, bounds } = r
+  if (!(w > 20) || text.length < 2 || inkOf(ctx, style, text)[4] <= w + 1) return text
+  const from = r.x - r.shift
+  if (r.shift < 0 && bounds[2] > 0 && bounds[3] > 0 && bounds[0] >= from - 0.5 && bounds[0] + bounds[2] <= from + w + 0.5) return text
+  const key = w + ' ' + text
+  let cut = style.cut.get(key)
+  if (cut === undefined) {
+    if (style.cut.size > 500) style.cut.clear()
+    let lo = 0, hi = text.length
+    while (lo < hi) {
+      const mid = lo + hi + 1 >> 1
+      if (ctx.measureText(text.slice(0, mid) + '\u2026').width <= w) lo = mid
+      else hi = mid - 1
+    }
+    // Never half of a character pair.
+    if (lo > 0 && (text.charCodeAt(lo - 1) & 0xfc00) === 0xd800) lo--
+    cut = text.slice(0, lo).trimEnd() + '\u2026'
+    style.cut.set(key, cut)
+  }
+  return cut
+}
+
 function paintRun(ctx, r, scale) {
   if (!hasRunBox(r)) return
-  const { text, face, size, scaleY = 1, align, ink: fill, x, y, w, h, bounds, radii } = r
+  const { face, size, scaleY = 1, align, ink: fill, x, y, w, h, bounds, radii } = r
   const style = styleOf(face, size, align & 3)
   if (fontNow !== style.font) ctx.font = fontNow = style.font
   if (alignNow !== style.align) ctx.textAlign = alignNow = style.align
+  const text = scaleY === 1 ? shortened(ctx, style, r) : r.text
   const tx = x + (align & 3) * w / 2
   const cy = Math.round((y + h / 2) * scale) / scale
   // The box of a run clips it, on top of its own clip. Overflowing text must not be squeezed instead.
@@ -275,7 +301,7 @@ export function readRuns(buffer, r, nr, text, nt, clips = null, clipCount = 0) {
     runs.push({
       x: float(p + RUN.rect) + float(p + RUN.shift), y: float(p + RUN.rect + 4) + float(p + RUN.shift + 4),
       w: float(p + RUN.rect + 8), h: float(p + RUN.rect + 12),
-      bounds, radii, band,
+      shift: float(p + RUN.shift), bounds, radii, band,
       size: (sizeMilli / 64) * runScale,
       scaleY: runScaleY / runScale,
       face: data.getUint8(p + RUN.face),
