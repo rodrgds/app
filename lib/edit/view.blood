@@ -267,7 +267,7 @@ pub fn draw<M: std.Clone + std.Storable>(s: edit.State, p: look.Palette, mut v: 
             i += 1
         }
         if s.scroll_thumb(i) is .Some(t) { fill(mut v, t.x, t.y, t.w, t.h, p.active, 2.5) }
-        if s.caret_box() is .Some(c) {
+        if !s.titling && s.caret_box() is .Some(c) {
             if !s.composing.is_empty() {
                 fill(mut v, c.x, c.y, s.composing.len().to_f32() * 9.0, c.h, p.bg, 0.0)
                 write(mut v, s.composing, c.x, c.y, 400.0, c.h, p.text, s.text_pt, look.SERIF)

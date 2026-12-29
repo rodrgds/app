@@ -1,0 +1,37 @@
+/// What the buttons above an on-screen keyboard do to the lines the selection touches.
+namespace edit
+
+pub fn State.at_top(s: edit.State) -> bool { s.top == 0 && s.off <= -(head_h(s)) + 0.5 }
+
+/// Turn the lines into `marker` items ("- " or "- [ ] "), or back into plain text when they all are.
+pub fn State.toggle_list(mut s: edit.State, marker: str) {
+    let (a, b) = s.selection()
+    let on = true
+    for i in a.line..=b.line { if item(s.doc.lines[i].text).1 != marker { on = false } }
+    let caret = s.caret
+    let anchor = s.anchor
+    for i in a.line..=b.line {
+        let text = s.doc.lines[i].text.clone()
+        let (from, now) = item(text)
+        let to = if on { "" } else { marker.clone() }
+        if now == to { continue }
+        let _ = s.doc.replace(edit.Pos { line: i, col: from }, edit.Pos { line: i, col: from + now.len() }, to, s.caret)
+        if caret.line == i { caret.col = shifted(caret.col, from, now.len(), to.len()) }
+        if anchor.line == i { anchor.col = shifted(anchor.col, from, now.len(), to.len()) }
+    }
+    s.caret = s.doc.clamp(caret)
+    s.anchor = s.doc.clamp(anchor)
+}
+
+fn shifted(col: u64, from: u64, was: u64, now: u64) -> u64 {
+    if col < from { col } else if col < from + was { from + now } else { col - was + now }
+}
+
+/// Where a line's list marker begins and what it is, with a ticked box counting as an open one's place.
+fn item(text: str) -> (u64, str) {
+    let from: u64 = 0
+    while from < text.len() && (text.byte(from) == ' ' || text.byte(from) == '\t') { from += 1 }
+    let rest = text[from..]
+    for m in ["- [ ] ", "- [x] ", "- [X] ", "- "] { if rest.starts_with(m) { return (from, m.clone()) } }
+    (from, "")
+}

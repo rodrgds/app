@@ -41,10 +41,10 @@ fn tab(s: State, i: u64, w: f32, p: look.Palette, mut v: ui.View<Msg>) {
         hover_bg: .Some(if sole { ui.Color.clear() } else if on { p.active } else { p.hover })
         clip_children: true
     })
-    v.row_ix(i, ui.Box { w: .Fixed(if sole { std.num.max(w, 320.0) } else { w }), h: .Fixed(TAB_H), gap: 4.0, pad: ui.Insets { left: 10.0, right: 4.0 }, align: .Center, style: st }) { mut v =>
+    v.row_ix(i, ui.Box { w: if sole { .Hug } else { .Fixed(w) }, h: .Fixed(TAB_H), gap: 4.0, pad: ui.Insets { left: 10.0, right: 4.0 }, align: .Center, style: st }) { mut v =>
         v.on_click(.PickTab(i))
         let ink = v.style(ui.Style { color: .Some(if on && !sole { p.text } else { p.muted }), font: ui.Font.sized(13.0, ui.FACE_REGULAR), text_trim: .Cap })
-        v.text_box("label", title(s.tabs[i].page), .Fill, .Fixed(TAB_H), ink)
+        v.text_box("label", title(s.tabs[i].page), if sole { .Hug } else { .Fill }, .Fixed(TAB_H), ink)
         if !sole {
             let x = v.style(ui.Style { radius: 4.0, hover_bg: .Some(p.line), opacity: if on { 1.0 } else { 0.0 }, hover_opacity: .Some(1.0), inherit_hover: true })
             v.row("close", ui.Box { w: .Fixed(20.0), h: .Fixed(20.0), align: .Center, justify: .Center, style: x }) { mut v =>
@@ -96,7 +96,7 @@ fn start(s: State, p: look.Palette, mut v: ui.View<Msg>) {
 
 fn start_row(mut v: ui.View<Msg>, key: str, icon: str, label: str, more: str, p: look.Palette, move msg: Msg) {
     let st = v.style(ui.Style { radius: look.RADIUS, hover_bg: .Some(p.hover) })
-    v.row(key, ui.Box { h: .Fixed(34.0), gap: 10.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: st }) { mut v =>
+    v.row(key, ui.Box { h: .Fixed(34.0), gap: 10.0, align: .Center, pad: ui.Insets.xy(9.0, 0.0), style: st }) { mut v =>
         if !icon.is_empty() { look.icon(mut v, "icon", icon, look.ICON_PT, p.muted) }
         let ink = v.style(ui.Style { color: .Some(p.text), font: ui.Font.sized(look.UI_PT, ui.FACE_REGULAR), text_trim: .Cap })
         v.text_box("label", label, .Fill, .Fixed(34.0), ink)
@@ -124,10 +124,13 @@ fn State.stop_naming(mut s: State) -> Option<Naming> {
     std.mem.replace(mut s.naming, .None)
 }
 
+/// A field starts its text this far in, so the letters stay where the title had them.
+const FIELD_PAD: f32 = 8.0
+
 /// The field over a note's title.
 fn title_field(n: Naming, at: ui.Rect, p: look.Palette, mut v: ui.View<Msg>) {
-    v.col("title", ui.Box { w: .Fixed(at.x + at.w + 8.0), h: .Fixed(at.y + at.h), pad: ui.Insets { left: at.x, top: at.y } }) { mut v =>
-        let st = v.style(ui.Style { color: .Some(p.text), font: ui.Font.sized(look.TEXT_PT * 2.0, look.SERIF) })
+    v.col("title", ui.Box { w: .Fixed(at.x + at.w + FIELD_PAD), h: .Fixed(at.y + at.h), pad: ui.Insets { left: at.x - FIELD_PAD, top: at.y } }) { mut v =>
+        let st = v.style(ui.Style { bg: .Some(p.bg), caret_ink: .Some(p.accent), color: .Some(p.text), font: ui.Font.sized(look.TEXT_PT * 2.0, look.SERIF) })
         v.text_field("name", "Name", n.field, ui.FieldSpec { h: .Fixed(at.h), style: st }) { move change => Msg.Naming(move change) }
         v.on_key(.Enter, ui.Mods {}, .Rename)
         v.on_key(.Escape, ui.Mods {}, .Dismiss)

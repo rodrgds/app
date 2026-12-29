@@ -123,3 +123,25 @@ test "a link from the site opens the entry it names, or a new one ready for its 
         assert vault.lookup(r.s.index, "site/posts/hello-there.md") is .Some
     }
 }
+
+test "a note is renamed in its title, and clicking elsewhere keeps the name" {
+    provide { std.sys.Host, ui.WindowHost, Chooser.Nothing } {
+        let t = std.r#test.TempDir.with_prefix("rgo-app")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let r = rig(fixture(t.path())?)
+        r.s.show(.Note("notes/B.md"), false)
+        key(mut r, 'r')
+        send(mut r, .Commit { text: "C" })
+        send(mut r, .Key { key: .Enter })
+        assert r.s.tabs[r.s.at].page == Page.Note("notes/C.md")
+        key(mut r, 'r')
+        send(mut r, .Commit { text: "D" })
+        send(mut r, .Key { key: .Escape })
+        assert r.s.tabs[r.s.at].page == Page.Note("notes/C.md")
+        key(mut r, 'r')
+        send(mut r, .Commit { text: "E" })
+        key(mut r, 't')
+        assert r.s.tabs.len() == 2
+        assert vault.lookup(r.s.index, "notes/E.md") is .Some
+    }
+}
