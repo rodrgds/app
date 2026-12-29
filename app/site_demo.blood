@@ -62,14 +62,12 @@ priv fn fit(mut d: Demo) needs { ui.WindowHost } {
     }
 }
 
-priv fn open(mut d: Demo, path: str, panel: bool) needs { std.sys.Fs, ui.WindowHost } {
+priv fn open(mut d: Demo, path: str) needs { std.sys.Fs, ui.WindowHost } {
     d.path = path.clone()
     d.source = if d.memory.get_view(path) is .Some(t) { t.to_owned() } else { (vault.read(d.root, path) ?? return).text }
-    d.start = site.edit(mut d.s, path, d.source, panel)
-    if !panel {
-        d.body = .Some(edit.State.open(d.source[d.start..], ""))
-        fit(mut d)
-    }
+    d.start = site.edit(mut d.s, path, d.source)
+    d.body = .Some(edit.State.open(d.source[d.start..], ""))
+    fit(mut d)
 }
 
 priv fn handle(mut d: Demo, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, ui.WindowHost } {
@@ -93,13 +91,13 @@ priv fn handle(mut d: Demo, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.s
     for act in out {
         match act {
             .Focus(id) => cmds.focus(id)
-            .Read(path) => open(mut d, path, true)
-            .Open(path) => open(mut d, path, false)
+            .Open { path, .. } => open(mut d, path)
+            .Start(path) => open(mut d, path)
             .Create { path, text } => d.memory.insert(path.clone(), text.clone())
             .Property(patch) => {
                 d.source = site.apply(patch, d.source) ?? continue
                 d.memory.insert(d.path.clone(), d.source.clone())
-                d.start = site.edit(mut d.s, d.path, d.source, d.body.is_none())
+                d.start = site.edit(mut d.s, d.path, d.source)
             }
             _ => ()
         }
@@ -148,7 +146,7 @@ priv fn pose(mut d: Demo, name: str) needs { std.sys.Fs, ui.WindowHost } {
         site.show(mut d.s, "posts")
         let i = d.s.entries.find_index { e => e.kind == .Post && (if name == "confirm" { e.status == .Draft } else { e.status == .Published }) } ?? return
         let path = d.s.entries[i].path.clone()
-        open(mut d, path, false)
+        open(mut d, path)
         if name == "confirm" {
             d.restore = .Some(d.source.clone())
             d.source = "---\nslug: winter-light\ntitle: Winter light\ndescription: Photographing the coast on the shortest day of the year.\npublishedAt: 2026-12-21\ntags: [photography, travel]\n---\n\nI packed the camera before breakfast. By the time the train reached the coast, the sun was already low over the water."
@@ -158,11 +156,11 @@ priv fn pose(mut d: Demo, name: str) needs { std.sys.Fs, ui.WindowHost } {
             site.on(mut d.s, .Edit(.Ask(.Publish)), mut out)
             fit(mut d)
         }
-    } else if name == "panel" {
+    } else if name == "entry" {
         site.show(mut d.s, "faves")
         let i = d.s.entries.find_index { e => e.kind == .Fave && e.picture != "" } ?? return
         let path = d.s.entries[i].path.clone()
-        open(mut d, path, true)
+        open(mut d, path)
     } else { site.show(mut d.s, name) }
 }
 
@@ -170,7 +168,7 @@ priv fn window(mut d: Demo, shots: str) needs { std.sys.Fs, ui.WindowHost, std.s
     let r = ui.app.Runner.open<ui.app.Main, Msg>()
     defer r.close()
     r.set_fonts(look.faces())
-    let pages = ["posts", "cv", "faves", "uses", "socials", "header", "confirm", "panel"]
+    let pages = ["posts", "cv", "faves", "uses", "socials", "header", "confirm", "entry"]
     let at: u64 = 0
     let frames: u64 = 0
     pose(mut d, pages[0])

@@ -68,10 +68,10 @@ pub fn draft(input: New) -> Option<Draft> {
     let title = input.title
     let variant = input.variant
     let k = kind("site/$id/x.md") ?? return .None
-    if id.contains("/") || !valid_date(day, false) || title.trim_view() == "" { return .None }
+    if id.contains("/") || !valid_date(day, false) { return .None }
     let slug = slugify(title)
     if slug == "" { slug = "untitled" }
-    let name = scalar(title)
+    let name = if title == "" { "" } else { scalar(title) }
     let text = "---\n"
     if k != .Page { text.push("slug: ${scalar(slug)}\n") }
     let body = ""
@@ -99,6 +99,8 @@ pub fn draft(input: New) -> Option<Draft> {
         .Skills => text.push("label: $name\nitems: []\n")
         .Social => text.push("label: $name\nhandle: \"\"\nurl: \"\"\n")
     }
+    // A blank value has no space after its colon, so filling it in leaves none behind.
+    text = text.replace(": \n", ":\n")
     text.push("---\n\n$body")
     .Some(Draft { path: "site/$id/$slug.md", text: move text })
 }

@@ -117,6 +117,18 @@ pub fn new(text: str, move fields: Vec<Field>, move values: Map<str, str>) -> St
     State { fields: move fields, values: move values, expected: std.hash.blake3(text) }
 }
 
+/// Keep the field being edited when the form is made again from a changed note.
+pub fn carry(mut s: State, old: State) {
+    s.more = old.more
+    s.collapsed = old.collapsed
+    if old.active == "" || old.mode != .Add && !(s.fields.any { f => f.key == old.active }) { return }
+    s.active = old.active.clone()
+    s.mode = old.mode
+    s.input = old.input.clone()
+    s.error = old.error.clone()
+    suggest(mut s)
+}
+
 pub fn value(s: State, key: str) -> str {
     if s.values.get_view(key) is .Some(v) { return v.to_owned() }
     ""

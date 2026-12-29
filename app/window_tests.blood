@@ -101,7 +101,7 @@ test "pinning a card writes one property into its note and moves the card up" {
     }
 }
 
-test "a link from the site opens the entry it names, or a new one ready for its title" {
+test "a link from the site opens the note it names, or a new one ready for its title" {
     provide { std.sys.Host, ui.WindowHost, Chooser.Nothing } {
         let t = std.r#test.TempDir.with_prefix("rgo-app")?
         defer std.r#test.TempDir.close_quiet(move t)
@@ -110,17 +110,20 @@ test "a link from the site opens the entry it names, or a new one ready for its 
         s.refresh()
         let r = rig(move s)
         link(mut r, "rgo-app://open?file=site%2Ffaves%2FMy%20film.md")
-        assert r.s.tabs[r.s.at].page == Page.View("faves")
-        assert site.editing(r.s.site) == .Some("site/faves/My film.md")
+        assert r.s.tabs[r.s.at].page == Page.Note("site/faves/My film.md")
         link(mut r, "rgo-app://open?file=notes/B.md")
         assert r.s.tabs[r.s.at].page == Page.Note("notes/B.md")
         link(mut r, "rgo-app://open?file=../../etc/passwd")
         assert r.s.tabs[r.s.at].page == Page.Note("notes/B.md") && r.s.notice != ""
         link(mut r, "rgo-app://open?new=posts")
         assert vault.lookup(r.s.index, "site/posts/hello-there.md") is .None
-        send(mut r, .Commit { text: "Hello there" })
-        send(mut r, .Key { key: .Enter })
-        assert vault.lookup(r.s.index, "site/posts/hello-there.md") is .Some
+        assert site.editing(r.s.site) == .Some("site/posts/untitled.md")
+        // Without a window there is no form to type in.
+        let cmds = ui.Cmds.new<Msg>()
+        on(mut r.s, .Site(.Edit(.Form(.Set("title", "Hello there")))), mut cmds)
+        assert r.s.tabs[r.s.at].page == Page.Note("site/posts/hello-there.md")
+        assert vault.lookup(r.s.index, "site/posts/untitled.md") is .None
+        assert vault.read(r.s.root, "site/posts/hello-there.md")?.text.contains("title: Hello there\n")
     }
 }
 

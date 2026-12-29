@@ -8,7 +8,13 @@ pub struct Image { pub id: ui.ImageId, pub w: f32, pub h: f32 }
 pub struct Picture { pub path: str, pub size: ui.Size }
 
 pub enum Action {
-    Open(str)
+    Open { path: str, new_tab: bool }
+    /// Open a note that was just made, with its name being typed.
+    Start(str)
+    /// Give a note another file name, without folder or extension.
+    Rename { path: str, name: str }
+    /// Move files to the trash.
+    Trash(Vec<str>)
     Property(Patch)
     Jump { path: str, line: u64 }
     PickPicture { path: str, key: str, source: form.Source }
@@ -16,8 +22,6 @@ pub enum Action {
     OpenUrl(str)
     /// Show the page of the entry being edited, rendered with its unsaved draft.
     Preview
-    /// Return the current note to the in-place editor.
-    Read(str)
     Create { path: str, text: str }
     Write { path: str, text: str, expected: vault.Version }
     DeleteSnapshot { path: str, expected: vault.Version }
@@ -31,18 +35,16 @@ pub enum Msg {
     Edit(Edit)
     OpenUrl(str)
     Focus(ui.Id)
-    New(ui.Id, str)
+    /// Make an entry in this group, or anywhere when it is empty.
+    New(str)
     Cancel
-    Title(ui.FieldChange)
-    Submit
     Filter(ui.FieldChange)
     Move(ui.KeyIn)
-    Choose
-    Visit(u64)
+    Choose(bool)
+    /// Open an entry, in a new tab when asked.
+    Visit(u64, bool)
     Scroll(f32)
 }
-
-priv fn panel(k: Kind) -> bool { k is .Fave | .Use | .Social | .CV | .Skills }
 
 priv fn compare(a: Entry, b: Entry) -> std.Ordering {
     if a.kind == .Post {
@@ -161,9 +163,13 @@ pub fn show(mut s: State, id: str) {
     s.filter = ui.TextField {}
     s.cursor = 0
     s.selected = false
-    s.creating = false
     s.offset = 0.0
-    s.error = ""
+    list(mut s)
+}
+
+/// Come back to the page as it was left, with what changed since.
+pub fn again(mut s: State) {
+    s.editor = .None
     list(mut s)
 }
 
@@ -198,7 +204,7 @@ pub fn wanted(s: State) -> Vec<Picture> {
         if path != "" && !s.images.contains(path) && s.files.contains(path) {
             requests.push(Picture { path: path.clone(), size: ui.Size { w: 132.0, h: 164.0 } })
         }
-        if !ed.panel && s.rows.is_empty() { return requests }
+        return requests
     }
     let at = visible(s)
     for i in at.first..at.end {
@@ -233,9 +239,26 @@ priv fn navigate(mut s: State, key: ui.KeyIn) {
     }
 }
 
-priv fn visit(s: State, path: str, mut out: Vec<Action>) {
-    if panel(s.page) { out.push(.Read(path.clone())) }
-    else { out.push(.Open(path.clone())) }
+priv fn visit(s: State, i: u64, new_tab: bool, mut out: Vec<Action>) {
+    if i < s.entries.len() { out.push(.Open { path: s.entries[i].path.clone(), new_tab }) }
+}
+
+/// A new entry is a note right away. One that was made and left untouched is used again.
+priv fn create(mut s: State, group: str, mut out: Vec<Action>) {
+    let folder = if s.page == .CV && group == "Skills" { "cv-skills" } else { s.place.clone() }
+    let variant = if s.page == .Use && group == "Unsorted" { "" } else { group.clone() }
+    let .Some(d) = draft(New { place: folder.clone(), title: "", day: s.today.clone(), variant }) else { return }
+    let n: u64 = 1
+    let path = d.path.clone()
+    while s.files.contains(path) {
+        if s.paths.get_view(path) is .Some(i) && s.entries[i].digest == .Some(vault.Version.of(d.text)) { out.push(.Start(path)); return }
+        n += 1
+        path = "site/$folder/untitled-$n.md"
+        d.text = d.text.replace("slug: ${if n == 2 { "untitled" } else { "untitled-${n - 1}" }}\n", "slug: untitled-$n\n")
+    }
+    let _ = s.auto_slug.insert(path.clone())
+    out.push(.Create { path: path.clone(), text: d.text })
+    out.push(.Start(path))
 }
 
 pub fn on(mut s: State, move msg: Msg, mut out: Vec<Action>) {
@@ -244,32 +267,10 @@ pub fn on(mut s: State, move msg: Msg, mut out: Vec<Action>) {
         .Show(id) => show(mut s, id)
         .Focus(id) => out.push(.Focus(id))
         .OpenUrl(url) => if url.starts_with("https://") || url.starts_with("http://") { out.push(.OpenUrl(move url)) }
-        .New(id, group) => {
-            s.creating = true
-            s.title = ui.TextField {}
-            s.variant = if s.page == .Use && group == "Unsorted" { "" } else { move group }
-            s.error = ""
-            out.push(.Focus(id))
-        }
+        .New(group) => create(mut s, group, mut out)
         .Cancel => {
-            s.creating = false
-            s.error = ""
             s.filter = ui.TextField {}
             list(mut s)
-        }
-        .Title(change) => { let _ = s.title.apply_change(change); s.error = "" }
-        .Submit => {
-            if !s.creating { return }
-            let folder = if s.page == .CV && s.variant == "Skills" { "cv-skills" } else { s.place.clone() }
-            let .Some(d) = draft(New { place: folder, title: s.title.value.trim(), day: s.today.clone(), variant: s.variant.clone() }) else {
-                s.error = if s.today == "" { "Set today’s date first" } else { "Enter a title" }
-                return
-            }
-            if s.files.contains(d.path) { s.error = "That file already exists"; return }
-            s.creating = false
-            let _ = s.auto_slug.insert(d.path.clone())
-            out.push(.Create { path: d.path.clone(), text: d.text })
-            visit(s, d.path, mut out)
         }
         .Filter(change) => {
             let _ = s.filter.apply_change(change)
@@ -279,8 +280,11 @@ pub fn on(mut s: State, move msg: Msg, mut out: Vec<Action>) {
             list(mut s)
         }
         .Move(key) => navigate(mut s, key)
-        .Choose => if s.cursor < s.order.len() { visit(s, s.entries[s.order[s.cursor]].path, mut out) }
-        .Visit(i) => if i < s.entries.len() { visit(s, s.entries[i].path, mut out) }
+        .Choose(new_tab) => if s.cursor < s.order.len() { visit(s, s.order[s.cursor], new_tab, mut out) }
+        .Visit(i, new_tab) => {
+            if (s.order.find_index { x => x == i }) is .Some(at) { s.cursor = at }
+            visit(s, i, new_tab, mut out)
+        }
         .Scroll(offset) => s.offset = std.num.clamp(offset, 0.0, limit(s))
     }
 }

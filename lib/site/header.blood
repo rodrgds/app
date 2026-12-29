@@ -31,7 +31,7 @@ priv fn reason(op: Operation) -> str {
 }
 
 priv fn actions_height(ed: Editor, w: f32) -> f32 {
-    let h: f32 = if ed.confirm.is_some() || w < 360.0 { 72.0 } else { 46.0 }
+    let h: f32 = if ed.confirm.is_some() || ed.removing || w < 360.0 { 72.0 } else { 46.0 }
     if ed.error != "" { h += 24.0 }
     h
 }
@@ -57,11 +57,13 @@ priv fn state_line(mut v: ui.View<Msg>, e: Entry, p: look.Palette) {
 
 priv fn actions(mut v: ui.View<Msg>, ed: Editor, e: Entry, p: look.Palette, w: f32) {
     if ed.error != "" { line(mut v, "error", ed.error, p.red, 13.0, 24.0) }
-    if ed.confirm is .Some(op) {
-        line(mut v, "question", reason(op), p.text, 15.0, 30.0, ui.FACE_MEDIUM)
+    if ed.removing || ed.confirm is .Some(_) {
+        let op = ed.confirm ?? .Publish
+        let question = if !ed.removing { reason(op) } else if e.exists { "Delete this note and take it off rgo.pt?" } else { "Delete this note?" }
+        line(mut v, "question", question, p.text, 15.0, 30.0, ui.FACE_MEDIUM)
         v.row("confirm", ui.Box { h: .Fixed(42.0), align: .Center, justify: .End, gap: 6.0 }) { mut v =>
             text_action(mut v, w, "cancel", p, "Cancel", .Plain, .Edit(.Cancel))
-            text_action(mut v, w, "accept", p, op_name(op), .Primary, .Edit(.Confirm))
+            text_action(mut v, w, "accept", p, if ed.removing { "Delete" } else { op_name(op) }, .Primary, .Edit(.Confirm))
             v.key(.Escape, ui.Mods {}, .Edit(.Cancel))
         }
         return
@@ -72,6 +74,11 @@ priv fn actions(mut v: ui.View<Msg>, ed: Editor, e: Entry, p: look.Palette, w: f
     v.row("publish", ui.Box { h: .Fixed(46.0), align: .Center, gap: 6.0 }) { mut v =>
         if w >= 360.0 { state_line(mut v, e, p) }
         v.spacer("gap", .Fill, .Fill)
+        if e.kind is .Use | .Fave | .Social | .Skills {
+            icon_action(mut v, w, "earlier", p, "chevron-up", "Move earlier in the list", .Edit(.Shift(true)))
+            icon_action(mut v, w, "later", p, "chevron-down", "Move later in the list", .Edit(.Shift(false)))
+        }
+        icon_action(mut v, w, "delete", p, "trash-2", "Delete this note", .Edit(.Delete))
         if e.status == .Changed && w > 450.0 {
             text_action(mut v, w, "remove", p, "Unpublish", .Plain, .Edit(.Ask(.Unpublish)))
         } else if e.status == .Changed {
@@ -96,32 +103,6 @@ pub fn header<M: std.Clone + std.Storable>(s: State, width: f32, p: look.Palette
     let .Some(ed) = s.editor else { return }
     v.scope("site-header", |move msg: Msg| -> M { wrap(move msg) }) { mut v =>
         render_header(mut v, ed, s.entries[ed.i], width, p)
-    }
-}
-
-priv fn edit_panel(mut v: ui.View<Msg>, s: State, ed: Editor, p: look.Palette) {
-    let e: view Entry = s.entries[ed.i]
-    let w = std.num.clamp(s.width - (if p.sheet.on { 40.0 } else { 80.0 }), 180.0, 500.0)
-    let most = if p.sheet.on { p.sheet.room(v.height()) - 79.0 } else { s.height - std.num.min(128.0, s.height * 0.15) - 106.0 }
-    let room = std.num.max(120.0, most - actions_height(ed, w))
-    let h = std.num.min(form.height(ed.fields, w), room)
-    look.modal(mut v, "panel", p, w + 40.0, .Edit(.Close)) { mut v =>
-        v.col("inner", ui.Box { pad: ui.Insets.xy(20.0, 12.0), gap: 4.0 }) { mut v =>
-            v.row("controls", ui.Box { h: .Fixed(42.0), gap: 4.0, align: .Center }) { mut v =>
-                if e.kind is .Use | .Fave | .Social | .Skills {
-                    icon_action(mut v, w, "earlier", p, "chevron-up", "Move earlier", .Edit(.Shift(true)))
-                    icon_action(mut v, w, "later", p, "chevron-down", "Move later", .Edit(.Shift(false)))
-                }
-                v.spacer("fill", .Fill, .Fill)
-                text_action(mut v, w, "open", p, "Open note", .Plain, .Edit(.Note))
-                icon_action(mut v, w, "close", p, "x", "Close", .Edit(.Close))
-            }
-            v.scroll("properties", ui.Box { h: .Fixed(h) }) { mut v =>
-                form.draw(ed.fields, w, p, mut v) { move m => Msg.Edit(.Form(move m)) }
-            }
-            look.divider(mut v, "rule", p)
-            actions(mut v, ed, e, p, w)
-        }
     }
 }
 

@@ -71,11 +71,16 @@ pub struct Entry {
     priv snapshot: Option<Published> = .None
     priv exists: bool = false
     priv loaded: bool = false
+    priv digest: Option<vault.Version> = .None
 }
 
 pub struct State {
     priv auto_slug: Set<str> = Set.new()
     priv editor: Option<Editor> = .None
+    /// The form as it was when the files were read again, for the note it belongs to.
+    priv kept: Option<Editor> = .None
+    /// Where the note being edited is about to move.
+    priv following: str = ""
     pub today: str = ""
     pub place: str = "posts"
     pub width: f32 = 900.0
@@ -85,10 +90,6 @@ pub struct State {
     priv heading: str = "Posts"
     priv singular: str = "post"
     priv filter: ui.TextField = ui.TextField {}
-    priv creating: bool = false
-    priv title: ui.TextField = ui.TextField {}
-    priv variant: str = ""
-    priv error: str = ""
     priv cursor: u64 = 0
     priv selected: bool = false
     priv order: Vec<u64> = []
@@ -110,7 +111,7 @@ pub fn refresh(mut s: State, index: vault.Index) -> Vec<str> {
 }
 
 priv fn catalog(mut s: State, entries: [vault.Entry]) -> Vec<str> {
-    s.editor = .None
+    if std.mem.replace(mut s.editor, .None) is .Some(ed) { s.kept = .Some(move ed) }
     s.rows.clear()
     s.order.clear()
     s.entries.clear()
@@ -176,7 +177,7 @@ priv fn summarize(s: State, i: u64, spec: Schema, f: Form, text: str) -> Entry {
     let name = value(f, spec.fields[0].key)
     let e = Entry { path: prev.path.clone(), kind: prev.kind, exists: prev.exists, snapshot: prev.snapshot,
         title: if name == "" { basename(prev.path) } else { move name }, detail: value(f, spec.detail),
-        date: value(f, spec.date), group: value(f, spec.group), url: value(f, "url"), loaded: true,
+        date: value(f, spec.date), group: value(f, spec.group), url: value(f, "url"), loaded: true, digest: .Some(vault.Version.of(text)),
         problems: f.problems.clone(), order: std.num.parse_f64(value(f, "order")) ?? 9007199254740991.0 }
     if prev.snapshot is .Some(snapshot) {
         e.status = if snapshot.post == vault.Version.of(text) { .Published } else { .Changed }

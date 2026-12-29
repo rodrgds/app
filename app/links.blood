@@ -1,11 +1,8 @@
 /// Links that open the app in the right place, like the edit buttons on rgo.pt:
-///   rgo-app://open?file=site/posts/x.md   that note, or the entry's form over its page
+///   rgo-app://open?file=site/posts/x.md   that note
 ///   rgo-app://open?new=posts              a new entry in that collection
 /// The web version takes the same after its `/?`. A link can only show things: it never writes.
 namespace app
-
-/// The field that names a new entry, on every site page.
-fn new_title() -> ui.Id { ui.key("window").child("root").child("main").child("site").child("place").child("frame").child("column").child("top").child("search").child("title") }
 
 pub fn State.open_link(mut s: State, url: str, mut cmds: ui.Cmds<Msg>)
     needs { std.sys.Fs, std.sys.Clock, std.sys.Process, ui.WindowHost, Chooser } {
@@ -15,13 +12,10 @@ pub fn State.open_link(mut s: State, url: str, mut cmds: ui.Cmds<Msg>)
     s.close_viewer()
     if is_site(fresh) {
         s.show(.View(fresh.clone()), false)
-        handle(mut s, .Site(.New(new_title(), "")), mut cmds)
+        handle(mut s, .Site(.New("")), mut cmds)
         return
     }
     if is_site(file) { s.show(.View(file.clone()), false); return }
     if vault.lookup(s.index, file) is .None { s.notice = "That note isn’t in this vault"; return }
-    let page = match site.kind(file) { .Some(.CV | .Skills) => "cv", .Some(.Use) => "uses", .Some(.Fave) => "faves", .Some(.Social) => "socials", _ => "" }
-    if page == "" { s.show(.Note(file.clone()), false); return }
-    s.show(.View(page.clone()), false)
-    s.open_panel(file)
+    s.show(.Note(file.clone()), false)
 }

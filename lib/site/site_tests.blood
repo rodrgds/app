@@ -42,19 +42,68 @@ test "A changed note can still refer to published notes. Images need both a file
     assert entry.problems[1].line == 7
 }
 
-test "New post makes a valid draft from one title and opens that exact path" {
+test "A new entry is a note at once, and its file and slug follow the name" {
     let s = new()
     s.today = "2026-03-15"
+    show(mut s, "posts")
     let out: Vec<Action> = []
-    on(mut s, .New(ui.key("input"), ""), mut out)
-    on(mut s, .Title(ui.FieldChange { operation: .Type, selection: ui.TextField {}.selection, text: "Olá, Mundo! 2026" }), mut out)
-    on(mut s, .Submit, mut out)
-    assert out.len() == 3 && out[0] is .Focus
-    let .Create { path, text } = out[1] else { assert false; return }
-    assert path == "site/posts/ola-mundo-2026.md"
-    assert text == "---\nslug: ola-mundo-2026\ntitle: \"Olá, Mundo! 2026\"\ndescription: \npublishedAt: 2026-03-15\ntags: []\n---\n\nWrite the post here.\n"
-    assert check(path, text).is_empty()
-    assert out[2] is .Open("site/posts/ola-mundo-2026.md")
+    on(mut s, .New(""), mut out)
+    let .Create { path: made, text: blank } = out[0] else { assert false; return }
+    let path = made.clone()
+    let text = blank.clone()
+    assert path == "site/posts/untitled.md" && out[1] is .Start("site/posts/untitled.md")
+    let _ = edit(mut s, path, text)
+    let _ = s.files.insert("site/posts/ola-mundo-2026.md")
+    out.clear()
+    on(mut s, .Edit(.Form(.Set("title", "Olá, Mundo! 2026"))), mut out)
+    let .Property(patch) = out[0] else { assert false; return }
+    // Another post has that name already.
+    assert out[1] is .Rename { path: "site/posts/untitled.md", name: "ola-mundo-2026-2" }
+    let named = apply(patch, text)?
+    assert named == text.replace("title:", "title: \"Olá, Mundo! 2026\"").replace("slug: untitled", "slug: ola-mundo-2026-2")
+    assert check(path, named).is_empty()
+}
+
+test "An entry left untouched is offered again instead of making another" {
+    let s = new()
+    s.today = "2026-03-15"
+    let .Some(blank) = draft(New { place: "faves", title: "", day: s.today.clone() }) else { assert false; return }
+    let _ = catalog(mut s, [file(blank.path)])
+    put(mut s, blank.path, blank.text)
+    show(mut s, "faves")
+    let out: Vec<Action> = []
+    on(mut s, .New(""), mut out)
+    assert out.len() == 1 && out[0] is .Start("site/faves/untitled.md")
+    on(mut s, .New("books"), mut out)
+    assert out[1] is .Create { path: "site/faves/untitled-2.md", .. }
+}
+
+test "Deleting a published entry takes its published copy along, after asking" {
+    let s = State {}
+    let path = "site/uses/lamp.md"
+    let _ = catalog(mut s, [file(path), file("site/uses/lamp.published.json")])
+    let _ = edit(mut s, path, "---\nslug: lamp\nname: Lamp\n---\n")
+    let out: Vec<Action> = []
+    on(mut s, .Edit(.Delete), mut out)
+    assert out.is_empty()
+    on(mut s, .Edit(.Confirm), mut out)
+    let .Trash(paths) = out[0] else { assert false; return }
+    assert paths == ["site/uses/lamp.published.json", "site/uses/lamp.md"]
+}
+
+test "The list comes back filtered and scrolled as it was left" {
+    let s = new()
+    for i in 0..100 { s.entries.push(Entry { path: "site/socials/$i.md", title: "Name $i", kind: .Social, search: "name $i", order: i.to_f64() }) }
+    resize(mut s, 640.0, 550.0)
+    show(mut s, "socials")
+    let out: Vec<Action> = []
+    s.filter.set("name 1")
+    list(mut s)
+    on(mut s, .Scroll(90.0), mut out)
+    on(mut s, .Visit(s.order[3], true), mut out)
+    assert out[0] is .Open { new_tab: true, .. }
+    again(mut s)
+    assert s.offset == 90.0 && s.order.len() == 11 && s.filter.value == "name 1"
 }
 
 priv fn draw_test(s: State, mut v: ui.View<Msg>) {
@@ -77,8 +126,8 @@ test "The shelf mounts only visible rows and moves the requested pictures with t
     assert requests.len() == 8 && requests[0].path == "site/assets/0.jpg"
     let out: Vec<Action> = []
     for _i in 0..4 { on(mut s, .Move(.Down), mut out) }
-    on(mut s, .Choose, mut out)
-    assert out[0] is .Read("site/faves/12.md")
+    on(mut s, .Choose(false), mut out)
+    assert out[0] is .Open { path: "site/faves/12.md", new_tab: false }
     assert wanted(s)[0].path != requests[0].path
     w.close()
 }

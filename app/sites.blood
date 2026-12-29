@@ -25,9 +25,9 @@ fn State.load_site(mut s: State) needs { std.sys.Fs } {
 }
 
 fn State.show_site(mut s: State, place: str) needs { std.sys.Fs } {
-    let fresh = !s.site_ready
     s.load_site()
-    if fresh || s.site.place != place { site.show(mut s.site, place); s.site_open = "" }
+    if s.site.place != place { site.show(mut s.site, place) } else { site.again(mut s.site) }
+    s.site_open = ""
 }
 
 /// The text of a note as it is now, unsaved edits included.
@@ -151,13 +151,19 @@ fn State.on_site(mut s: State, move m: site.Msg, mut cmds: ui.Cmds<Msg>)
 fn State.do_site(mut s: State, a: site.Action, mut cmds: ui.Cmds<Msg>) -> bool
     needs { std.sys.Fs, std.sys.Clock, std.sys.Process, ui.WindowHost, Chooser } {
     match a {
-        .Open(path) => s.show(.Note(path.clone()), false)
+        .Open { path, new_tab } => s.show(.Note(path.clone()), new_tab)
+        .Start(path) => s.start_entry(path, mut cmds)
+        .Rename { path, name } => if vault.lookup(s.index, path) is .Some { rename(mut s, path, name) }
+        .Trash(paths) => {
+            for path in paths { if vault.lookup(s.index, path) is .Some { trash(mut s, path) } }
+            // Back to where the entry was opened from.
+            if s.tabs[s.at].page is .Empty && !s.tabs[s.at].back.is_empty() { s.travel(false); s.tabs[s.at].forward.clear() }
+        }
         .Jump { path, line } => s.show_line(path, line, false)
         .OpenUrl(url) => browse(mut s, url)
         .Preview => if s.preview is .None { s.toggle_preview() }
         .Focus(id) => cmds.focus(id)
         .Insert(text) => if s.current() is .Some(i) { s.notes[i].e.insert(text); changed(mut s, mut cmds) }
-        .Read(path) => s.open_panel(path)
         .Property(patch) => {
             let before = s.text_of(patch.path) ?? return false
             let text = site.apply(patch, before) catch { _ => { s.notice = "This note changed. Try again."; s.reopen(patch.path); return false } }
@@ -195,16 +201,18 @@ fn State.do_site(mut s: State, a: site.Action, mut cmds: ui.Cmds<Msg>) -> bool
     true
 }
 
-/// Open a collection entry in the panel over its page.
-fn State.open_panel(mut s: State, path: str) needs { std.sys.Fs } {
-    s.load_site()
-    let _ = site.edit(mut s.site, path, s.text_of(path) ?? return, true)
-    s.site_open = path.clone()
+/// Open a note that was just made, with the keyboard in its name.
+fn State.start_entry(mut s: State, path: str, mut cmds: ui.Cmds<Msg>)
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, ui.WindowHost, Chooser } {
+    s.show(.Note(path.clone()), false)
+    let .Some(i) = s.current() else { return }
+    s.load_head(i)
+    let id = s.page_id().child("note").child("head").child("fields").child("site-header").child("header")
+    if site.name(s.site, id) is .Some(m) { s.on_site(move m, mut cmds) }
 }
 
 /// Show the form again after its file changed.
 fn State.reopen(mut s: State, path: str) needs { std.sys.Fs, ui.WindowHost } {
-    if is_site(s.place()) { s.open_panel(path); return }
     if s.find_note(path) is .Some(i) { s.notes[i].head_rev = .None; s.load_head(i) }
 }
 
@@ -265,9 +273,16 @@ fn State.next_in_head(mut s: State, i: u64) -> bool needs { std.sys.Fs, ui.Windo
     !list.is_empty()
 }
 
+/// Let go of the list's pictures. The ones at the top of the note on screen stay.
 fn State.leave_site(mut s: State) needs { ui.WindowHost } {
+    let here = if s.tabs[s.at].page is .Note(path) && site.kind(path) is .Some { path.clone() } else { "" }
+    if here == "" || site.editing(s.site) != .Some(here) { site.close(mut s.site); s.site_open = "" }
+    let keep = site.shown(s.site)
     let ids: Vec<ui.ImageId> = []
-    for im in s.site.images.values_view() { ids.push(im.id) }
-    s.site.images.clear()
+    for path in s.site.images.keys() {
+        if keep.contains(path) { continue }
+        if s.site.images.get_view(path) is .Some(im) { ids.push(im.id) }
+        let _ = s.site.images.remove(path)
+    }
     release(s.host, ids)
 }

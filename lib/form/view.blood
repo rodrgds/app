@@ -244,6 +244,9 @@ priv fn fields(mut v: ui.View<Msg>, s: State, p: look.Palette, w: f32) {
     if s.error != "" { v.text_box("error", s.error, .Fill, .Fixed(22.0), v.style(font(p.red, 13.0))) }
 }
 
+/// Where the first field takes typing, under the id of the drawn fields.
+pub fn first_id(fields: ui.Id) -> ui.Id { fields.index(0).child("input") }
+
 pub fn draw<M: std.Clone + std.Storable>(s: State, width: f32, p: look.Palette, mut v: ui.View<M>, wrap: |move Msg| -> M) {
     v.scope("properties", |move msg: Msg| -> M { wrap(move msg) }) { mut v =>
         v.col("fields", ui.Box { h: .Fixed(height(s, width)) }) { mut v => fields(mut v, s, p, width) }

@@ -101,8 +101,19 @@ priv fn fave(mut v: ui.View<Msg>, s: State, j: u64, p: look.Palette) {
             badge(mut v, e, p, true)
         }
     }
-    v.on_click(.Visit(i))
+    v.on_click(.Visit(i, false))
+    apart(mut v, i)
     v.describe_click_label(e.title)
+}
+
+/// Cmd+click and the middle button open an entry in a tab of its own.
+priv fn apart(mut v: ui.View<Msg>, i: u64) {
+    v.on_input_masked(ui.InputMask.of(.Down)) { move ev =>
+        match ev.kind {
+            .Down { button, .. } => if button == .Middle || button == .Left && ev.mods.cmd { .Send(.Visit(i, true)) } else { .Pass }
+            _ => .Pass
+        }
+    }
 }
 
 priv fn category(s: str) -> str {
@@ -112,7 +123,7 @@ priv fn category(s: str) -> str {
     "${s[..end].upper()}${s[end..]}"
 }
 
-priv fn render_row(mut v: ui.View<Msg>, s: State, r: u64, focus: ui.Id, p: look.Palette) {
+priv fn render_row(mut v: ui.View<Msg>, s: State, r: u64, p: look.Palette) {
     let row = s.rows[r]
     let h = ui.Sizing.Fixed(row.height)
     if row.count == 0 {
@@ -120,7 +131,7 @@ priv fn render_row(mut v: ui.View<Msg>, s: State, r: u64, focus: ui.Id, p: look.
             v.text("label", category(row.label), v.style(font(p.text, 21.0, look.SERIF)))
             v.describe_heading()
             if s.page == .Fave || s.page == .Use || s.page == .CV {
-                look.icon_button(mut v, "new", p, "plus", "Add to ${row.label}", .New(focus, row.label.clone()))
+                look.icon_button(mut v, "new", p, "plus", "Add to ${row.label}", .New(row.label.clone()))
             }
         }
     } else if s.page == .Fave {
@@ -135,12 +146,13 @@ priv fn render_row(mut v: ui.View<Msg>, s: State, r: u64, focus: ui.Id, p: look.
             if e.kind == .Post { post(mut v, s, e, p) }
             else { item(mut v, s, e, p) }
         }
-        v.on_click(.Visit(i))
+        v.on_click(.Visit(i, false))
+        apart(mut v, i)
         v.describe_click_label(e.title)
     }
 }
 
-priv fn toolbar(mut v: ui.View<Msg>, s: State, focus: ui.Id, p: look.Palette) {
+priv fn toolbar(mut v: ui.View<Msg>, s: State, p: look.Palette) {
     // A finger needs a taller row under the title, taken from the space above it.
     let field = if p.sheet.on { look.TOUCH } else { 36.0 }
     let gap = if p.sheet.on { 6.0 } else { 0.0 }
@@ -150,31 +162,20 @@ priv fn toolbar(mut v: ui.View<Msg>, s: State, focus: ui.Id, p: look.Palette) {
             v.describe_heading()
             v.text("count", "${s.order.len()}", v.style(font(p.muted, 14.0)))
             v.spacer("space", .Fill, .Fill)
-            if s.creating { look.text_button(mut v, "cancel", p, "Cancel", .Plain, .Cancel) }
-            else {
-                if s.page == .CV && width(s) > 400.0 { look.text_button(mut v, "skills", p, "New skills", .Plain, .New(focus, "Skills")) }
-                // On a phone the round button is the loud one.
-                if p.sheet.on { look.page_button(mut v, "new", p, "plus", "New ${s.singular}", .New(focus, "")) }
-                else { look.text_button(mut v, "new", p, "New ${s.singular}", .Primary, .New(focus, "")) }
-            }
+            if s.page == .CV && width(s) > 400.0 { look.text_button(mut v, "skills", p, "New skills", .Plain, .New("Skills")) }
+            // On a phone the round button is the loud one.
+            if p.sheet.on { look.page_button(mut v, "new", p, "plus", "New ${s.singular}", .New("")) }
+            else { look.text_button(mut v, "new", p, "New ${s.singular}", .Primary, .New("")) }
         }
         v.row("search", ui.Box { h: .Fixed(field), align: .Center, gap: 8.0 }) { mut v =>
-            if s.creating {
-                let st = v.style(look.input_style(p))
-                v.text_field("title", "Title", s.title, ui.FieldSpec { style: st }) { move change => .Title(move change) }
-                v.on_key(.Enter, ui.Mods {}, .Submit)
-                v.on_key(.Escape, ui.Mods {}, .Cancel)
-                if s.error != "" { v.text("error", s.error, v.style(font(p.red, 13.0))) }
-                look.text_button(mut v, "add", p, "Create", .Primary, .Submit)
-            } else {
-                look.icon(mut v, "search", "search", 16.0, p.muted)
-                let st = v.style(ui.Style { bg: .Some(p.bg), color: .Some(p.text), caret_ink: .Some(p.accent), font: ui.Font.sized(look.UI_PT, ui.FACE_REGULAR) })
-                v.text_field("filter", "Filter ${s.heading.lower()}", s.filter, ui.FieldSpec { style: st }) { move change => .Filter(move change) }
-                v.on_key(.Enter, ui.Mods {}, .Choose)
-                v.on_key(.Escape, ui.Mods {}, .Cancel)
-                for key in [ui.KeyIn.Up, .Down] { v.on_key(key, ui.Mods {}, .Move(key)) }
-                if !s.filter.value.is_empty() { look.icon_button(mut v, "clear", p, "x", "Clear filter", .Cancel) }
-            }
+            look.icon(mut v, "search", "search", 16.0, p.muted)
+            let st = v.style(ui.Style { bg: .Some(p.bg), color: .Some(p.text), caret_ink: .Some(p.accent), font: ui.Font.sized(look.UI_PT, ui.FACE_REGULAR) })
+            v.text_field("filter", "Filter ${s.heading.lower()}", s.filter, ui.FieldSpec { style: st }) { move change => .Filter(move change) }
+            v.on_key(.Enter, ui.Mods {}, .Choose(false))
+            v.on_key(.Enter, ui.Mods { cmd: true }, .Choose(true))
+            v.on_key(.Escape, ui.Mods {}, .Cancel)
+            for key in [ui.KeyIn.Up, .Down] { v.on_key(key, ui.Mods {}, .Move(key)) }
+            if !s.filter.value.is_empty() { look.icon_button(mut v, "clear", p, "x", "Clear filter", .Cancel) }
         }
         look.divider(mut v, "line", p)
     }
@@ -185,23 +186,21 @@ pub fn draw<M: std.Clone + std.Storable>(s: State, p: look.Palette, mut v: ui.Vi
         let bg = v.style(ui.Style { bg: .Some(p.bg), clip_children: true })
         v.stack("place", ui.Box { h: .Fill, style: bg }) { mut v =>
             let root = v.scope_id().child("frame").child("column").child("top").child("search")
-            let focus = root.child("title")
-            if !s.creating && !in_panel(s) {
-                v.key(.Char { ch: 'n' }, ui.Mods {}, .New(focus, ""))
-                v.key(.Char { ch: 'n' }, ui.Mods { cmd: true }, .New(focus, ""))
-                v.key(.Char { ch: '/' }, ui.Mods {}, .Focus(root.child("filter")))
-                for key in [ui.KeyIn.Up, .Down, .Left, .Right] { v.key(key, ui.Mods {}, .Move(key)) }
-                v.key(.Enter, ui.Mods {}, .Choose)
-            }
+            v.key(.Char { ch: 'n' }, ui.Mods {}, .New(""))
+            v.key(.Char { ch: 'n' }, ui.Mods { cmd: true }, .New(""))
+            v.key(.Char { ch: '/' }, ui.Mods {}, .Focus(root.child("filter")))
+            for key in [ui.KeyIn.Up, .Down, .Left, .Right] { v.key(key, ui.Mods {}, .Move(key)) }
+            v.key(.Enter, ui.Mods {}, .Choose(false))
+            v.key(.Enter, ui.Mods { cmd: true }, .Choose(true))
             v.col("frame", ui.Box { h: .Fill, align: .Center, pad: ui.Insets.xy(margin(s), 0.0) }) { mut v =>
                 v.col("column", ui.Box { max_w: width(s), h: .Fill }) { mut v =>
-                    toolbar(mut v, s, focus, p)
+                    toolbar(mut v, s, p)
                     if s.rows.is_empty() {
                         look.section_label(mut v, "empty", p, if s.filter.value == "" { "No entries yet" } else { "No matches" })
                     }
                     let at = visible(s)
                     v.list("entries", ui.Box { h: .Fill }, at) { mut v =>
-                        for i in at.first..at.end { render_row(mut v, s, i, focus, p) }
+                        for i in at.first..at.end { render_row(mut v, s, i, p) }
                     }
                     v.on_input_masked(ui.InputMask.of(.Wheel)) { move ev =>
                         match ev.kind {
@@ -211,7 +210,6 @@ pub fn draw<M: std.Clone + std.Storable>(s: State, p: look.Palette, mut v: ui.Vi
                     }
                 }
             }
-            if s.editor is .Some(ed) && ed.panel { edit_panel(mut v, s, ed, p) }
         }
     }
 }

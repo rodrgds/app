@@ -35,8 +35,9 @@ priv struct Editor {
     fields: form.State
     path: str
     digest: vault.Version
-    panel: bool
     error: str = ""
+    /// Asking whether to delete the note.
+    removing: bool = false
     confirm: Option<Operation> = .None
     previous: Option<vault.Version> = .None
 }
@@ -46,7 +47,7 @@ pub enum Edit {
     Cancel
     Close
     Preview
-    Note
+    Delete
     Jump(u64)
     Ask(Operation)
     Confirm
@@ -55,7 +56,7 @@ pub enum Edit {
 
 /// Feed the current buffer, including the header. Returns the body's byte
 /// offset. Repeating this on a changed buffer invalidates any confirmation.
-pub fn edit(mut s: State, path: str, text: str, in_panel: bool = false) -> u64 {
+pub fn edit(mut s: State, path: str, text: str) -> u64 {
     let k = kind(path) ?? return 0
     if !s.paths.contains(path) {
         s.paths.insert(path.clone(), s.entries.len())
@@ -64,43 +65,56 @@ pub fn edit(mut s: State, path: str, text: str, in_panel: bool = false) -> u64 {
     }
     let i = s.paths.get(path) ?? return 0
     let spec = schema(k)
-    let form = inspect(k, spec, text)
-    let body = form.body
-    let entry = summarize(s, i, spec, form, text)
+    let data = inspect(k, spec, text)
+    let body = data.body
+    let entry = summarize(s, i, spec, data, text)
     s.entries[i] = move entry
-    let fields = properties(s, i, text, move spec, move form)
-    let ed = Editor { i, path: path.clone(), fields, digest: vault.Version.of(text), panel: in_panel }
-    if std.mem.replace(mut s.editor, .None) is .Some(old) && old.path == path {
+    let fields = properties(s, i, text, move spec, move data)
+    let ed = Editor { i, path: path.clone(), fields, digest: vault.Version.of(text) }
+    let kept = std.mem.replace(mut s.kept, .None)
+    let renamed = false
+    let last = std.mem.replace(mut s.editor, .None)
+    if s.following == path {
+        // Renamed while it was being filled in.
+        s.following = ""
+        if last is .None { last = std.mem.replace(mut kept, .None) }
+        renamed = true
+    }
+    if last is .None { last = move kept }
+    if last is .Some(old) && (renamed || old.path == path) {
+        form.carry(mut ed.fields, old.fields)
         ed.fields.more = old.fields.more
         if old.digest == ed.digest {
             ed.fields = old.fields
             ed.confirm = old.confirm
             ed.previous = old.previous
+            ed.removing = old.removing
             ed.error = old.error
         }
     }
     s.editor = .Some(move ed)
-    if in_panel { list(mut s) }
     body
 }
 
 pub fn close(mut s: State) { s.editor = .None }
 
+/// Move an entry one place among the ones it is listed with, by giving it an order between two others.
 priv fn shift(mut ed: Editor, s: State, up: bool, mut out: Vec<Action>) {
-    let at = s.order.find_index { i => i == ed.i } ?? return
-    if up && at == 0 || !up && at + 1 >= s.order.len() { return }
-    let to = if up { at - 1 } else { at + 1 }
-    let peer = s.entries[s.order[to]]
-    let entry = s.entries[ed.i]
-    if peer.kind != entry.kind || peer.group != entry.group || peer.primary != entry.primary || peer.parent != entry.parent {
-        ed.error = "Change the category first"
-        return
+    let entry: view Entry = s.entries[ed.i]
+    let peers: Vec<u64> = []
+    for i in 0..s.entries.len() {
+        let e: view Entry = s.entries[i]
+        if e.kind == entry.kind && e.group == entry.group && e.primary == entry.primary && e.parent == entry.parent { peers.push(i) }
     }
-    let target = peer.order
+    peers.sort_by { a, b => compare(s.entries[a], s.entries[b]) }
+    let at = peers.find_index { i => i == ed.i } ?? return
+    if up && at == 0 || !up && at + 1 >= peers.len() { return }
+    let to = if up { at - 1 } else { at + 1 }
+    let target = s.entries[peers[to]].order
     let value = if up { target - 1.0 } else { target + 1.0 }
-    if (up && to > 0) || (!up && to + 1 < s.order.len()) {
+    if (up && to > 0) || (!up && to + 1 < peers.len()) {
         let next = if up { to - 1 } else { to + 1 }
-        let other = s.entries[s.order[next]].order
+        let other = s.entries[peers[next]].order
         if other == target { ed.error = "These items share an order. Set Order under More."; return }
         value = (target + other) / 2.0
     }
@@ -123,10 +137,10 @@ priv fn edit_event(mut s: State, move msg: Edit, mut out: Vec<Action>) {
     let before = out.len()
     match move msg {
         .Form(m) => forward(mut ed, s, move m, mut out)
-        .Cancel => ed.confirm = .None
+        .Cancel => { ed.confirm = .None; ed.removing = false }
         .Preview => out.push(.Preview)
-        .Note => out.push(.Open(ed.path.clone()))
         .Close => return
+        .Delete => { ed.removing = true; ed.confirm = .None }
         .Jump(line) => out.push(.Jump { path: ed.path.clone(), line })
         .Shift(up) => shift(mut ed, s, up, mut out)
         .Ask(op) => {
@@ -134,17 +148,35 @@ priv fn edit_event(mut s: State, move msg: Edit, mut out: Vec<Action>) {
                 ed.error = "Save or cancel the field first"
             } else if op == .Unpublish && entry.snapshot.is_some() || op == primary(entry) && can_publish(entry) {
                 ed.confirm = .Some(op)
+                ed.removing = false
                 ed.previous = if entry.snapshot is .Some(old) { .Some(old.file) } else { .None }
             } else { ed.error = "Fix the problems below first" }
         }
         .Confirm => {
+            if ed.removing {
+                // What the site shows goes first, so nothing stays published without its note.
+                let paths: Vec<str> = []
+                if entry.exists && snapshot_path(ed.path) is .Some(snap) { paths.push(move snap) }
+                paths.push(ed.path.clone())
+                out.push(.Trash(move paths))
+                ed.removing = false
+            }
             if ed.confirm is .Some(operation) {
                 out.push(.Publish(Request { path: ed.path.clone(), operation, expected: ed.digest, previous: ed.previous }))
                 ed.confirm = .None
             }
         }
     }
-    if out.len() > before && out[out.len() - 1] is .Property(patch) && patch.key == "slug" { let _ = s.auto_slug.remove(ed.path) }
+    if out.len() > before {
+        if out[out.len() - 1] is .Property(patch) && patch.key == "slug" { let _ = s.auto_slug.remove(ed.path) }
+        // The file follows the name with its slug. A form being filled in goes along.
+        if out[out.len() - 1] is .Rename { name, .. } {
+            let folder = ed.path[..(ed.path.rfind("/") ?? 0) + 1].clone()
+            let _ = s.auto_slug.remove(ed.path)
+            let _ = s.auto_slug.insert("$folder$name.md")
+            s.following = "$folder$name.md"
+        }
+    }
     s.editor = .Some(move ed)
 }
 
@@ -153,7 +185,7 @@ priv fn properties(s: State, i: u64, text: str, move spec: Schema, move data: Fo
     let fields = form.new(text, move spec.fields, move data.values)
     fields.named = true
     fields.today = s.today.clone()
-    if panel(entry.kind) { fields.hero = spec.picture }
+    if entry.kind is .Fave | .Use | .Social | .CV { fields.hero = spec.picture }
     for f in mut fields.fields {
         for prob in entry.problems {
             if prob.key == f.key { f.problem = prob.message.clone(); f.line = prob.line; break }
@@ -183,13 +215,14 @@ priv fn forward(mut ed: Editor, s: State, move msg: form.Msg, mut out: Vec<Actio
     let actions: Vec<form.Action> = []
     form.on(mut ed.fields, move msg, mut actions)
     ed.confirm = .None
+    ed.removing = false
     for action in actions {
         match action {
             .Focus(id) => out.push(.Focus(id))
             .Jump(line) => out.push(.Jump { path: ed.path.clone(), line })
             .OpenLink(name) => {
                 let i = s.entries.find_index { e => basename(e.path) == name } ?? continue
-                out.push(.Open(s.entries[i].path.clone()))
+                out.push(.Open { path: s.entries[i].path.clone(), new_tab: false })
             }
             .OpenUrl(url) => out.push(.OpenUrl(url.clone()))
             .Image(key, source) => out.push(.PickPicture { path: ed.path.clone(), key: key.clone(), source: source.clone() })
@@ -197,9 +230,10 @@ priv fn forward(mut ed: Editor, s: State, move msg: form.Msg, mut out: Vec<Actio
                 let .Some(v) = patch.value else { continue }
                 let slug = ""
                 if patch.key == ed.fields.fields[0].key && s.auto_slug.contains(ed.path) && s.entries[ed.i].kind != .Page {
-                    if v is .Text(title) { slug = slugify(title) }
+                    if v is .Text(title) && title != "" { slug = free_slug(s, ed.path, slugify(title)) }
                 }
-                out.push(.Property(Patch { path: ed.path.clone(), key: patch.key.clone(), value: v.clone(), expected: ed.digest, slug }))
+                out.push(.Property(Patch { path: ed.path.clone(), key: patch.key.clone(), value: v.clone(), expected: ed.digest, slug: slug.clone() }))
+                if slug != "" && slug != basename(ed.path) { out.push(.Rename { path: ed.path.clone(), name: slug }) }
             }
         }
     }
@@ -210,7 +244,27 @@ pub fn editing(s: State) -> Option<str> {
     .None
 }
 
-pub fn in_panel(s: State) -> bool {
-    if s.editor is .Some(ed) { return ed.panel }
-    false
+/// Begin typing the entry's name, when the header is drawn at this id.
+pub fn name(s: State, header: ui.Id) -> Option<Msg> {
+    let .Some(ed) = s.editor else { return .None }
+    .Some(.Edit(.Form(.Begin(ed.fields.fields[0].key.clone(), form.first_id(header.child("properties").child("fields")), .Value))))
+}
+
+/// The pictures the note being edited shows.
+pub fn shown(s: State) -> Vec<str> {
+    if s.editor is .Some(ed) { return [s.entries[ed.i].picture.clone()] }
+    []
+}
+
+/// Entries open as notes, so nothing covers their page.
+pub fn in_panel(_s: State) -> bool { false }
+
+/// A name no other file in the entry's folder has.
+priv fn free_slug(s: State, path: str, slug: str) -> str {
+    let base = if slug == "" { "untitled" } else { slug.clone() }
+    let folder = path[..(path.rfind("/") ?? 0) + 1].clone()
+    let name = base.clone()
+    let n: u64 = 1
+    while path != "$folder$name.md" && s.files.contains("$folder$name.md") { n += 1; name = "$base-$n" }
+    name
 }
