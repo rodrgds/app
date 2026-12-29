@@ -154,6 +154,7 @@ fn State.do_site(mut s: State, a: site.Action, mut cmds: ui.Cmds<Msg>) -> bool
         .Open(path) => s.show(.Note(path.clone()), false)
         .Jump { path, line } => s.show_line(path, line, false)
         .OpenUrl(url) => browse(mut s, url)
+        .Preview => if s.preview is .None { s.toggle_preview() }
         .Focus(id) => cmds.focus(id)
         .Insert(text) => if s.current() is .Some(i) { s.notes[i].e.insert(text); changed(mut s, mut cmds) }
         .Read(path) => s.open_panel(path)

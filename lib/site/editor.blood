@@ -122,11 +122,7 @@ priv fn edit_event(mut s: State, move msg: Edit, mut out: Vec<Action>) {
     match move msg {
         .Form(m) => forward(mut ed, s, move m, mut out)
         .Cancel => ed.confirm = .None
-        .Preview => {
-            let url = s.preview_url
-            if url.starts_with("https://") || url.starts_with("http://") { out.push(.OpenUrl(url.clone())) }
-            else { ed.error = "Set a preview URL for this vault first" }
-        }
+        .Preview => out.push(.Preview)
         .Note => out.push(.Open(ed.path.clone()))
         .Close => return
         .Jump(line) => out.push(.Jump { path: ed.path.clone(), line })

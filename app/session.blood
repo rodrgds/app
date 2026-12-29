@@ -1,20 +1,20 @@
 /// What the app remembers between runs, in `~/Library/Application Support/rgo-app`. Losing these
 /// files loses nothing but the open tabs. `config.json` says where the vault is: {"vault": "/path"}.
+/// "preview" there is the address that renders site drafts, for the live preview.
 namespace app
 
 @derive(std.Json)
-struct Setup { vault: str }
+struct Setup { vault: str, preview: str = "" }
 
 @derive(std.Json)
 struct Session { tabs: Vec<str> = [], at: u64 = 0, dark: bool = true, collapsed: bool = false, side: f64 = 248.0, w: f64 = 1280.0, h: f64 = 820.0 }
 
 fn home() -> str needs { std.sys.Env } { "${std.sys.Env.var("HOME") ?? "."}/Library/Application Support/rgo-app" }
 
-/// The configured vault, or "" when there is none yet.
-pub fn vault_path(dir: str) -> str needs { std.sys.Fs } {
-    let text = std.sys.Fs.read_text("$dir/config.json") catch { _ => return "" }
-    let c: Setup = std.json.decode<Setup>(text) catch { _ => return "" }
-    c.vault.clone()
+/// The settings. An empty vault means there are none yet.
+fn setup(dir: str) -> Setup needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text("$dir/config.json") catch { _ => return Setup { vault: "" } }
+    std.json.decode<Setup>(text) catch { _ => Setup { vault: "" } }
 }
 
 pub fn State.restore(mut s: State, dir: str) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {

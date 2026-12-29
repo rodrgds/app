@@ -50,6 +50,7 @@ pub enum Command {
     Forward
     ToggleSidebar
     ToggleTheme
+    Preview
     Save
 }
 
@@ -73,6 +74,7 @@ pub fn commands() -> Vec<Entry> {
         Entry { cmd: .Forward, name: "Go forward", key: .Char { ch: ']' }, mods: cmd }
         Entry { cmd: .ToggleSidebar, name: "Toggle sidebar", key: .Char { ch: 'e' }, mods: shift }
         Entry { cmd: .ToggleTheme, name: "Toggle light and dark", key: .Char { ch: 'l' }, mods: shift }
+        Entry { cmd: .Preview, name: "Preview on the site", key: .Char { ch: 'e' }, mods: cmd }
         Entry { cmd: .Save, name: "Save", key: .Char { ch: 's' }, mods: cmd }
     ]
 }
@@ -108,6 +110,7 @@ pub fn run(mut s: State, cmd: Command) needs { std.sys.Fs, std.sys.Clock, ui.Win
         .Forward => s.travel(true)
         .ToggleSidebar => { s.side.collapsed = !s.side.collapsed; s.fit() }
         .ToggleTheme => s.dark = !s.dark
+        .Preview => s.toggle_preview()
         .Save => { let _ = s.save_all() }
     }
 }

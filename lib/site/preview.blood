@@ -1,0 +1,72 @@
+/// The live preview: what the preview server is sent (docs/vault-content.md in personal-website) and
+/// the script added to the page it answers with.
+namespace site
+
+pub const SITE_URL: str = "https://rgo.pt"
+
+@derive(std.Json)
+priv struct PreviewDraft { path: str, text: str, media: Option<str> }
+
+/// The request for a note as it is now. `media` is the text of media.json, empty without one.
+pub fn preview_request(path: str, text: str, media: str) -> str {
+    std.json.encode(PreviewDraft { path: path.clone(), text: text.clone(), media: if media == "" { .None } else { .Some(media.clone()) } })
+}
+
+/// Keeps the scroll position between renders. The public site doesn't have new pictures yet, so
+/// the page asks for them by number and gets them through `rgoPicture`. It asks in its title, which
+/// a web view can read, and by message, which a page around it gets.
+const SCRIPT: str = r#"<script>(function(){
+var K="rgo-preview-y",want={},ids=[],up=parent!==window?parent:null;
+function tell(m){if(up)up.postMessage(m,"*")}
+function y(){try{return +sessionStorage.getItem(K)||0}catch(e){return 0}}
+function back(){if(y())scrollTo(0,y())}
+addEventListener("DOMContentLoaded",back);
+addEventListener("load",function(){back();addEventListener("scroll",function(){try{sessionStorage.setItem(K,scrollY)}catch(e){}tell({rgo:"y",y:scrollY})},{passive:true})});
+addEventListener("error",function(e){
+var t=e.target,m=t&&(t.currentSrc||t.src||"").match(/\/media\/(\d+)/);
+if(!m)return;
+if(want[m[1]])return void want[m[1]].push(t);
+want[m[1]]=[t];ids.push(m[1]);document.title="rgo-pictures "+ids.join(" ");tell({rgo:"pictures",ids:ids})},true);
+addEventListener("message",function(e){var d=e.data;if(!up||e.source!==up||!d)return;
+if(d.rgo==="y")scrollTo(0,d.y);if(d.rgo==="picture")rgoPicture(d.id,d.url)});
+window.rgoPicture=function(id,url){(want[id]||[]).forEach(function(t){
+var p=t.parentNode;
+if(p&&p.tagName==="PICTURE")p.querySelectorAll("source").forEach(function(s){s.remove()});
+t.removeAttribute("srcset");t.src=url})};
+})()</script>"#
+
+/// The rendered page with the script in its head. Pictures and styles load from the site itself.
+pub fn preview_page(html: str) -> str {
+    let low = std.text.lower(html)
+    let head = low.find("<head") ?? html.len()
+    let at = std.text.find_byte_in(html, head, html.len(), '>') + 1
+    if at > html.len() { at = 0 }
+    "${html[..at]}<base href=\"$SITE_URL/\">$SCRIPT${html[at..]}"
+}
+
+/// The pictures a page's title asks for.
+pub fn preview_wants(title: str) -> Vec<u64> {
+    let ids: Vec<u64> = []
+    let parts = title.split(" ")
+    if parts[0] != "rgo-pictures" { return ids }
+    for part in parts { ids.push(std.num.parse_u64(part) ?? continue) }
+    ids
+}
+
+/// The file under site/assets and its type for a picture number, from media.json.
+pub fn preview_file(media: str, id: u64) -> Option<(str, str)> {
+    let c: MediaFiles = std.json.decode<MediaFiles>(media) catch { _ => return .None }
+    for f in c.files { if f.id == id && !f.file.contains("/") { return .Some((f.file.clone(), f.mimeType.clone())) } }
+    .None
+}
+
+@derive(std.Json)
+priv struct MediaFiles { files: Vec<MediaFile> }
+
+@derive(std.Json)
+priv struct MediaFile { id: u64, file: str, mimeType: str }
+
+/// Hands a picture to the page.
+pub fn preview_picture(id: u64, mime: str, bytes: [u8]) -> str {
+    "rgoPicture(\"$id\",${std.json.encode("data:$mime;base64,${std.enc.base64_str(bytes, .Standard)}")})"
+}

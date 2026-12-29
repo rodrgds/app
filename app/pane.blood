@@ -1,0 +1,136 @@
+/// The preview on the desktop: `curl` asks the site to render the draft, the system's web view shows it.
+namespace app
+
+const LOOK_NS: u64 = 150000000
+/// Larger pictures are left out of the page.
+const MAX_PICTURE: u64 = 15728640
+
+/// One request at a time. Whatever is typed meanwhile goes in the next one.
+pub linear struct Pane {
+    url: str
+    out: str
+    view: Option<mac.View>
+    asking: Option<std.sys.IoChild>
+    looked: u64
+    /// The last title answered, so each picture is sent once.
+    title: str
+}
+
+pub fn Pane.new(url: str) -> Pane needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    Pane { url: url.clone(), out: "${std.sys.temp_dir()}/rgo-app-preview-${std.sys.Clock.wall().ns}.html", view: .None, asking: .None, looked: 0, title: "" }
+}
+
+/// Quick checks are worth it only while a page is on its way.
+pub fn Pane.busy(p: Pane) -> bool { p.asking is .Some }
+
+/// Keep the page in step with the app. True when the window should be drawn again.
+pub fn Pane.step(mut p: Pane, mut s: State) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Process, mac.Sys, objc.Runtime } {
+    if s.preview is .None {
+        if p.view is .None && p.asking is .None { return false }
+        p.drop()
+        return false
+    }
+    let news = p.collect(mut s)
+    if p.asking is .None {
+        let now = std.sys.Clock.now()
+        if now - p.looked > LOOK_NS {
+            p.looked = now
+            if s.next_draft() is .Some(body) && !p.ask(body) {
+                s.previewed(if p.url == "" { .Unset } else { .Offline }, "")
+                news = true
+            }
+            p.pictures(s)
+        }
+    }
+    let box = s.preview_box()
+    let .Some(v) = move std.mem.replace(mut p.view, .None) else { return news }
+    if box is .Some(at) { v.place(mac.Rect { x: at.x, y: at.y, w: at.w, h: at.h }, s.h, false, s.dark) } else { v.hide() }
+    p.keep(move v)
+    news
+}
+
+fn Pane.keep(mut p: Pane, move v: mac.View) needs { mac.Sys, objc.Runtime } {
+    if move std.mem.replace(mut p.view, .Some(move v)) is .Some(old) { old.close() }
+}
+
+fn Pane.ask(mut p: Pane, body: str) -> bool needs { std.sys.Process } {
+    if !(p.url.starts_with("http://") || p.url.starts_with("https://")) { return false }
+    let cmd = std.sys.command("/usr/bin/curl")
+    cmd.env = .Some([])
+    cmd.args = ["-q", "--silent", "--globoff", "--connect-timeout", "4", "--max-time", "8", "--max-filesize", "16777216",
+        "--header", "Content-Type: application/json", "--header", "Expect:", "--data-binary", "@-", "--output", p.out.clone(),
+        "--write-out", "%{http_code} %header{x-rgo-preview-path}", "--url", p.url.clone()]
+    cmd.timeout_ns = 10000000000
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped()) catch { _ => return false }
+    child.write_all(body) catch { _ => { std.sys.IoChild.abort(move child); return false } }
+    child.close_stdin()
+    if move std.mem.replace(mut p.asking, .Some(move child)) is .Some(old) { std.sys.IoChild.abort(move old) }
+    true
+}
+
+/// Take in the answer once it is here.
+fn Pane.collect(mut p: Pane, mut s: State) -> bool needs { std.sys.Fs, std.sys.Process, mac.Sys, objc.Runtime } {
+    let .Some(child) = std.mem.replace(mut p.asking, .None) else { return false }
+    match (try child.try_wait()) {
+        .Ok(.None) => { if move std.mem.replace(mut p.asking, .Some(move child)) is .Some(old) { std.sys.IoChild.abort(move old) }; return false }
+        _ => {}
+    }
+    let head = match (try std.sys.IoChild.close(move child)) { .Ok(done) => done.stdout.clone(), .Err(_) => "" }
+    let parts = head.split(" ")
+    let code = std.num.parse_u64(parts[0]) ?? 0
+    if code == 200 || code == 422 {
+        let html = std.sys.Fs.read_text(p.out) catch { _ => { s.previewed(.Offline, ""); return true } }
+        std.sys.Fs.remove(p.out) catch { _ => {} }
+        p.title = ""
+        p.show(site.preview_page(html), s)
+    }
+    s.previewed(match code { 200 => .Ready, 422 => .Problems, 0 => .Offline, _ => .Refused(code) }, if parts.len() > 1 { parts[1].clone() } else { "" })
+    true
+}
+
+fn Pane.show(mut p: Pane, html: str, s: State) needs { mac.Sys, objc.Runtime } {
+    let w = s.preview_width()
+    let view: Option<mac.View> = match move std.mem.replace(mut p.view, .None) {
+        .Some(old) => .Some(move old)
+        .None => mac.View.open(mac.Rect { x: s.w - w, y: BAR, w, h: s.h - BAR }, s.h, s.dark)
+    }
+    let .Some(v) = move view else { return }
+    v.load(html)
+    p.keep(move v)
+}
+
+/// Send the pictures the page asks for that the public site doesn't have yet.
+fn Pane.pictures(mut p: Pane, s: State) needs { std.sys.Fs, mac.Sys, objc.Runtime } {
+    let .Some(v) = p.view else { return }
+    let title = v.title()
+    if title == p.title { return }
+    let had = site.preview_wants(p.title)
+    let wants = site.preview_wants(title)
+    p.title = title
+    if wants.is_empty() { return }
+    let media = s.text_of(site.MEDIA) ?? return
+    for id in wants {
+        if had.contains(id) { continue }
+        let (file, mime) = site.preview_file(media, id) ?? continue
+        let path = "${s.root}/site/assets/$file"
+        let info = std.sys.Fs.stat(path) catch { _ => continue }
+        if info.len > MAX_PICTURE { continue }
+        let bytes = std.sys.Fs.read(path) catch { _ => continue }
+        v.run(site.preview_picture(id, mime, bytes.view_of()))
+    }
+}
+
+/// Let go of the web view and its processes.
+fn Pane.drop(mut p: Pane) needs { std.sys.Process, mac.Sys, objc.Runtime } {
+    if move std.mem.replace(mut p.view, .None) is .Some(v) { v.close() }
+    if move std.mem.replace(mut p.asking, .None) is .Some(child) { std.sys.IoChild.abort(move child) }
+    p.title = ""
+}
+
+pub fn Pane.close(move p: Pane) needs { std.sys.Fs, std.sys.Process, mac.Sys, objc.Runtime } {
+    p.drop()
+    let Pane { view, asking, out, .. } = move p
+    if move view is .Some(v) { v.close() }
+    if move asking is .Some(child) { std.sys.IoChild.abort(move child) }
+    std.sys.Fs.remove(out) catch { _ => {} }
+}

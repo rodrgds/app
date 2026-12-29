@@ -1,0 +1,130 @@
+/// The live preview: the site's own page for the entry being written, beside it. This file holds what
+/// is shown and when a new draft is due. `pane.blood` fetches the page and shows it on the desktop.
+namespace app
+
+@derive(Eq)
+pub enum Rendered {
+    Waiting
+    Ready
+    /// The site shows what is wrong with the properties instead of the page.
+    Problems
+    Refused(u64)
+    Offline
+    /// No preview address in config.json.
+    Unset
+}
+
+pub struct Preview {
+    pub path: str
+    /// The page's path on the site, once known.
+    pub at: str = ""
+    pub wide: bool = false
+    pub status: Rendered = .Waiting
+    /// Something was rendered, so there is a page to show whatever happens next.
+    pub shown: bool = false
+    /// The draft last looked at, and the one last sent. A draft is sent once it rests.
+    seen: str = ""
+    sent: str = ""
+}
+
+const PREVIEW_MIN: f32 = 360.0
+
+/// The site entry being written: in the panel, or the open note.
+fn State.previewable(s: State) -> Option<str> {
+    if is_site(s.place()) { return site.editing(s.site) }
+    let .Some(i) = s.current() else { return .None }
+    if site.kind(s.notes[i].path) is .None { return .None }
+    .Some(s.notes[i].path.clone())
+}
+
+pub fn State.toggle_preview(mut s: State) needs { std.sys.Fs, ui.WindowHost } {
+    if s.preview is .Some { s.preview = .None; s.refocus = true; s.fit(); return }
+    let .Some(path) = s.previewable() else { s.notice = "Open a post or another site entry to preview it"; return }
+    s.preview = .Some(Preview { path })
+    s.fit()
+}
+
+fn State.widen_preview(mut s: State) needs { std.sys.Fs, ui.WindowHost } {
+    let .Some(pv) = std.mem.replace(mut s.preview, .None) else { return }
+    pv.wide = !pv.wide
+    s.preview = .Some(move pv)
+    s.fit()
+}
+
+/// How the last draft went, and the page's path on the site when it is known.
+pub fn State.previewed(mut s: State, move status: Rendered, at: str) {
+    let .Some(pv) = std.mem.replace(mut s.preview, .None) else { return }
+    if status is .Ready | .Problems { pv.shown = true }
+    if at.starts_with("/") { pv.at = at.clone() }
+    // An unreachable server is asked again once the draft changes.
+    pv.status = move status
+    s.preview = .Some(move pv)
+}
+
+/// The preview takes the whole page: asked to, or no room beside it.
+fn State.covered(s: State, pv: Preview) -> bool { pv.wide || s.room() < PREVIEW_MIN * 2.0 }
+
+pub fn State.preview_width(s: State) -> f32 {
+    let .Some(pv) = s.preview else { return 0.0 }
+    if s.covered(pv) { s.room() } else { std.f32.floor(std.num.max(PREVIEW_MIN, s.room() * 0.5)) }
+}
+
+/// Where the rendered page goes in the window. None while it can't be seen: nothing rendered yet,
+/// or a window of the app is open over it.
+pub fn State.preview_box(s: State) -> Option<ui.Rect> {
+    let .Some(pv) = s.preview else { return .None }
+    if !pv.shown || s.finding() || s.naming is .Some || s.viewer is .Some { return .None }
+    let w = s.preview_width() - 1.0
+    .Some(ui.Rect { x: s.w - w, y: BAR, w, h: s.h - BAR })
+}
+
+/// Look at the draft, a few times a second. The request to send, once the writing rests.
+pub fn State.next_draft(mut s: State) -> Option<str> needs { std.sys.Fs } {
+    let .Some(pv) = std.mem.replace(mut s.preview, .None) else { return .None }
+    // It keeps showing the last entry while something else is open.
+    let path = s.previewable() ?? pv.path.clone()
+    if path != pv.path { pv = Preview { path: path.clone(), wide: pv.wide, shown: pv.shown } }
+    let due: Option<str> = .None
+    if s.text_of(path) is .Some(text) {
+        if text != pv.seen { pv.seen = move text } else if pv.seen != pv.sent {
+            pv.sent = pv.seen.clone()
+            due = .Some(site.preview_request(path, pv.sent, s.text_of(site.MEDIA) ?? ""))
+        }
+    }
+    s.preview = .Some(move pv)
+    due
+}
+
+fn say(r: Rendered) -> str {
+    match r {
+        .Waiting => "Rendering…"
+        .Ready => ""
+        .Problems => "Fix the properties"
+        .Refused(code) => "The site refused this draft ($code)"
+        .Offline => "Can’t reach the preview server"
+        .Unset => "No preview address"
+    }
+}
+
+fn preview(s: State, pv: Preview, p: look.Palette, mut v: ui.View<Msg>) {
+    v.row("preview", ui.Box { w: .Fixed(s.preview_width()), h: .Fill }) { mut v =>
+        v.rect("edge", ui.Box { w: .Fixed(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(p.line) }) })
+        v.col("page", ui.Box.fill()) { mut v =>
+            let left: f32 = if s.covered(pv) && s.side.collapsed { side.BUTTONS } else { 12.0 }
+            v.row("bar", ui.Box { h: .Fixed(BAR), gap: 4.0, align: .Center, pad: ui.Insets { left, right: 8.0 } }) { mut v =>
+                let ink = v.style(ui.Style { color: .Some(p.muted), hover_color: .Some(p.text), font: ui.Font.sized(13.0, ui.FACE_REGULAR), text_trim: .Cap })
+                v.text_box("address", if pv.at == "" { "rgo.pt" } else { "rgo.pt${pv.at}" }, .Fill, .Fixed(28.0), ink)
+                v.on_click(.OpenLive)
+                let word = say(pv.status)
+                if pv.shown && word != "" { v.text("status", word, v.style(ui.Style { color: .Some(p.muted), font: ui.Font.sized(12.0, ui.FACE_REGULAR) })) }
+                if s.room() >= PREVIEW_MIN * 2.0 { look.icon_button(mut v, "widen", p, "maximize-2", if pv.wide { "Beside the note" } else { "Whole page" }, .WidenPreview) }
+                look.icon_button(mut v, "live", p, "external-link", "Open on rgo.pt", .OpenLive)
+                look.icon_button(mut v, "close", p, "x", "Close preview", .Run(.Preview))
+            }
+            if !pv.shown {
+                let hint = match pv.status { .Offline => "Is Tailscale on? It tries again when you type.", .Unset => "Add \"preview\" to config.json.", _ => "" }
+                blank(say(pv.status), hint, p, mut v)
+            }
+        }
+    }
+}

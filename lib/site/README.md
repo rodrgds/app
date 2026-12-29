@@ -34,9 +34,9 @@ site.close when leaving a note or panel.
   must match the one used to draw the form. Save the result with the version
   that produced that buffer, then call edit again. Never write an old edit
   with a freshly read version. On Changed, reload and let the author retry.
-- Set `s.preview_url` to the trusted browser URL configured for the vault.
-  OpenUrl does not transfer any draft bytes. A POST-only renderer needs a
-  separate host bridge. No endpoint or credentials are bundled.
+- On Preview, show the entry `site.editing(s)` rendered by the site. `preview.blood`
+  has the whole protocol: send `preview_request`, show `preview_page(answer)`, and
+  hand over the pictures its title asks for with `preview_picture`.
 - For Publish, take one wall-clock reading. Pass it to
   `site.publication(request, current_text, now, std.time.local(now)?, mut steps)?`.
   Apply steps in order, stopping on failure. Create is exclusive. Write uses

@@ -1,0 +1,17 @@
+Package {
+    name: "mac"
+    ffi: Ffi {
+        symbols: [
+            "NSApplication", "NSString", "NSMutableArray", "removeObjectAtIndex:", "NSAppearance", "NSAppleEventManager", "WKWebView", "WKWebViewConfiguration", "WKWebsiteDataStore",
+            "sharedApplication", "mainWindow", "windows", "firstObject", "contentView", "addSubview:", "removeFromSuperview", "setToolbarStyle:",
+            "alloc", "init", "release", "retain", "initWithFrame:configuration:", "setWebsiteDataStore:", "nonPersistentDataStore",
+            "setFrame:", "setHidden:", "setAppearance:", "appearanceNamed:", "stringWithUTF8String:", "UTF8String",
+            "loadHTMLString:baseURL:", "URLWithString:", "NSURL", "title", "evaluateJavaScript:completionHandler:",
+            "sharedAppleEventManager", "setEventHandler:andSelector:forEventClass:andEventID:", "paramDescriptorForKeyword:", "stringValue",
+        ]
+        macos: Link { frameworks: ["WebKit", "AppKit", "Foundation"] }
+    }
+    deps: [
+        Dep { name: "objc", source: .Blood, allow_ffi: true }
+    ]
+}

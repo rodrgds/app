@@ -87,6 +87,8 @@ pub struct State {
     /// The site's files are read, and which note its form shows.
     pub site_ready: bool = false
     pub site_open: str = ""
+    /// The rendered page beside the note, following what is typed.
+    pub preview: Option<Preview> = .None
     /// The note being given a new name.
     pub naming: Option<Naming> = .None
     /// The picture shown large over the page.
@@ -110,7 +112,11 @@ const SAVE_MS: i64 = 500
 
 pub fn State.palette(s: State) -> look.Palette { if s.dark { look.dark() } else { look.light() } }
 
-pub fn State.page_width(s: State) -> f32 { if s.side.collapsed { s.w } else { s.w - s.side.width } }
+/// The room right of the sidebar.
+fn State.room(s: State) -> f32 { if s.side.collapsed { s.w } else { s.w - s.side.width } }
+
+/// The page's own width, next to the preview if there is one.
+pub fn State.page_width(s: State) -> f32 { if s.preview is .Some(pv) && !s.covered(pv) { s.room() - s.preview_width() } else { s.room() } }
 
 pub fn State.find_note(s: State, path: str) -> Option<u64> {
     for i in 0..s.notes.len() { if s.notes[i].path == path { return .Some(i) } }

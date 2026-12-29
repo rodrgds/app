@@ -14,6 +14,8 @@ pub enum Action {
     PickPicture { path: str, key: str, source: form.Source }
     Publish(Request)
     OpenUrl(str)
+    /// Show the page of the entry being edited, rendered with its unsaved draft.
+    Preview
     /// Return the current note to the in-place editor.
     Read(str)
     Create { path: str, text: str }

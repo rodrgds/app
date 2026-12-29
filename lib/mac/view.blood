@@ -1,0 +1,97 @@
+namespace mac
+
+@derive(Copy, Eq)
+pub struct Rect { pub x: f32, pub y: f32, pub w: f32, pub h: f32 }
+
+/// The web view. It exists only while a page is shown, so an app that never previews pays nothing.
+pub linear struct View { priv raw: Obj, priv hidden: bool, priv dark: bool }
+
+priv fn pooled<R: ?Discard>(f: || -> R from { f }) -> R needs { objc.Runtime } { provide { objc.DarwinAutoreleasePool } { objc.with_autorelease_pool(f) } }
+
+priv fn string(text: str) -> Option<Obj> needs { Sys } {
+    provide { std.mem.Arena } {
+        let c = std.ffi.CStr.from_str(text) catch { _ => return .None }
+        Sys.string(Sys.string_class(), c)
+    }
+}
+
+/// `height` is the window's: AppKit counts from the bottom.
+priv fn frame(at: Rect, height: f32) -> objc.CgRect { objc.CgRect.new(at.x.to_f64(), (height - at.y - at.h).to_f64(), at.w.to_f64(), at.h.to_f64()) }
+
+priv fn look(dark: bool) -> Option<Obj> needs { Sys } { Sys.named(Sys.look_class(), string(if dark { "NSAppearanceNameDarkAqua" } else { "NSAppearanceNameAqua" })?) }
+
+priv fn window() -> Option<Obj> needs { Sys } {
+    let app = Sys.app(Sys.app_class())
+    if Sys.main_window(app) is .Some(w) { return .Some(w) }
+    Sys.first(Sys.windows(app))
+}
+
+/// A title bar as tall as the app's own bar, so the window buttons line up with it.
+pub fn compact_bar() needs { Sys, objc.Runtime } {
+    if std.os.target() is .MacOs { pooled() { if window() is .Some(w) { Sys.set_bar(w, 4) } } }
+}
+
+priv fn make(at: Rect, height: f32, dark: bool) -> Option<Obj> needs { Sys } {
+    let window = window()?
+    let setup = Sys.init(Sys.alloc(Sys.setup_class()))
+    defer Sys.release(setup)
+    // Nothing the page stores outlives the preview.
+    Sys.set_store(setup, Sys.private_store(Sys.store_class()))
+    let raw = Sys.init_view(Sys.alloc(Sys.view_class()), frame(at, height), setup)?
+    Sys.set_look(raw, look(dark))
+    Sys.set_hidden(raw, true)
+    Sys.add(Sys.content(window)?, raw)
+    .Some(raw)
+}
+
+/// Put a hidden web view over part of the app's window. None where the system has none.
+pub fn View.open(at: Rect, height: f32, dark: bool) -> Option<View> needs { Sys, objc.Runtime } {
+    if !(std.os.target() is .MacOs) { return .None }
+    let made = pooled() { make(at, height, dark) }
+    match made { .Some(raw) => .Some(View { raw, hidden: true, dark }), .None => .None }
+}
+
+pub fn View.place(mut v: View, at: Rect, height: f32, hidden: bool, dark: bool) needs { Sys, objc.Runtime } {
+    let raw = v.raw
+    let (show, tint) = (hidden != v.hidden, dark != v.dark)
+    pooled() {
+        Sys.set_frame(raw, frame(at, height))
+        if show { Sys.set_hidden(raw, hidden) }
+        if tint { Sys.set_look(raw, look(dark)) }
+    }
+    v.hidden = hidden
+    v.dark = dark
+}
+
+pub fn View.hide(mut v: View) needs { Sys, objc.Runtime } {
+    if v.hidden { return }
+    let raw = v.raw
+    pooled() { Sys.set_hidden(raw, true) }
+    v.hidden = true
+}
+
+/// Show a page as if it came from the site, so its styles and pictures load from there.
+pub fn View.load(v: View, html: str) needs { Sys, objc.Runtime } {
+    pooled() {
+        if string(html) is .Some(text) && string(SITE) is .Some(site) { let _ = Sys.load(v.raw, text, Sys.url(Sys.url_class(), site)) }
+    }
+}
+
+pub fn View.run(v: View, js: str) needs { Sys, objc.Runtime } {
+    pooled() { if string(js) is .Some(text) { Sys.eval(v.raw, text, .None) } }
+}
+
+/// The page's title, which its script uses to ask for things.
+pub fn View.title(v: View) -> str needs { Sys, objc.Runtime } {
+    pooled() {
+        if Sys.title(v.raw) is .Some(t) && Sys.utf8(t) is .Some(c) { c.to_str() ?? "" } else { "" }
+    }
+}
+
+pub fn View.close(move v: View) needs { Sys, objc.Runtime } {
+    let View { raw, .. } = move v
+    pooled() {
+        Sys.detach(raw)
+        Sys.release(raw)
+    }
+}

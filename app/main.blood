@@ -17,10 +17,11 @@ fn open(root: str) -> State needs { std.sys.Fs, std.sys.Clock } fails { vault.Er
 }
 
 pub fn main() -> u8 {
-    provide { ui.WindowHost, std.sys.Host, std.os.Libc, ui.desktop.Host.Live, Chooser.Native } {
+    provide { ui.WindowHost, std.sys.Host, std.os.Libc, ui.desktop.Host.Live, Chooser.Native, mac.Sys, objc.Runtime } {
         let args = std.os.args()
         let dir = if args.is_empty() { home() } else { "" }
-        let root = if args.is_empty() { vault_path(dir) } else { args[0].clone() }
+        let settings = setup(if dir.is_empty() { home() } else { dir.clone() })
+        let root = if args.is_empty() { settings.vault.clone() } else { args[0].clone() }
         if root.is_empty() { std.sys.Stdio.eprintln("Put {\"vault\": \"/path/to/vault\"} in $dir/config.json"); return 2 }
         let s = open(root) catch { _ => { std.sys.Stdio.eprintln("Can't open the vault at $root"); return 1 } }
         if !dir.is_empty() { s.restore(dir) }
@@ -32,6 +33,10 @@ pub fn main() -> u8 {
 
         let watcher: Option<vault.native.Watcher> = .None
         defer { if move watcher is .Some(w) { w.close() } }
+        let links = mac.Links.listen()
+        defer { if move links is .Some(l) { l.close() } }
+        let pane = Pane.new(settings.preview)
+        defer pane.close()
         let r = ui.app.Runner.open<ui.app.Main, Msg>()
         defer r.close()
         r.set_fonts(look.faces())
@@ -56,6 +61,13 @@ pub fn main() -> u8 {
                 }
             }
             frames += 1
+            if frames == 1 { mac.compact_bar() }
+            // A link may name a note, so it waits until they are read.
+            if !reading && links is .Some(l) && l.next() is .Some(url) {
+                let _ = r.send(mut s, ui.app.MAIN, .Link(url), { mut s, move m, mut cmds => on(mut s, move m, mut cmds) })
+                r.invalidate_all()
+                r.wake_now()
+            }
             if frames == 1 && !shot.is_empty() { std.sys.Stdio.eprintln("first frame ${std.time.wall_ns() / 1000000}") }
             watcher = match move watcher {
                 .Some(w) => {
@@ -86,6 +98,8 @@ pub fn main() -> u8 {
                 }
                 r.wake_now()
             }
+            if pane.step(mut s) { r.invalidate_all() }
+            if frames > 2 { r.set_idle_wait_ms(if pane.busy() { 20 } else { IDLE_MS }) }
             if s.find.pending { let _ = find.more(mut s.find, s.index); r.invalidate_all(); r.wake_now() }
             if frames > 2 && s.next_picture() { r.invalidate_all(); r.wake_now() }
             if frames == 4 {

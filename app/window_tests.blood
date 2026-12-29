@@ -29,6 +29,16 @@ fn key(mut r: Rig, ch: u32, shift: bool = false) needs { std.sys.Fs, std.sys.Clo
     send(mut r, .Key { key: .Char { ch }, mods: ui.Mods { cmd: true, shift } })
 }
 
+fn link(mut r: Rig, url: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, ui.WindowHost, Chooser } {
+    let cmds = ui.Cmds.new<Msg>()
+    on(mut r.s, .Link(url.clone()), mut cmds)
+    let focus: Option<ui.Id> = .None
+    cmds.drain { move e => if move e is .Focus { key } { focus = .Some(key) } }
+    r.w.invalidate()
+    let _ = r.w.step_with(r.s, mut r.sh, ui.OutlineText {}, paint)
+    if focus is .Some(id) { send(mut r, .Focus { id }) }
+}
+
 test "a new note takes typing without a click, and Cmd+S saves it" {
     provide { std.sys.Host, ui.WindowHost, Chooser.Nothing } {
         let t = std.r#test.TempDir.with_prefix("rgo-app")?
@@ -88,5 +98,28 @@ test "pinning a card writes one property into its note and moves the card up" {
         on(mut r.s, .Grid(.Pin("notes/B.md")), mut cmds)
         assert !vault.read(r.s.root, "notes/B.md")?.text.contains("pinned")
         assert r.s.notice.is_empty()
+    }
+}
+
+test "a link from the site opens the entry it names, or a new one ready for its title" {
+    provide { std.sys.Host, ui.WindowHost, Chooser.Nothing } {
+        let t = std.r#test.TempDir.with_prefix("rgo-app")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let s = fixture(t.path())?
+        let _ = vault.create(s.root, "site/faves/My film.md", "---\ntitle: My film\n---\n")?
+        s.refresh()
+        let r = rig(move s)
+        link(mut r, "rgo-app://open?file=site%2Ffaves%2FMy%20film.md")
+        assert r.s.tabs[r.s.at].page == Page.View("faves")
+        assert site.editing(r.s.site) == .Some("site/faves/My film.md")
+        link(mut r, "rgo-app://open?file=notes/B.md")
+        assert r.s.tabs[r.s.at].page == Page.Note("notes/B.md")
+        link(mut r, "rgo-app://open?file=../../etc/passwd")
+        assert r.s.tabs[r.s.at].page == Page.Note("notes/B.md") && r.s.notice != ""
+        link(mut r, "rgo-app://open?new=posts")
+        assert vault.lookup(r.s.index, "site/posts/hello-there.md") is .None
+        send(mut r, .Commit { text: "Hello there" })
+        send(mut r, .Key { key: .Enter })
+        assert vault.lookup(r.s.index, "site/posts/hello-there.md") is .Some
     }
 }

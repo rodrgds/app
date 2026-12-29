@@ -161,3 +161,33 @@ test "a post's fields and a note's properties are edited in the file, nothing el
         assert s.site.entries.any { e => e.title == "Two" }
     }
 }
+
+test "a preview sends the unsaved draft once it rests, and follows the entry being written" {
+    provide { std.sys.Host, ui.WindowHost, Chooser.Nothing } {
+        let t = std.r#test.TempDir.with_prefix("rgo-app")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let s = fixture(t.path())?
+        let _ = vault.create(s.root, "site/posts/x.md", "---\ntitle: X\n---\nText\n")?
+        s.refresh()
+        s.show(.Note("notes/B.md"), false)
+        s.toggle_preview()
+        assert s.preview is .None
+        s.show(.Note("site/posts/x.md"), false)
+        s.toggle_preview()
+        assert s.next_draft() is .None
+        assert s.next_draft() == .Some("{\"path\":\"site/posts/x.md\",\"text\":\"---\\ntitle: X\\n---\\nText\\n\",\"media\":null}")
+        assert s.next_draft() is .None && s.preview_box() is .None
+        s.previewed(.Ready, "/posts/x")
+        assert s.preview_box() is .Some
+        s.notes[s.current() ?? 0].e.insert("New ")
+        assert s.next_draft() is .None
+        let .Some(body) = s.next_draft() else { assert false; return }
+        assert body.contains("New Text")
+        assert !(vault.read(s.root, "site/posts/x.md")?.text.contains("New"))
+        // Another note leaves the page as it is.
+        s.show(.Note("notes/B.md"), false)
+        assert s.next_draft() is .None && s.next_draft() is .None
+        s.toggle_preview()
+        assert s.preview is .None
+    }
+}

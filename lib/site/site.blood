@@ -68,8 +68,6 @@ pub struct Entry {
 }
 
 pub struct State {
-    /// Trusted URL configured in this vault. Never append draft content.
-    pub preview_url: str = ""
     priv auto_slug: Set<str> = Set.new()
     priv editor: Option<Editor> = .None
     pub today: str = ""

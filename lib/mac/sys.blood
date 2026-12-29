@@ -1,0 +1,52 @@
+/// What the app needs from macOS that Blood's window doesn't offer: a web view over part of the
+/// window (`view.blood`), and links that open the app (`links.blood`).
+namespace mac
+
+const SITE: str = "https://rgo.pt/"
+
+/// An Objective-C object. Its owner is whoever's comment says so.
+@derive(Copy, Eq)
+@repr(transparent) priv struct Obj { priv raw: u64 }
+
+@target(os: "macos")
+pub extern service Sys {
+    @objc_class("NSApplication") priv fn app_class() -> objc.ObjcClass
+    @objc_class("NSString") priv fn string_class() -> objc.ObjcClass
+    @objc_class("NSURL") priv fn url_class() -> objc.ObjcClass
+    @objc_class("NSAppearance") priv fn look_class() -> objc.ObjcClass
+    @objc_class("WKWebView") priv fn view_class() -> objc.ObjcClass
+    @objc_class("WKWebViewConfiguration") priv fn setup_class() -> objc.ObjcClass
+    @objc_class("WKWebsiteDataStore") priv fn store_class() -> objc.ObjcClass
+    @objc("sharedApplication") priv fn app(c: objc.ObjcClass) -> Obj
+    @objc("mainWindow") priv fn main_window(app: Obj) -> Option<Obj>
+    @objc("windows") priv fn windows(app: Obj) -> Obj
+    @objc("firstObject") priv fn first(list: Obj) -> Option<Obj>
+    @objc("setToolbarStyle:") priv fn set_bar(window: Obj, style: i64)
+    @objc("contentView") priv fn content(window: Obj) -> Option<Obj>
+    @objc("addSubview:") priv fn add(parent: Obj, child: Obj)
+    @objc("removeFromSuperview") priv fn detach(view: Obj)
+    @objc("alloc") priv fn alloc(c: objc.ObjcClass) -> Obj
+    @objc("init") priv fn init(o: Obj) -> Obj
+    @objc("release") priv fn release(o: Obj)
+    @objc("initWithFrame:configuration:") priv fn init_view(o: Obj, move frame: objc.CgRect, setup: Obj) -> Option<Obj>
+    @objc("nonPersistentDataStore") priv fn private_store(c: objc.ObjcClass) -> Obj
+    @objc("setWebsiteDataStore:") priv fn set_store(setup: Obj, store: Obj)
+    @objc("setFrame:") priv fn set_frame(view: Obj, move frame: objc.CgRect)
+    @objc("setHidden:") priv fn set_hidden(view: Obj, hidden: bool)
+    @objc("setAppearance:") priv fn set_look(view: Obj, look: Option<Obj>)
+    @objc("appearanceNamed:") priv fn named(c: objc.ObjcClass, name: Obj) -> Option<Obj>
+    @objc("stringWithUTF8String:") priv fn string(c: objc.ObjcClass, s: std.ffi.CStr) -> Option<Obj>
+    @objc("UTF8String") priv fn utf8(s: Obj) -> Option<std.ffi.CStr>
+    @objc("URLWithString:") priv fn url(c: objc.ObjcClass, s: Obj) -> Option<Obj>
+    @objc("loadHTMLString:baseURL:") priv fn load(view: Obj, html: Obj, base: Option<Obj>) -> Option<Obj>
+    @objc("title") priv fn title(view: Obj) -> Option<Obj>
+    @objc("evaluateJavaScript:completionHandler:") priv fn eval(view: Obj, js: Obj, done: Option<Obj>)
+
+    @objc_class("NSMutableArray") priv fn list_class() -> objc.ObjcClass
+    @objc_class("NSAppleEventManager") priv fn events_class() -> objc.ObjcClass
+    @objc("sharedAppleEventManager") priv fn events(c: objc.ObjcClass) -> Obj
+    @objc("setEventHandler:andSelector:forEventClass:andEventID:") priv fn listen(events: Obj, to: Obj, sel: objc.ObjcSel, class: u32, id: u32)
+    @objc("paramDescriptorForKeyword:") priv fn param(event: Obj, key: u32) -> Option<Obj>
+    @objc("stringValue") priv fn value(descriptor: Obj) -> Option<Obj>
+    @objc("removeObjectAtIndex:") priv fn drop_at(list: Obj, i: u64)
+}

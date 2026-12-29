@@ -16,6 +16,12 @@ pub enum Msg {
     /// Typing in the rename window.
     Naming(ui.FieldChange)
     Rename
+    /// Let the preview cover the page, or go back beside it.
+    WidenPreview
+    /// Open the previewed page on the live site.
+    OpenLive
+    /// A link from the site's edit buttons.
+    Link(str)
     StepPicture(i64)
     CloseViewer
     /// Nothing happened, but pending focus should be given.
@@ -63,6 +69,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
 fn page(s: State, p: look.Palette, mut v: ui.View<Msg>) {
     v.row("root", ui.Box.fill()) { mut v =>
         side.draw(s.side, p, mut v) { move m => Msg.Side(move m) }
+        if s.preview is .Some(pv) && s.covered(pv) { preview(s, pv, p, mut v); return }
         v.col("main", ui.Box.fill()) { mut v =>
             tabs(s, p, mut v)
             if !s.notice.is_empty() { notice(s.notice, p, mut v) }
@@ -82,6 +89,7 @@ fn page(s: State, p: look.Palette, mut v: ui.View<Msg>) {
                 .Empty => blank("", "", p, mut v)
             }
         }
+        if s.preview is .Some(pv) { preview(s, pv, p, mut v) }
     }
 }
 
@@ -257,6 +265,9 @@ fn handle(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
             }
             if !s.finding() && s.searchable { find.unload(mut s.find); s.searchable = false }
         }
+        .WidenPreview => s.widen_preview()
+        .OpenLive => if s.preview is .Some(pv) && pv.at != "" { browse(mut s, "${site.SITE_URL}${pv.at}") }
+        .Link(url) => s.open_link(url, mut cmds)
         .StepPicture(by) => s.step_picture(by)
         .CloseViewer => { s.close_viewer(); s.refocus = true }
         .Settle => {}

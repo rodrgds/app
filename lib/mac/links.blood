@@ -1,0 +1,32 @@
+namespace mac
+
+/// Links that opened the app, waiting to be read. macOS hands each one to an object and a method
+/// of our choice, and a plain list with `addObject:` is all that takes.
+pub linear struct Links { priv raw: Obj }
+
+/// Start before the window opens, so the link that launched the app isn't missed.
+pub fn Links.listen() -> Option<Links> needs { Sys, objc.Runtime } {
+    if !(std.os.target() is .MacOs) { return .None }
+    let raw = pooled() {
+        let list = Sys.init(Sys.alloc(Sys.list_class()))
+        // 'GURL' is both the event's class and its id.
+        Sys.listen(Sys.events(Sys.events_class()), list, objc.Runtime.sel_register(std.ffi.cstr_static("addObject:")), 0x4755524C, 0x4755524C)
+        list
+    }
+    .Some(Links { raw })
+}
+
+/// The oldest link not read yet.
+pub fn Links.next(l: Links) -> Option<str> needs { Sys, objc.Runtime } {
+    pooled() {
+        let event = Sys.first(l.raw)?
+        let found: Option<str> = .None
+        // '----' is the event's main value.
+        if Sys.param(event, 0x2D2D2D2D) is .Some(value) && Sys.value(value) is .Some(text) && Sys.utf8(text) is .Some(c) { found = .Some(c.to_str() ?? "") }
+        Sys.drop_at(l.raw, 0)
+        found
+    }
+}
+
+/// The list stays registered with the system, so it is never freed.
+pub fn Links.close(move l: Links) { let Links { raw } = move l; let _ = raw }
