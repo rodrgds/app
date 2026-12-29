@@ -74,16 +74,13 @@ pub fn draft(input: New) -> Option<Draft> {
     let name = if title == "" { "" } else { scalar(title) }
     let text = "---\n"
     if k != .Page { text.push("slug: ${scalar(slug)}\n") }
-    let body = ""
     match k {
         .Post => {
             text.push("title: $name\ndescription: \npublishedAt: ${day[..10]}\ntags: []\n")
-            body = "Write the post here.\n"
         }
         .CV => {
             let category = if choices(k).contains(variant) { variant.clone() } else { "experience" }
             text.push("kind: $category\nname: $name\ntagline: \nstartDate: ${day[..7]}\nendDate: \ntags: []\nbullets: []\n")
-            body = "What it is, what you did, and what came of it.\n"
         }
         .Fave => {
             let category = if variant == "" { "movies" } else { scalar(variant) }
@@ -101,6 +98,6 @@ pub fn draft(input: New) -> Option<Draft> {
     }
     // A blank value has no space after its colon, so filling it in leaves none behind.
     text = text.replace(": \n", ":\n")
-    text.push("---\n\n$body")
+    text.push("---\n\n")
     .Some(Draft { path: "site/$id/$slug.md", text: move text })
 }

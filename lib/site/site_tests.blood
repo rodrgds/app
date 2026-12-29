@@ -148,6 +148,8 @@ test "Every collection starts as a valid draft" {
     for place in ["posts", "cv", "cv-skills", "uses", "faves", "socials", "pages"] {
         let .Some(d) = draft(New { place: place.clone(), title: "Day: one", day: "2026-03-15" }) else { assert false; return }
         assert check(d.path, d.text).is_empty()
+        // Nothing that could be published by mistake.
+        assert d.text.ends_with("\n---\n\n")
     }
 }
 
@@ -195,4 +197,20 @@ test "A page without properties has none in its header, and one with a value nob
     let .Some(ed) = s.editor else { assert false; return }
     let shown = (ed.fields.fields.filter { f => !f.more }).map { f => f.key.clone() }
     assert shown.contains("grade") && shown.contains("odd") && !shown.contains("slug") && !shown.contains("bullets")
+}
+
+test "Posts go by date alone, newest first, and a draft without one by the day it was saved" {
+    let s = new()
+    let files = [file("site/posts/old.md"), file("site/posts/new.md"), file("site/posts/undated.md"), file("site/posts/new.published.json")]
+    // The 1st of March 2026.
+    files[2].mtime_ms = 1772323200000
+    let _ = catalog(mut s, files)
+    let post = "---\ntitle: New\nslug: new\npublishedAt: 2026-03-15\n---\nText\n"
+    put(mut s, "site/posts/new.published.json", snapshot(post, std.time.Timestamp { ns: 0 }))
+    put(mut s, "site/posts/new.md", post)
+    put(mut s, "site/posts/old.md", "---\ntitle: Old\nslug: old\npublishedAt: 2026-01-02\n---\n")
+    put(mut s, "site/posts/undated.md", "---\ntitle: Undated\nslug: undated\n---\n")
+    show(mut s, "posts")
+    assert s.order.map { i => s.entries[i].title.clone() } == ["New", "Undated", "Old"]
+    assert s.entries[s.order[0]].status == .Published
 }

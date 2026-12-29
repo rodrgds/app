@@ -51,13 +51,9 @@ pub enum Msg {
 }
 
 priv fn compare(a: Entry, b: Entry) -> std.Ordering {
-    if a.kind == .Post {
-        if a.status == .Draft && b.status != .Draft { return .Less }
-        if b.status == .Draft && a.status != .Draft { return .Greater }
-    }
     if a.rank != b.rank { return if a.rank < b.rank { .Less } else { .Greater } }
     if a.kind == .Social && a.primary != b.primary { return if a.primary { .Less } else { .Greater } }
-    if (a.kind is .Post | .CV) && a.date != b.date { return std.text.cmp(b.date, a.date) }
+    if (a.kind is .Post | .CV) && a.newest != b.newest { return std.text.cmp(b.newest, a.newest) }
     if a.order != b.order { return if a.order < b.order { .Less } else { .Greater } }
     std.text.cmp(a.path, b.path)
 }
@@ -176,6 +172,9 @@ pub fn again(mut s: State) {
     s.editor = .None
     list(mut s)
 }
+
+/// How many entries the page lists.
+pub fn count(s: State) -> u64 { s.order.len() }
 
 priv fn visible(s: State) -> ui.ListAt {
     if s.rows.is_empty() { return ui.ListAt.none() }

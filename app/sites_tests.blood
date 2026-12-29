@@ -50,3 +50,27 @@ test "a pending write to a closed post cannot adopt a newer disk version" {
         assert vault.read(s.root, path)?.text == "newer"
     }
 }
+
+test "Posts lists its entries after a post was opened first, and after one was published" {
+    provide { std.sys.Host, ui.WindowHost, Chooser.Nothing } {
+        let t = std.r#test.TempDir.with_prefix("posts")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let s = fixture(t.path())?
+        let _ = vault.create(s.root, "site/posts/one.md", "---\nslug: one\ntitle: One\npublishedAt: 2026-03-16\n---\nBody")?
+        let _ = vault.create(s.root, "site/posts/two.md", "---\nslug: two\ntitle: Two\npublishedAt: 2026-03-17\n---\nBody")?
+        s.refresh()
+        s.show(.Note("site/posts/one.md"), false)
+        s.show(.View("posts"), false)
+        assert site.count(s.site) == 2
+        s.show(.Note("site/posts/one.md"), false)
+        let cmds = ui.Cmds.new<Msg>()
+        s.on_site(.Edit(.Ask(.Publish)), mut cmds)
+        s.on_site(.Edit(.Confirm), mut cmds)
+        s.show(.View("posts"), false)
+        assert site.count(s.site) == 2
+        // Files that come while the page is on screen.
+        let _ = vault.create(s.root, "site/posts/three.md", "---\nslug: three\ntitle: Three\n---\nBody")?
+        s.sync(["site/posts/three.md"])
+        assert site.count(s.site) == 3
+    }
+}

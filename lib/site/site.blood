@@ -51,6 +51,9 @@ pub struct Entry {
     pub detail: str = ""
     pub date: str = ""
     priv date_label: str = ""
+    /// What it is sorted by: its date, or the day a post without one was last saved.
+    priv newest: str = ""
+    priv saved: str = ""
     pub group: str = ""
     pub picture: str = ""
     pub url: str = ""
@@ -137,7 +140,7 @@ priv fn catalog(mut s: State, entries: [vault.Entry]) -> Vec<str> {
         let exists = s.files.contains(snap)
         if exists { paths.push(move snap) }
         s.paths.insert(file.path.clone(), s.entries.len())
-        s.entries.push(Entry { path: file.path.clone(), kind: k, title: file.name.clone(), exists })
+        s.entries.push(Entry { path: file.path.clone(), kind: k, title: file.name.clone(), exists, saved: day_of(file.mtime_ms) })
     }
     for item in s.entries { if !item.board { paths.push(item.path.clone()) } }
     paths
@@ -187,6 +190,8 @@ priv fn summarize(s: State, i: u64, spec: Schema, f: Form, text: str) -> Entry {
         warn(mut e, "publish", f.lines.get("publish") ?? 0, "Legacy publishing is on. Edits may already be live.")
     }
     e.date_label = short_date(e.date)
+    e.saved = prev.saved.clone()
+    e.newest = if e.date == "" && e.kind == .Post { prev.saved.clone() } else { e.date.clone() }
     e.primary = value(f, "primary") == "true"
     e.hidden = value(f, "hidden") == "true" || value(f, "unlisted") == "true"
     e.rating = value(f, "rating")
@@ -241,6 +246,11 @@ pub fn put(mut s: State, path: str, text: str) {
 }
 
 pub fn new() -> State { State {} }
+
+priv fn day_of(ms: i64) -> str {
+    let first = std.time.Date { year: 1970, month: 1, day: 1 }
+    std.time.format_date(std.time.add_days(first, ms / 86_400_000))
+}
 
 priv fn short_date(raw: str) -> str {
     let month = raw.len() == 7
