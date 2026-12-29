@@ -1,0 +1,96 @@
+namespace canvas
+
+/// The first view should give a way into a sprawling board. Cmd+0 and the
+/// fit button always show its entire extent, including distant outliers.
+fn State.overview(mut s: State) {
+    s.fit(false)
+    if s.zoom >= 0.235 || s.nodes.len() < 3 { return }
+    let zoom: f32 = 0.255
+    let w = s.width / zoom
+    let h = s.height / zoom
+    let best: u64 = 0
+    let step = std.num.max(1, s.nodes.len()/48)
+    let i: u64 = 0
+    while i < s.nodes.len() {
+        let c = center(s.nodes[i].box)
+        let area = ui.Rect.new(c.x-w*0.46, c.y-h*0.46, w*0.92, h*0.92)
+        let score: u64 = 0
+        for n in s.nodes {
+            let at = center(n.box)
+            if at.x >= area.x && at.y >= area.y && at.x <= area.right() && at.y <= area.bottom() {
+                score += if n.kind == "text" { 2 } else { 1 }
+            }
+        }
+        if score > best {
+            best = score
+            s.zoom = zoom
+            s.left = s.width*0.5 - c.x*zoom
+            s.top = s.height*0.5 - c.y*zoom
+        }
+        i += step
+    }
+}
+
+fn caption(n: Node) -> str {
+    if n.kind == "link" { return if n.title.is_empty() { host_name(n.body) } else { n.title.clone() } }
+    if n.kind == "file" { return std.path.file_name(n.body) ?? n.body.clone() }
+    let first = ""
+    let i: u64 = 0
+    while i < n.body.len() {
+        let end = n.body.find_from("\n", i) ?? n.body.len()
+        let t = n.body[i..end].trim_view()
+        let heading = t.starts_with("#") && t.contains(" ")
+        if !t.is_empty() && (first.is_empty() || heading) {
+            first = t[0..t.floor_char_boundary(std.num.min(t.len(), 180))].clone()
+            if heading { break }
+        }
+        i = end+1
+    }
+    let l = mark.Line {}
+    let _ = mark.line(first, .Body, mut l)
+    let title = ""
+    for g in l.spans {
+        if (g.flags & (mark.SYNTAX | mark.HIDDEN)) == 0 { title.push(first[g.start.to_u64()..g.end.to_u64()]) }
+    }
+    title.trim()
+}
+
+/// Use a few stable screen-width bands so zooming doesn't reshape every title.
+fn Node.summarize(mut n: Node, w: f32, h: f32, mut work: u64) -> bool needs { look.Metrics } {
+    if n.kind == "group" || w < 40.0 || h < 17.0 || picture(n) { return true }
+    let band = std.f32.floor((w-10.0)/10.0)*10.0
+    let rows: u64 = if h >= 40.0 { 2 } else { 1 }
+    if n.band == band && n.rows == rows { return true }
+    if work >= 48 { return false }
+    if n.band == 0.0 { n.caption = caption(n) }
+    n.band = band
+    n.rows = rows
+    n.summary = look.wrap(n.caption, 11.0, 0, band, rows)
+    work += 2
+    true
+}
+
+/// Replace a thumbnail, return its texture and any cold textures for the app to release.
+pub fn State.put_image(mut s: State, move im: Image) -> Vec<ui.ImageId> {
+    let ids: Vec<ui.ImageId> = []
+    let held: f32 = 0.0
+    let i = s.images.len()
+    while i > 0 {
+        i -= 1
+        if s.images[i].target == im.target {
+            let old = s.images.remove(i) ?? continue
+            if old.id != im.id && old.id.raw != 0 { ids.push(old.id) }
+        } else { held += s.images[i].w * s.images[i].h }
+    }
+    let ready = Image { room: s.picture_room(im.target), target: im.target.clone(), id: im.id, w: im.w, h: im.h }
+    held += ready.w * ready.h
+    i = 0
+    while held > 1800000.0 && i < s.images.len() {
+        if s.picture_room(s.images[i].target) > 0.0 { i += 1; continue }
+        let old = s.images.remove(i) ?? break
+        held -= old.w * old.h
+        if old.id.raw != 0 { ids.push(old.id) }
+    }
+    s.images.push(move ready)
+    ids
+}

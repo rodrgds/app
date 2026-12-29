@@ -1,16 +1,30 @@
 namespace canvas
 
 fn State.insert(mut s: State, value: str, mut out: Vec<Action>) {
-    let .Some(i) = s.editing else { return }
     let a = std.num.min(s.caret, s.anchor)
     let b = std.num.max(s.caret, s.anchor)
     if a == b && value.is_empty() { return }
+    if s.labeling is .Some(j) {
+        let v = value.replace("\n", " ").replace("\r", "")
+        let t = "${s.edges[j].label[0..a]}$v${s.edges[j].label[b..s.edges[j].label.len()]}"
+        if !s.typing { s.checkpoint(); s.typing = true }
+        let raw = patch(s.edges[j].raw, "label", if t.is_empty() { "" } else { std.json.encode(t) })
+        s.edges[j].raw = move raw
+        s.edges[j].label = move t
+        s.edges[j].label_width = -1.0
+        s.caret = a + v.len()
+        s.anchor = s.caret
+        out.push(.Changed)
+        return
+    }
+    let .Some(i) = s.editing else { return }
     let body = "${s.nodes[i].body[0..a]}$value${s.nodes[i].body[b..s.nodes[i].body.len()]}"
     if !s.typing { s.checkpoint(); s.typing = true }
     let raw = patch(s.nodes[i].raw, body_key(s.nodes[i].kind), std.json.encode(body))
     s.nodes[i].raw = move raw
     s.nodes[i].body = move body
     s.nodes[i].layout.width = -1.0
+    s.nodes[i].band = 0.0
     s.caret = a + value.len()
     s.anchor = s.caret
     out.push(.Changed)
@@ -60,6 +74,38 @@ fn State.edit_key(mut s: State, i: u64, key: ui.KeyIn, mods: ui.Mods, mut out: V
     }
 }
 
+fn State.begin_label(mut s: State, i: u64) {
+    s.finish()
+    s.labeling = .Some(i)
+    s.anchor = 0
+    s.caret = s.edges[i].label.len()
+}
+
+fn State.label_key(mut s: State, i: u64, key: ui.KeyIn, mut out: Vec<Action>) {
+    match key {
+        .Enter | .Tab => s.finish()
+        .Backspace | .Delete => {
+            if s.anchor == s.caret { s.anchor = step(s.edges[i].label, s.caret, key is .Delete) }
+            s.insert("", mut out)
+        }
+        .Space => s.insert(" ", mut out)
+        .Left | .Right | .Home | .End => {
+            s.caret = if key is .Home { 0 } else if key is .End { s.edges[i].label.len() }
+                else { step(s.edges[i].label, s.caret, key is .Right) }
+            s.anchor = s.caret
+            s.typing = false
+        }
+        .Char { ch } => {
+            if ch == 'a' { s.begin_label(i) }
+            if (ch == 'x' || ch == 'c') && s.anchor != s.caret {
+                out.push(.Copy(s.edges[i].label.clone()))
+                if ch == 'x' { s.insert("", mut out) }
+            }
+        }
+        _ => {}
+    }
+}
+
 fn State.nudge(mut s: State, key: ui.KeyIn, shift: bool, mut out: Vec<Action>) {
     let amount: f32 = if shift { 20.0 } else { 1.0 }
     let dx = if key is .Right { amount } else if key is .Left { -amount } else { 0.0 }
@@ -73,11 +119,11 @@ fn State.nudge(mut s: State, key: ui.KeyIn, shift: bool, mut out: Vec<Action>) {
 fn State.press(mut s: State, key: ui.KeyIn, mods: ui.Mods, mut out: Vec<Action>) {
     if key is .Escape {
         s.up(true, mut out)
-        if s.editing.is_some() { s.finish() } else { s.clear_selection() }
+        if s.editing.is_some() || s.labeling.is_some() { s.finish() } else { s.clear_selection() }
         return
     }
     if !(s.drag is .Idle) { return }
-    if key is .Space && s.editing.is_none() { s.space = true; return }
+    if key is .Space && s.editing.is_none() && s.labeling.is_none() { s.space = true; return }
     if key is .Char { ch } && (mods.cmd || mods.ctrl) {
         let p = ui.canvas.Pt.new(s.width * 0.5, s.height * 0.5)
         if ch == '0' { s.fit(false); return }
@@ -87,7 +133,7 @@ fn State.press(mut s: State, key: ui.KeyIn, mods: ui.Mods, mut out: Vec<Action>)
         if s.read_only { return }
         if ch == 'z' { s.restore(mods.shift, mut out); return }
         if ch == 'v' { out.push(.Paste); return }
-        if s.editing.is_none() {
+        if s.editing.is_none() && s.labeling.is_none() {
             if ch == 'g' { s.group(mut out); return }
             if ch == 'a' { for n in mut s.nodes { n.selected = true } }
             if ch == 'd' || ch == 'c' || ch == 'x' {
@@ -100,11 +146,13 @@ fn State.press(mut s: State, key: ui.KeyIn, mods: ui.Mods, mut out: Vec<Action>)
         }
     }
     if s.read_only { return }
+    if s.labeling is .Some(i) { s.label_key(i, key, mut out); return }
     if s.editing is .Some(i) { s.edit_key(i, key, mods, mut out); return }
     match key {
         .Delete | .Backspace => s.remove_selected(mut out)
         .Left | .Right | .Up | .Down => s.nudge(key, mods.shift, mut out)
         .Enter => {
+            for i in 0..s.edges.len() { if s.edges[i].selected { s.begin_label(i); return } }
             for i in 0..s.nodes.len() {
                 if !s.nodes[i].selected { continue }
                 if s.nodes[i].kind == "text" || s.nodes[i].kind == "group" {
@@ -142,7 +190,7 @@ fn State.input(mut s: State, move ev: ui.InputEvent, mut out: Vec<Action>) needs
         .Key { key, .. } => s.press(key, ev.mods, mut out)
         .KeyUp { key: .Space } => s.space = false
         .Text { text } => if !s.read_only {
-            if s.editing.is_some() { s.insert(text, mut out) }
+            if s.editing.is_some() || s.labeling.is_some() { s.insert(text, mut out) }
             else if text == "0" { s.tint("", mut out) }
             else if text.len() == 1 && text.byte(0) >= '1' && text.byte(0) <= '6' { s.tint(text, mut out) }
         }
@@ -153,10 +201,10 @@ fn State.input(mut s: State, move ev: ui.InputEvent, mut out: Vec<Action>) needs
 pub fn on(mut s: State, move msg: Msg, mut out: Vec<Action>) needs { look.Metrics } {
     let mid = ui.canvas.Pt.new(s.width * 0.5, s.height * 0.5)
     let at = s.world(mid)
-    if s.read_only && s.editing.is_some() { s.finish() }
+    if s.read_only && (s.editing.is_some() || s.labeling.is_some()) { s.finish() }
     match move msg {
         .Input { event, id } => { s.focus = id; s.input(move event, mut out) }
-        .Fit => s.fit(false)
+        .Fit => s.overview()
         .ZoomSelection => s.fit(true)
         .Zoom(z) => s.scale_at(mid, z)
         _ if s.read_only || !(s.drag is .Idle) => return
@@ -168,7 +216,7 @@ pub fn on(mut s: State, move msg: Msg, mut out: Vec<Action>) needs { look.Metric
         .Add { kind, body } => s.create(at, kind, body, mut out)
         .Connection { label, from_end, to_end } => s.connection(label, from_end, to_end, mut out)
         .Paste(value) => {
-            if s.editing.is_some() { s.insert(value, mut out) }
+            if s.editing.is_some() || s.labeling.is_some() { s.insert(value, mut out) }
             else if !s.paste_cards(value, mut out) {
                 let link = value.starts_with("https://") || value.starts_with("http://")
                 s.create(at, if link { "link" } else { "text" }, value, mut out)

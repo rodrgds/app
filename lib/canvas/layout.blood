@@ -1,7 +1,7 @@
 /// Card layout stays in document coordinates. A zoom only changes the transform.
 namespace canvas
 
-pub struct Image { pub target: str, pub id: ui.ImageId, pub w: f32, pub h: f32 }
+pub struct Image { pub target: str, pub id: ui.ImageId, pub w: f32, pub h: f32, pub room: f32 = 0.0 }
 
 const DETAIL: f32 = 0.32
 const PAD: f32 = 14.0
@@ -118,7 +118,7 @@ fn Layout.lines(mut l: Layout, t: str, mut work: u64) needs { look.Metrics } {
         } else {
             let stop = if end > start && t.byte(end-1) == '\r' { end-1 } else { end }
             l.state = mark.line(t[start..stop], l.state, mut m)
-            work += 1 + m.spans.len() + (stop-start)/24
+            work += 1 + m.spans.len()/3 + (stop-start)/18
             l.line(t[start..stop], m, start)
         }
         start = end + 1
@@ -187,13 +187,14 @@ fn Layout.offset(l: Layout, x: f32, y: f32) -> u64 {
 pub fn State.picture_room(s: State, target: str) -> f32 {
     let w: f32 = 0.0
     for i in s.visible {
-        if s.nodes[i].body == target { w = std.num.max(w, s.nodes[i].box.w * s.zoom) }
+        if s.nodes[i].kind == "file" && s.nodes[i].body == target { w = std.num.max(w, s.nodes[i].box.w * s.zoom) }
     }
-    w
+    std.num.min(w, if s.zoom < DETAIL { 180.0 } else { 1440.0 })
 }
 
 fn State.image(s: State, target: str) -> Option<view Image> {
-    for im in s.images { if im.target == target { return .Some(im) } }
+    let i = s.images.len()
+    while i > 0 { i -= 1; if s.images[i].target == target { return .Some(s.images[i]) } }
     .None
 }
 
@@ -210,7 +211,16 @@ pub fn State.settle(mut s: State, width: f32, height: f32) needs { look.Metrics 
     s.routes.clear()
     for i in 0..s.edges.len() {
         let .Some(q) = s.route(s.edges[i]) else { continue }
-        if q.visible(width, height) { s.routes.push(Route { i, q }) }
+        if !q.visible(width, height) { continue }
+        s.routes.push(Route { i, q })
+        if s.zoom >= DETAIL && (s.labeling == .Some(i) || (s.edges[i].label_width < 0.0 && !s.edges[i].label.is_empty())) {
+            let len = s.edges[i].label.len()
+            let caret = if s.labeling == .Some(i) { std.num.min(s.caret, len) } else { len }
+            let xs: Vec<f32> = []
+            look.Metrics.offsets(s.edges[i].label, look.UI_PT, 0, [caret, len], mut xs)
+            s.edges[i].label_width = xs[1]
+            if s.labeling == .Some(i) { s.label_x = xs[0] }
+        }
     }
     s.visible.clear()
     s.wanted.clear()
@@ -219,13 +229,15 @@ pub fn State.settle(mut s: State, width: f32, height: f32) needs { look.Metrics 
     for i in 0..s.nodes.len() {
         if !intersects(clip, s.screen(s.nodes[i].box)) { continue }
         s.visible.push(i)
-        let raw = s.editing == .Some(i)
-        if s.zoom < DETAIL && !raw { continue }
         if s.nodes[i].kind == "file" {
             let path: view str = s.nodes[i].body
             if picture(s.nodes[i]) {
-                if s.image(path).is_none() && !s.wanted.contains(path) { s.wanted.push(path.to_owned()) }
-            } else if !s.previews.contains(path) && !s.wanted_notes.contains(path) { s.wanted_notes.push(path.to_owned()) }
+                let request = match s.image(path) {
+                    .None => true
+                    .Some(im) => im.id.raw != 0 && std.num.min(s.nodes[i].box.w*s.zoom, if s.zoom < DETAIL { 180.0 } else { 1440.0 }) > std.num.max(im.room, im.w)*1.75
+                }
+                if request && !s.wanted.contains(path) { s.wanted.push(path.to_owned()) }
+            } else if s.zoom >= DETAIL && !s.previews.contains(path) && !s.wanted_notes.contains(path) { s.wanted_notes.push(path.to_owned()) }
         }
     }
     s.prepare()
@@ -238,7 +250,11 @@ pub fn State.prepare(mut s: State) needs { look.Metrics } {
     let work: u64 = 0
     for i in s.visible {
         let raw = s.editing == .Some(i)
-        if s.zoom < DETAIL && !raw { continue }
+        if s.zoom < DETAIL && !raw {
+            let b = s.screen(s.nodes[i].box)
+            if !s.nodes[i].summarize(b.w, b.h, mut work) { s.pending = true }
+            continue
+        }
         let more = s.nodes[i].kind == "text" && s.nodes[i].layout.next <= s.nodes[i].body.len()
         if more || s.nodes[i].layout.width != s.nodes[i].box.w || s.nodes[i].layout.raw != raw {
             if work >= 48 && !raw { s.pending = true; continue }

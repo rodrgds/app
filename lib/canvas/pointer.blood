@@ -78,7 +78,7 @@ fn State.controls(mut s: State, p: ui.canvas.Pt, mut out: Vec<Action>) -> bool {
         return true
     }
     let x = p.x - (s.width * 0.5 - 112.0)
-    if !s.read_only && s.editing.is_none() && x >= 0.0 && x < 224.0 && p.y >= 16.0 && p.y < 56.0 && s.selected() {
+    if !s.read_only && s.editing.is_none() && s.labeling.is_none() && x >= 0.0 && x < 224.0 && p.y >= 16.0 && p.y < 56.0 && s.selected() {
         let k = (x / 32.0).to_u64()
         s.tint(if k == 0 { "" } else { "$k" }, mut out)
         return true
@@ -100,6 +100,19 @@ fn State.down(mut s: State, p: ui.canvas.Pt, button: ui.Button, clicks: u32, mod
     }
     s.finish()
     let cmd = mods.cmd || mods.ctrl
+    // A group is behind the wires crossing its interior.
+    if hit.is_none() || (hit is .Some(k) && s.nodes[k].kind == "group") {
+        for route in s.routes {
+            let i = route.i
+            let mid = route.q.point(0.5)
+            let label = !s.edges[i].label.is_empty() && (p.x-mid.x).abs() <= (s.edges[i].label_width*0.5+10.0)*s.zoom && (p.y-mid.y).abs() <= 13.0*s.zoom
+            if !label && !route.q.hit(p) { continue }
+            if !mods.shift { s.clear_selection() }
+            s.edges[i].selected = !s.edges[i].selected
+            if !s.read_only && clicks >= 2 { s.begin_label(i) }
+            return
+        }
+    }
     if hit is .Some(i) {
         let b = s.screen(s.nodes[i].box)
         let w = s.world(p)
@@ -132,13 +145,6 @@ fn State.down(mut s: State, p: ui.canvas.Pt, button: ui.Button, clicks: u32, mod
         return
     }
     if !mods.shift { s.clear_selection() }
-    for route in s.routes {
-        let i = route.i
-        if route.q.hit(p) {
-            s.edges[i].selected = !s.edges[i].selected
-            return
-        }
-    }
     if s.read_only { s.drag = .Pan { x: s.left, y: s.top } }
     else if clicks >= 2 { let at = s.world(p); s.create(at, "text", "", mut out) }
     else { s.drag = .Box(s.starts(true)) }

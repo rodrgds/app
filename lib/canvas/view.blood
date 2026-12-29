@@ -104,14 +104,21 @@ fn State.labels<M>(s: State, p: look.Palette, mut v: ui.View<M>) {
     if s.zoom < DETAIL { return }
     for route in s.routes {
         let e: view Edge = s.edges[route.i]
-        if e.label.is_empty() { continue }
+        let editing = s.labeling == .Some(route.i)
+        if e.label.is_empty() && !editing { continue }
         let q = route.q
         let at = q.point(0.5)
-        let w = (e.label.char_count().to_f32() * 8.0 + 16.0) * s.zoom
+        let w = std.num.max(32.0, e.label_width + 20.0) * s.zoom
         let b = ui.Rect.new(at.x - w * 0.5, at.y - 13.0 * s.zoom, w, 26.0 * s.zoom)
         if !intersects(b, ui.Rect.new(0.0, 0.0, s.width, s.height)) { continue }
-        fill(mut v, b, p.bg, 5.0)
-        write(mut v, e.label, b.inset_xy(6.0 * s.zoom, 0.0), color(e.color, p, p.text), look.UI_PT * s.zoom, 0)
+        let ink = if e.selected { p.accent } else { color(e.color, p, p.text) }
+        rect(mut v, b, p.bg, 5.0, if editing { 1.5 } else { 0.0 }, ink)
+        let inner = b.inset_xy(8.0*s.zoom, 0.0)
+        if editing {
+            if s.anchor != s.caret { fill(mut v, inner, p.highlight, 3.0) }
+            else { fill(mut v, ui.Rect.new(inner.x+s.label_x*s.zoom, inner.y+3.0*s.zoom, 1.5, 20.0*s.zoom), p.accent, 0.5) }
+        }
+        write(mut v, e.label, inner, ink, look.UI_PT * s.zoom, 0)
     }
 }
 
@@ -122,7 +129,7 @@ fn State.frame<M>(s: State, n: Node, b: ui.Rect, p: look.Palette, mut v: ui.View
     let stroke = if n.selected { 2.5 } else { std.num.clamp(s.zoom * 1.6, 1.0, 3.0) }
     let r = std.num.clamp(9.0 * s.zoom, 2.0, 22.0)
     let base = if group { p.bg } else if s.zoom < DETAIL { p.active } else { p.raised }
-    let tint: f32 = if group { 0.09 } else if n.color.is_empty() { 0.0 } else if s.zoom < DETAIL { 0.50 } else { 0.14 }
+    let tint: f32 = if group { 0.09 } else if n.color.is_empty() { 0.0 } else if s.zoom < DETAIL { 0.32 } else { 0.14 }
     let bg = ui.Color.over_srgb(base, ink, tint)
     rect(mut v, b, bg, r, stroke, line)
     if n.selected && !s.read_only && s.zoom >= DETAIL && s.editing.is_none() {
@@ -137,20 +144,23 @@ fn State.content<M>(s: State, i: u64, b: ui.Rect, p: look.Palette, mut v: ui.Vie
     let n: view Node = s.nodes[i]
     let raw = s.editing == .Some(i)
     let z = s.zoom
-    if !raw && z < DETAIL { return }
     if !raw && n.kind == "group" {
-        write(mut v, n.body, ui.Rect.new(b.x, b.y - 35.0*z, b.w, 32.0*z), color(n.color, p, p.text), 22.0*z, look.SERIF_BOLD)
+        let size = std.num.max(13.0, 22.0*z)
+        write(mut v, n.body, ui.Rect.new(b.x, b.y - size*1.6, std.num.max(b.w, 140.0), size*1.5), color(n.color, p, p.text), size, look.SERIF_BOLD)
         return
     }
-    if n.kind == "file" && s.image(n.body) is .Some(im) && im.w > 0.0 && im.h > 0.0 {
-        let k = std.num.min((b.w - 6.0) / im.w, (b.h - 6.0) / im.h)
-        if k <= 0.0 { return }
-        let pad = ui.Insets { left: b.x + (b.w - im.w * k) * 0.5, top: b.y + (b.h - im.h * k) * 0.5, right: 0.0, bottom: 0.0 }
-        v.col_ix(i, ui.Box { w: .Hug, h: .Hug, pad }) { mut v =>
-            v.image("picture", ui.Size { w: im.w * k, h: im.h * k }, im.id)
+    if !raw && z < DETAIL {
+        if b.w >= 40.0 && b.h >= 17.0 && !n.summary.is_empty() && n.band <= b.w-9.0 {
+            let top = std.num.max(3.0, b.y+std.num.min(4.0, (b.h-16.0)*0.5))
+            for line in n.summary {
+                if top+16.0 > b.bottom() { break }
+                write(mut v, line, ui.Rect.new(b.x+5.0, top, b.w-10.0, 16.0), p.text, 11.0, 0)
+                top += 14.0
+            }
         }
         return
     }
+    if n.kind == "file" && s.image(n.body) is .Some(im) && im.id.raw != 0 { return }
     let y = b.y - (if raw { s.scroll*z } else { 0.0 })
     if raw {
         let a = std.num.min(s.caret, s.anchor)
@@ -196,6 +206,21 @@ fn State.content<M>(s: State, i: u64, b: ui.Rect, p: look.Palette, mut v: ui.Vie
     }
 }
 
+// Children must follow every paint mark on their parent.
+fn State.picture<M>(s: State, i: u64, mut v: ui.View<M>) {
+    let n: view Node = s.nodes[i]
+    let b = s.screen(n.box)
+    if n.kind == "file" && s.image(n.body) is .Some(im) && im.id.raw != 0 && im.w > 0.0 && im.h > 0.0 {
+        let k = std.num.min((b.w - 6.0) / im.w, (b.h - 6.0) / im.h)
+        if k <= 0.0 { return }
+        let pad = ui.Insets { left: b.x + (b.w - im.w * k) * 0.5, top: b.y + (b.h - im.h * k) * 0.5, right: 0.0, bottom: 0.0 }
+        v.col_ix(i, ui.Box { w: .Hug, h: .Hug, pad }) { mut v =>
+            v.image("picture", ui.Size { w: im.w * k, h: im.h * k }, im.id)
+        }
+        return
+    }
+}
+
 fn State.toolbar<M>(s: State, p: look.Palette, mut v: ui.View<M>) {
     if s.drag is .Box(_) {
         rect(mut v, between(s.origin, s.pointer), p.accent.with_alpha(0.10), 2.0, 1.0, p.accent)
@@ -220,7 +245,7 @@ fn State.toolbar<M>(s: State, p: look.Palette, mut v: ui.View<M>) {
             if i == 3 { fill(mut v, ui.Rect.new(x-3.0, y-3.0, 6.0, 6.0), ink, 1.0) }
         }
     }
-    if s.read_only || s.editing.is_some() || !s.selected() { return }
+    if s.read_only || s.editing.is_some() || s.labeling.is_some() || !s.selected() { return }
     let start = s.width*0.5 - 112.0
     rect(mut v, ui.Rect.new(start, 16.0, 224.0, 40.0), p.raised, 10.0, 1.0, p.active)
     for k in 0..7 {
@@ -259,6 +284,7 @@ pub fn draw<M: std.Clone + std.Storable>(s: State, p: look.Palette, mut v: ui.Vi
                     if n.kind != "group" { s.frame(n, b, p, mut v) }
                     s.content(i, b, p, mut v)
                 }
+                for i in s.visible { if s.nodes[i].kind == "file" { s.picture(i, mut v) } }
             }
             v.stack("controls", ui.Box { h: .Fill }) { mut v => s.toolbar(p, mut v) }
         }
@@ -269,7 +295,7 @@ pub fn draw<M: std.Clone + std.Storable>(s: State, p: look.Palette, mut v: ui.Vi
             .Move => !(s.drag is .Idle)
             .Down { button, .. } => !(button is .Right)
             .Up { .. } | .Wheel { .. } | .Blur | .Cancel | .KeyUp { key: .Space } => true
-            .Key { key, .. } => accepts(key, event.mods, s.editing.is_some())
+            .Key { key, .. } => accepts(key, event.mods, s.editing.is_some() || s.labeling.is_some())
             .Text { .. } => !s.read_only
             _ => false
         }
