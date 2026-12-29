@@ -221,3 +221,39 @@ test "double clicking an edge keeps the entire new card in view at any zoom" {
         }
     }
 }
+
+test "toolbar and off-canvas paste find open space while hover positions pasted links" {
+    provide { look.Metrics.Fixed } {
+        let s = new("{}")?
+        let out: Vec<Action> = []
+        on(mut s, .Add { kind: "file", body: "note.md" }, mut out)
+        on(mut s, .Add { kind: "file", body: "other.md" }, mut out)
+        assert !intersects(s.nodes[0].box, s.nodes[1].box)
+        let scene = ui.Scene.open<Msg>(128, 1000.0, 720.0)
+        defer scene.close()
+        let sh = ui.FakeShell {}
+        let _ = scene.step_with(s, mut sh, ui.OutlineText {}, paint)
+        scene.input_with(mut s, .Move { x: 180.0, y: 170.0 }, paint, update)
+        on(mut s, .Paste("https://example.org"), mut out)
+        assert center(s.nodes[2].box) == ui.canvas.Pt.new(180.0, 170.0)
+        event(mut s, .Leave, 0.0, 0.0, mut out)
+        on(mut s, .Paste("https://elsewhere.org"), mut out)
+        for i in 0..3 { assert !intersects(s.nodes[i].box, s.nodes[3].box) }
+        assert encloses(ui.Rect.new(0.0, 0.0, s.width, s.height), s.screen(s.nodes[3].box))
+    }
+}
+
+test "pasting copied cards moves their bounds to the pointer without changing their spacing" {
+    provide { look.Metrics.Fixed } {
+        let s = new("{}")?
+        let out: Vec<Action> = []
+        s.left = 100.0
+        s.top = -40.0
+        s.zoom = 0.5
+        event(mut s, .Move, 550.0, 290.0, mut out)
+        on(mut s, .Paste(PAIR), mut out)
+        let restored = new(text(s))?
+        assert restored.nodes[0].box == ui.Rect.new(600.0, 600.0, 200.0, 120.0)
+        assert restored.nodes[1].box.x == 1000.0
+    }
+}

@@ -85,7 +85,7 @@ fn State.add_edge(mut s: State, move e: Edge) {
     s.edges.push(move e)
 }
 
-fn State.create(mut s: State, p: ui.canvas.Pt, kind: str, body: str, mut out: Vec<Action>) {
+fn State.create(mut s: State, p: Option<ui.canvas.Pt>, kind: str, body: str, mut out: Vec<Action>) {
     if !(kind == "text" || kind == "link" || kind == "file" || kind == "group") { return }
     let w: f32 = if kind == "group" { 600.0 } else { 320.0 }
     let h: f32 = if kind == "group" { 400.0 } else { 180.0 }
@@ -192,9 +192,18 @@ fn State.selection_text(s: State) -> str {
     "{\"nodes\":$nodes],\"edges\":$edges]}"
 }
 
-fn State.paste_cards(mut s: State, source: str, mut out: Vec<Action>) -> bool {
+fn State.paste_cards(mut s: State, source: str, clipboard: bool, mut out: Vec<Action>) -> bool {
     let board = new(source) ?? return false
     if board.nodes.is_empty() { return false }
+    let dx: f32 = 40.0
+    let dy: f32 = 40.0
+    if clipboard {
+        let bounds = board.nodes[0].box
+        for n in board.nodes { bounds = combined(bounds, n.box) }
+        let target = s.place(s.hover_point(), bounds.w, bounds.h)
+        dx = target.x - bounds.x
+        dy = target.y - bounds.y
+    }
     s.finish()
     s.checkpoint()
     s.clear_selection()
@@ -206,7 +215,7 @@ fn State.paste_cards(mut s: State, source: str, mut out: Vec<Action>) -> bool {
         n.id = move id
         n.raw = patch(n.raw, "id", std.json.encode(n.id))
         let box = n.box
-        n.box = box.offset(40.0, 40.0)
+        n.box = box.offset(dx, dy)
         n.store(box)
         n.selected = true
         n.gap = "\n\t\t"
@@ -231,12 +240,7 @@ fn State.group(mut s: State, mut out: Vec<Action>) {
     let list = s.starts(false)
     if list.is_empty() { return }
     let bounds = list[0].box
-    for item in list {
-        let b = item.box
-        let x = std.num.min(bounds.x, b.x)
-        let y = std.num.min(bounds.y, b.y)
-        bounds = ui.Rect.new(x, y, std.num.max(bounds.right(), b.right()) - x, std.num.max(bounds.bottom(), b.bottom()) - y)
-    }
+    for item in list { bounds = combined(bounds, item.box) }
     let box = ui.Rect.new(bounds.x - 40.0, bounds.y - 40.0, bounds.w + 80.0, bounds.h + 80.0)
     s.create_box(box, "group", "", mut out)
     let group = s.nodes.pop() ?? return

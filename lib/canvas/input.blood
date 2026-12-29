@@ -139,7 +139,7 @@ fn State.press(mut s: State, key: ui.KeyIn, mods: ui.Mods, mut out: Vec<Action>)
             if ch == 'd' || ch == 'c' || ch == 'x' {
                 let src = s.selection_text()
                 if src.is_empty() { return }
-                if ch == 'd' { let _ = s.paste_cards(src, mut out) }
+                if ch == 'd' { let _ = s.paste_cards(src, false, mut out) }
                 else { out.push(.Copy(move src)); if ch == 'x' { s.remove_selected(mut out) } }
             }
             return
@@ -200,10 +200,20 @@ fn State.input(mut s: State, move ev: ui.InputEvent, mut out: Vec<Action>) needs
 
 pub fn on(mut s: State, move msg: Msg, mut out: Vec<Action>) needs { look.Metrics } {
     let mid = ui.canvas.Pt.new(s.width * 0.5, s.height * 0.5)
-    let at = s.world(mid)
     if s.read_only && (s.editing.is_some() || s.labeling.is_some()) { s.finish() }
     match move msg {
-        .Input { event, id } => { s.focus = id; s.input(move event, mut out) }
+        .Input { event, id } => {
+            s.focus = id
+            if event.kind is .Leave { s.over = false; return }
+            if event.kind is .Down { .. } | .Up { .. } | .Move | .Wheel { .. } {
+                s.over = event.x >= 0.0 && event.x < s.width && event.y >= 0.0 && event.y < s.height
+                if s.drag is .Idle {
+                    s.pointer = ui.canvas.Pt.new(event.x, event.y)
+                    if event.kind is .Move { return }
+                }
+            }
+            s.input(move event, mut out)
+        }
         .Fit => s.overview()
         .ZoomSelection => s.fit(true)
         .Zoom(z) => s.scale_at(mid, z)
@@ -212,14 +222,14 @@ pub fn on(mut s: State, move msg: Msg, mut out: Vec<Action>) needs { look.Metric
         .Delete => s.remove_selected(mut out)
         .Undo => s.restore(false, mut out)
         .Redo => s.restore(true, mut out)
-        .Duplicate => { let source = s.selection_text(); let _ = s.paste_cards(source, mut out) }
-        .Add { kind, body } => s.create(at, kind, body, mut out)
+        .Duplicate => { let source = s.selection_text(); let _ = s.paste_cards(source, false, mut out) }
+        .Add { kind, body } => s.create(.None, kind, body, mut out)
         .Connection { label, from_end, to_end } => s.connection(label, from_end, to_end, mut out)
         .Paste(value) => {
             if s.editing.is_some() || s.labeling.is_some() { s.insert(value, mut out) }
-            else if !s.paste_cards(value, mut out) {
+            else if !s.paste_cards(value, true, mut out) {
                 let link = value.starts_with("https://") || value.starts_with("http://")
-                s.create(at, if link { "link" } else { "text" }, value, mut out)
+                s.create(s.hover_point(), if link { "link" } else { "text" }, value, mut out)
             }
         }
     }

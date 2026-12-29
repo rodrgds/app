@@ -176,13 +176,13 @@ fn State.down(mut s: State, p: ui.canvas.Pt, button: ui.Button, clicks: u32, mod
             s.edit_at(i, p, false)
             return
         }
-        if mods.opt { let contents = s.selection_text(); let _ = s.paste_cards(contents, mut out) }
+        if mods.opt { let contents = s.selection_text(); let _ = s.paste_cards(contents, false, mut out) }
         s.drag = .Move(s.starts(false))
         return
     }
     if !mods.shift { s.clear_selection() }
     if s.read_only { s.drag = .Pan { x: s.left, y: s.top } }
-    else if clicks >= 2 { let at = s.world(p); s.create(at, "text", "", mut out) }
+    else if clicks >= 2 { s.create(.Some(p), "text", "", mut out) }
     else { s.drag = .Box(s.starts(true)) }
 }
 

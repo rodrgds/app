@@ -47,9 +47,7 @@ fn State.fit(mut s: State, selection: bool) {
         if selection && !n.selected { continue }
         let b = n.box
         if !any { bounds = b; any = true; continue }
-        let x = std.num.min(bounds.x, b.x)
-        let y = std.num.min(bounds.y, b.y)
-        bounds = ui.Rect.new(x, y, std.num.max(bounds.right(), b.right()) - x, std.num.max(bounds.bottom(), b.bottom()) - y)
+        bounds = combined(bounds, b)
     }
     if !any && selection { return }
     let z = std.num.min((s.width - 96.0) / std.num.max(1.0, bounds.w), (s.height - 96.0) / std.num.max(1.0, bounds.h))
@@ -153,15 +151,60 @@ fn State.at(s: State, p: ui.canvas.Pt, margin: f32) -> Option<u64> {
     .None
 }
 
+fn combined(a: ui.Rect, b: ui.Rect) -> ui.Rect {
+    let x = std.num.min(a.x, b.x)
+    let y = std.num.min(a.y, b.y)
+    ui.Rect.new(x, y, std.num.max(a.right(), b.right()) - x, std.num.max(a.bottom(), b.bottom()) - y)
+}
+
+fn State.hover_point(s: State) -> Option<ui.canvas.Pt> {
+    if s.over { .Some(s.pointer) } else { .None }
+}
+
+/// Search outward from the middle, jumping past each obstruction. Prefer
+/// places already in view. On a full board pan just enough to reveal the new card.
+fn State.vacant(mut s: State, box: ui.Rect, lo: ui.canvas.Pt, hi: ui.canvas.Pt) -> ui.Rect {
+    let best = box
+    let cost: f32 = 1.0e30
+    for side in 0..4 {
+        let b = box
+        for _ in 0..=s.nodes.len() {
+            let hit: Option<ui.Rect> = for n in s.nodes {
+                if n.kind == "group" && encloses(n.box, b) { continue }
+                if intersects(n.box, b) { break .Some(n.box) }
+            } else { .None }
+            let .Some(n) = hit else {
+                if b == box { return box }
+                let outside = b.x < lo.x || b.y < lo.y || b.right() > hi.x || b.bottom() > hi.y
+                let score = (b.x-box.x).abs() + (b.y-box.y).abs() + (if outside { hi.x-lo.x + hi.y-lo.y } else { 0.0 })
+                if score < cost { best = b; cost = score }
+                break
+            }
+            match side {
+                0 => b.y = n.bottom() + 20.0
+                1 => b.x = n.right() + 20.0
+                2 => b.y = n.y - b.h - 20.0
+                _ => b.x = n.x - b.w - 20.0
+            }
+        }
+    }
+    s.left += (std.num.max(0.0, lo.x-best.x) - std.num.max(0.0, best.right()-hi.x)) * s.zoom
+    s.top += (std.num.max(0.0, lo.y-best.y) - std.num.max(0.0, best.bottom()-hi.y)) * s.zoom
+    best
+}
+
 /// Only zoom out if even a centered card would not fit. Clamp after snapping,
 /// in whole canvas units so saving and reopening keep the same bounds.
-fn State.place(mut s: State, p: ui.canvas.Pt, w: f32, h: f32) -> ui.Rect {
+fn State.place(mut s: State, point: Option<ui.canvas.Pt>, w: f32, h: f32) -> ui.Rect {
+    let at = point ?? ui.canvas.Pt.new(s.width*0.5, (s.height-s.foot)*0.5)
+    let p = s.world(at)
     let bottom = s.height - s.foot
     let fit = std.num.min((s.width - 24.0) / w, (bottom - 24.0) / h)
-    if s.zoom > fit { s.scale_at(ui.canvas.Pt.new(s.left + p.x*s.zoom, s.top + p.y*s.zoom), fit) }
+    if s.zoom > fit { s.scale_at(at, fit) }
     let lo = s.world(ui.canvas.Pt.new(6.0, 6.0))
     let hi = s.world(ui.canvas.Pt.new(s.width - 6.0, bottom - 6.0))
     let x = std.num.clamp(snap(p.x - w*0.5, false), std.f32.ceil(lo.x), std.f32.floor(hi.x - w))
     let y = std.num.clamp(snap(p.y - h*0.5, false), std.f32.ceil(lo.y), std.f32.floor(hi.y - h))
-    ui.Rect.new(x, y, w, h)
+    let box = ui.Rect.new(x, y, w, h)
+    if point.is_some() { box } else { s.vacant(box, lo, hi) }
 }

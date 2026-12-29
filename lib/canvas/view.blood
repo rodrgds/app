@@ -294,7 +294,7 @@ pub fn draw<M: std.Clone + std.Storable>(s: State, p: look.Palette, mut v: ui.Vi
     let id = v.last_id()
     v.on_input { move event =>
         let take = match event.kind {
-            .Move => !(s.drag is .Idle)
+            .Move | .Leave => true
             .Down { button, .. } => !(button is .Right)
             .Up { .. } | .Wheel { .. } | .Blur | .Cancel | .KeyUp { key: .Space } => true
             .Key { key, .. } => accepts(key, event.mods, s.editing.is_some() || s.labeling.is_some())

@@ -64,6 +64,7 @@ pub struct State {
     scroll: f32 = 0.0
     drag: Drag = .Idle
     origin: ui.canvas.Pt = ui.canvas.Pt.new(0.0, 0.0)
+    over: bool = false
     pointer: ui.canvas.Pt = ui.canvas.Pt.new(0.0, 0.0)
     space: bool = false
     editing: Option<u64> = .None
