@@ -103,12 +103,17 @@ test "goal toggles preserve CRLF and reject a stale duplicate line" {
         let root = temp.path()
         std.sys.Fs.make_dir_all("$root/quarters")?
         let file = "$root/quarters/2026-Q4.md"
-        let raw = "# Plan\r\n- [ ] Next\r\n- [ ] Next\r\n"
+        let body = ""
+        for _ in 0..1024 { body.push("journal ") }
+        let raw = "# Plan $body\r\n- [ ] Next\r\n- [ ] Next\r\n"
         std.sys.write_text(file, raw)?
         let s = load(root, "2026-12-27")?
-        let change = Change.ToggleGoal(s.goals[1].clone())
+        let start = std.perf.heap_bytes()
+        let goals = goals_for(s, "2026-Q4")
+        assert std.perf.heap_bytes() - start < body.len()
+        let change = Change.ToggleGoal(goals[1].clone())
         apply(root, "2026-12-27", change)?
-        assert std.sys.Fs.read_text(file)? == "# Plan\r\n- [ ] Next\r\n- [x] Next\r\n"
+        assert std.sys.Fs.read_text(file)? == "# Plan $body\r\n- [ ] Next\r\n- [x] Next\r\n"
         assert (try apply(root, "2026-12-27", change)) is .Err(.Changed(_))
     }
 }

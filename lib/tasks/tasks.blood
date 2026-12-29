@@ -50,8 +50,8 @@ pub struct Task {
 }
 
 pub struct Goal {
-    /// Original quarter note for stale-toggle detection.
-    pub source: str = ""
+    /// Content identity of the quarter note when this goal was read.
+    pub source: Option<vault.Version> = .None
     pub quarter: str
     pub text: str
     pub done: bool

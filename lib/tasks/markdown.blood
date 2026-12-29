@@ -163,14 +163,14 @@ priv fn line_key(path: str, text: str) -> str {
     "note-${base36(n.to_u64())}"
 }
 
-priv fn read_goals(mut s: Store, path: str, text: str) {
+priv fn read_goals(mut s: Store, path: str, doc: vault.Document) {
     let scan = Scan {}
-    let lines = text.split("\n")
+    let lines = doc.text.lines_views()
     for i in 0..lines.len() {
         let line = lines[i].trim_start_view()
         if visible(mut scan, lines[i], i, true) && lines[i].len() - line.len() <= 3 && check_line(line) {
             s.goals.push(Goal {
-                source: text.clone(), quarter: path[9..16].clone(), source_path: path.clone(), line: i,
+                source: .Some(doc.version), quarter: path[9..16].clone(), source_path: path.clone(), line: i,
                 text: line[5..].trim(), done: line.byte(3) != ' '
             })
         }

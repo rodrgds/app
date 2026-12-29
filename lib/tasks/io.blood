@@ -26,7 +26,11 @@ priv fn write_file(root: str, path: str, before: Option<str>, after: str) needs 
     }
     let doc = read_document(root, path)? ?? fail .Changed(path.clone())
     if doc.text != original { fail .Changed(path.clone()) }
-    let _ = vault.write(root, path, after, doc.version) catch {
+    replace_file(root, path, after, doc.version)?
+}
+
+priv fn replace_file(root: str, path: str, after: str, version: vault.Version) needs { std.sys.Fs } fails { Error } {
+    let _ = vault.write(root, path, after, version) catch {
         vault.Error.Changed => fail .Changed(path.clone())
         _ => fail .Io(path.clone())
     }
@@ -58,15 +62,16 @@ priv fn commit(root: str, before: Map<str, str>, after: Map<str, str>) needs { s
 priv fn toggle_goal(root: str, g: Goal) needs { std.sys.Fs } fails { Error } {
     let path = "quarters/${g.quarter}.md"
     if !valid_quarter(g.quarter) || g.source_path != path { fail .Invalid(path) }
-    let text = read_file(root, path)? ?? fail .Missing(path.clone())
-    if text != g.source { fail .Changed(path) }
-    let lines = text.split("\n")
-    if g.line >= lines.len() { fail .Changed(path) }
-    let raw = lines[g.line].clone()
-    let line = raw.trim_start_view()
-    if !check_line(line) || line[5..].trim() != g.text || (line.byte(3) != ' ') != g.done { fail .Changed(path) }
-    let at = raw.len() - line.len() + 3
+    let doc = read_document(root, path)? ?? fail .Missing(path.clone())
+    if g.source != .Some(doc.version) { fail .Changed(path) }
+    let start: u64 = 0
+    for _ in 0..g.line {
+        start = (doc.text.find_from("\n", start) ?? fail .Changed(path)) + 1
+    }
+    let end = std.text.find_byte_in(doc.text, start, doc.text.len(), '\n')
+    let line = doc.text[start..end].trim_start_view()
+    if !check_line(line) || line[5..].trim_view() != g.text || (line.byte(3) != ' ') != g.done { fail .Changed(path) }
+    let at = end - line.len() + 3
     let mark = if g.done { " " } else { "x" }
-    lines[g.line] = "${raw[..at]}$mark${raw[at+1..]}"
-    write_file(root, path, .Some(text), std.text.join(lines, "\n"))?
+    replace_file(root, path, "${doc.text[..at]}$mark${doc.text[at+1..]}", doc.version)?
 }

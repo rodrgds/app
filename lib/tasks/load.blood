@@ -200,7 +200,7 @@ pub fn load(root: str, today: str) -> Store needs { std.sys.Fs, std.sys.Clock } 
     for q in names(root, "quarters")? {
         if !valid_quarter(q) { continue }
         let path = "quarters/$q.md"
-        if read_file(root, path)? is .Some(raw) { read_goals(mut s.store, path, raw) }
+        if read_document(root, path)? is .Some(doc) { read_goals(mut s.store, path, doc) }
     }
     if read_file(root, EVENTS)? is .Some(raw) { s.store.events = calendar(raw) ?? [] }
     s.store
