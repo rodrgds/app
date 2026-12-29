@@ -48,6 +48,9 @@ pub fn put(mut s: State, path: str, text: str) {
 
 pub fn forget(mut s: State, path: str) { let _ = s.docs.remove(path) }
 
+/// Give the memory of the notes' texts back once the search window is closed.
+pub fn unload(mut s: State) { s.docs = Map.new() }
+
 pub fn search(mut s: State, index: vault.Index) {
     s.mode = .Search
     s.field = ui.TextField {}

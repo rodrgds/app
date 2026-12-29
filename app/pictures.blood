@@ -5,7 +5,8 @@ namespace app
 /// Load the next picture the page is waiting for. True when there was one.
 pub fn State.next_picture(mut s: State) -> bool needs { std.sys.Fs, ui.WindowHost } {
     if s.host == 0 { return false }
-    if s.grid_kind() is .Some {
+    let id = s.place()
+    if id == "notes" || id == "people" {
         let .Some(want) = s.grid.wanted() else { return false }
         // One that can't be read stays an empty frame.
         let (id, size) = s.upload(want.path, want.room) ?? (ui.ImageId { raw: 0 }, ui.Size { w: 16.0, h: 10.0 })
@@ -15,15 +16,23 @@ pub fn State.next_picture(mut s: State) -> bool needs { std.sys.Fs, ui.WindowHos
     }
     let .Some(i) = s.current() else { return false }
     let target = s.notes[i].e.wanted.pop() ?? return false
-    for im in s.notes[i].e.images { if im.target == target { return true } }
-    let .Some(path) = vault.resolve(s.index, s.notes[i].path, target) else { return true }
     let room = s.notes[i].e.picture_room(target)
-    let .Some(got) = s.upload(path, room) else { return true }
+    let path = vault.resolve(s.index, s.notes[i].path, target) ?? ""
+    let .Some(got) = s.upload(path, room) else { s.notes[i].e.give_up(target); return true }
     let (id, size) = got
-    s.notes[i].e.images.push(edit.Image { target: move target, id, w: size.w, h: size.h })
-    s.notes[i].e.relayout()
+    s.notes[i].e.put_image(edit.Image { target: move target, id, w: size.w, h: size.h })
+    // A long note of photos would otherwise keep every one it ever showed.
+    let held: f32 = 0.0
+    for im in s.notes[i].e.images { if im.id.raw != 0 { held += im.w * im.h * 16.0 } }
+    if held > PICTURE_BYTES { release(s.host, s.notes[i].e.evict()) }
     s.fit()
     true
+}
+
+const PICTURE_BYTES: f32 = 32000000.0
+
+pub fn release(host: u64, ids: Vec<ui.ImageId>) needs { ui.WindowHost } {
+    for id in ids { if id.raw != 0 { let _ = ui.WindowHost.release_image(host, id.raw.to_u64()) } }
 }
 
 /// Decode a picture no larger than `room` needs and give it to the window. The size is in points:
@@ -56,6 +65,4 @@ fn decode(bytes: [u8], need: ui.Size) -> image.Image fails { image.Error } {
     image.jpeg_decode_with(bytes, caps, image.JpegOptions { scale })?
 }
 
-pub fn forget_pictures(host: u64, note: Note) needs { ui.WindowHost } {
-    for im in note.e.images { let _ = ui.WindowHost.release_image(host, im.id.raw.to_u64()) }
-}
+pub fn forget_pictures(host: u64, note: Note) needs { ui.WindowHost } { release(host, note.e.images.map { im => im.id }) }

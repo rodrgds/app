@@ -56,9 +56,11 @@ priv fn day_cell(c: Calendar, date: std.time.Date, col: u64, grid: ui.Id, p: loo
     let number = v.style(text_style(ink, look.UI_PT - 1.0, weight, .Center))
     v.col_ix(col, ui.Box { h: .Fixed(DAY - 1.0), align: .Center, style: st }) { mut v =>
         v.text_box("number", "${date.day.to_u64()}", .Fill, .Fixed(22.0), number)
-        if c.days.contains(date) {
+        if c.days.lookup(date) is .Some(much) && much > 0 {
             let dot = v.style(ui.Style { bg: .Some(if today || selected { p.accent } else { p.side_muted }), radius: 2.0 })
-            v.rect("dot", ui.Box { w: .Fixed(3.0), h: .Fixed(3.0), style: dot })
+            v.row("dots", ui.Box { w: .Hug, h: .Fixed(3.0), gap: 2.0 }) { mut v =>
+                for i in 0..much.to_u64() { v.col_ix(i, ui.Box { w: .Fixed(3.0), h: .Fixed(3.0), style: dot }) { _v => } }
+            }
         }
     }
     v.on_click(.Daily(date))

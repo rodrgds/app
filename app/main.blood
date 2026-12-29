@@ -3,16 +3,19 @@
 /// theme and RGO_KEYS=pf presses Cmd with each letter (capitals add Shift).
 namespace app
 
+/// How often an idle app looks at what the system says about changed files.
+const IDLE_MS: u64 = 250
+
 fn open(root: str) -> State needs { std.sys.Fs, std.sys.Clock } fails { vault.Error, std.sys.IoError } {
     let index = vault.list(root)?
     let today = std.time.local(std.sys.Clock.wall())?.date
     let bar = side.new(places(), today)
     bar.calendar.days = daily_days(index)
-    State { root: root.clone(), index: move index, side: move bar, find: find.new(), grid: grid.new(.Notes), tabs: [Tab { page: .Empty }] }
+    State { root: root.clone(), index: move index, side: move bar, find: find.new(), grid: grid.new(.Notes), days: year.days(today), quarters: year.quarters(today), tabs: [Tab { page: .Empty }] }
 }
 
 pub fn main() -> u8 {
-    provide { ui.WindowHost, std.sys.Host } {
+    provide { ui.WindowHost, std.sys.Host, std.os.Libc } {
         let args = std.os.args()
         let dir = if args.is_empty() { home() } else { "" }
         let root = if args.is_empty() { vault_path(dir) } else { args[0].clone() }
@@ -25,6 +28,8 @@ pub fn main() -> u8 {
         if std.sys.Env.var("RGO_LIGHT") is .Some { s.dark = false }
         let press = std.sys.Env.var("RGO_KEYS") ?? ""
 
+        let watcher: Option<vault.native.Watcher> = .None
+        defer { if move watcher is .Some(w) { w.close() } }
         let r = ui.app.Runner.open<ui.app.Main, Msg>()
         defer r.close()
         r.set_fonts(look.faces())
@@ -49,10 +54,26 @@ pub fn main() -> u8 {
             }
             frames += 1
             if frames == 1 && !shot.is_empty() { std.sys.Stdio.eprintln("first frame ${std.time.wall_ns() / 1000000}") }
+            watcher = match move watcher {
+                .Some(w) => {
+                    match (try w.poll()) {
+                        .Ok(paths) => {
+                            if !paths.is_empty() { s.sync(paths); r.invalidate_all() }
+                            .Some(move w)
+                        }
+                        // Without a watcher the app looks for changes itself, on focus and on a timer.
+                        .Err(_) => { w.close(); s.watching = false; .None }
+                    }
+                }
+                // Watching starts before the notes are read, so a change in between is still seen.
+                .None if frames == 1 => match (try vault.native.Watcher.open(s.root)) { .Ok(w) => { s.watching = true; .Some(move w) }, .Err(_) => .None }
+                .None => .None
+            }
             // Links, tags and properties are read once the window is already up.
             if frames == 2 {
+                r.set_idle_wait_ms(IDLE_MS)
                 vault.parse_all(mut s.index) catch { e => s.notice = why(e) }
-                s.load_grid()
+                s.load_place()
                 s.fit()
                 let _ = r.send(mut s, ui.app.MAIN, .Settle, { mut s, move m, mut cmds => on(mut s, move m, mut cmds) })
                 r.wake_now()

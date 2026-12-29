@@ -22,6 +22,8 @@ pub struct Note {
     pub conflict: bool = false
 }
 
+pub struct Naming { pub path: str, pub field: ui.TextField }
+
 pub struct Planner { pub store: tasks.Store, pub board: board.State }
 
 pub struct State {
@@ -40,12 +42,18 @@ pub struct State {
     /// Counts edits, so only the last pending autosave runs.
     pub edits: u64 = 0
     pub quitting: bool = false
+    /// The system reports changed files, so nobody has to look for them.
+    pub watching: bool = false
     pub last_image: u32 = 0
     /// Read when the Tasks page first opens, then kept in step with the files.
     pub planner: Option<Planner> = .None
     pub find: find.State
     /// The Notes and People pages.
     pub grid: grid.State
+    pub days: year.Days
+    pub quarters: year.Quarters
+    /// The note being given a new name.
+    pub naming: Option<Naming> = .None
     /// A saved note may hold tasks the Tasks page hasn't read.
     pub tasks_stale: bool = false
     /// Note texts are handed to search the first time it opens, then kept in step.
@@ -99,7 +107,7 @@ fn name_of(path: str) -> str {
 /// Lay the current note out for the window's size.
 pub fn State.fit(mut s: State) needs { ui.WindowHost } {
     if s.host == 0 { return }
-    if s.grid_kind() is .Some { provide { look.Metrics.Host(s.host) } { s.grid.settle(s.page_width(), s.h - BAR) } }
+    s.fit_place()
     let .Some(i) = s.current() else { return }
     let room = s.page_width()
     let col = std.num.min(room - 96.0, look.LINE_WIDTH)
@@ -145,22 +153,34 @@ fn State.prune(mut s: State) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } 
     }
 }
 
-/// Bring in changes made by another program. Unsaved edits are never replaced.
+/// Look for changes made by another program anywhere in the vault.
 pub fn State.refresh(mut s: State) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
     let paths = vault.changes(s.index, s.root) catch { e => { s.notice = why(e); return } }
-    if !paths.is_empty() {
-        vault.refresh(mut s.index, paths) catch { e => { s.notice = why(e); return } }
-        s.side.calendar.days = daily_days(s.index)
-        s.load_grid()
-        if s.planner is .Some { s.load_tasks() }
-        if s.searchable {
-            // An empty path asks for a full rescan.
-            if paths.contains("") { s.searchable = false } else {
-                for path in paths { s.put_search(path) }
-            }
-        }
+    s.sync(paths)
+}
+
+/// Whether a file reported by the watcher differs from what the index knows. Our own saves don't.
+fn State.is_news(s: State, path: str) -> bool needs { std.sys.Fs } {
+    let .Some(e) = vault.lookup(s.index, path) else { return true }
+    let st = std.sys.Fs.lstat("${s.root}/$path") catch { _ => return true }
+    st.modified.ns != e.modified_ns || st.changed.ns != e.changed_ns || st.len != e.size || st.inode != e.inode
+}
+
+/// Bring in files that changed. An empty path stands for the whole vault. Unsaved edits are never
+/// replaced.
+pub fn State.sync(mut s: State, paths: Vec<str>) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
+    let news: Vec<str> = []
+    for path in paths { if path.is_empty() || s.is_news(path) { news.push(path.clone()) } }
+    if news.is_empty() { return }
+    vault.refresh(mut s.index, news) catch { e => { s.notice = why(e); return } }
+    s.side.calendar.days = daily_days(s.index)
+    let all = news.contains("")
+    for path in news {
+        if all || path.starts_with("daily/") || path.starts_with("inbox/") || path.starts_with("quarters/") || path.starts_with("_setup/") { s.tasks_stale = true }
     }
+    if s.searchable { if all { s.searchable = false } else { for path in news { s.put_search(path) } } }
     for i in 0..s.notes.len() {
+        if !all && !news.contains(s.notes[i].path) { continue }
         // A note deleted elsewhere stays open; saving it then reports the change.
         let doc = vault.read(s.root, s.notes[i].path) catch { _ => continue }
         if doc.version == s.notes[i].version { continue }
@@ -172,13 +192,19 @@ pub fn State.refresh(mut s: State) needs { std.sys.Fs, std.sys.Clock, ui.WindowH
             s.notes[i].version = doc.version
         }
     }
+    s.load_place()
     s.fit()
 }
 
 /// Settle a conflict: keep this copy, or take the one on disk. Undo still reaches the other text.
 pub fn State.settle_conflict(mut s: State, mine: bool) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
     let .Some(i) = s.current() else { return }
-    let doc = vault.read(s.root, s.notes[i].path) catch { e => { s.notice = why(e); return } }
+    let path = s.notes[i].path.clone()
+    if !(std.sys.Fs.exists("${s.root}/$path") catch { _ => true }) {
+        s.settle_deleted(i, mine)
+        return
+    }
+    let doc = vault.read(s.root, path) catch { e => { s.notice = why(e); return } }
     s.notes[i].version = doc.version
     s.notes[i].conflict = false
     if mine {
@@ -187,6 +213,33 @@ pub fn State.settle_conflict(mut s: State, mine: bool) needs { std.sys.Fs, std.s
         s.notes[i].e.reload(doc.text)
         s.notes[i].saved = s.notes[i].e.doc.rev
         s.fit()
+    }
+}
+
+/// The disk's version of a conflicted note is that it was deleted. Put it back, or let it go.
+fn State.settle_deleted(mut s: State, i: u64, mine: bool) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
+    let path = s.notes[i].path.clone()
+    if mine {
+        s.notes[i].version = vault.create(s.root, path, s.notes[i].e.doc.text()) catch { e => { s.notice = why(e); return } }
+        s.notes[i].saved = s.notes[i].e.doc.rev
+        s.notes[i].conflict = false
+    } else { s.forget(path) }
+    s.sync([path])
+    s.arrive()
+}
+
+/// Close every open copy of a file or folder without saving.
+fn State.forget(mut s: State, path: str) needs { ui.WindowHost } {
+    for t in 0..s.tabs.len() {
+        if s.tabs[t].page is .Note(p) && moved(p, path, "") is .Some { s.tabs[t].page = .Empty }
+    }
+    let n = s.notes.len()
+    while n > 0 {
+        n -= 1
+        if moved(s.notes[n].path, path, "") is .Some {
+            let note = s.notes.remove(n) ?? return
+            forget_pictures(s.host, note)
+        }
     }
 }
 
@@ -231,9 +284,8 @@ fn State.arrive(mut s: State) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost }
     for i in 0..s.notes.len() { s.notes[i].e.focused = false }
     if s.current() is .Some(i) { s.notes[i].e.focused = true; s.notes[i].e.blink = true }
     s.prune()
-    s.load_grid()
+    s.load_place()
     s.fit()
-    if s.tabs[s.at].page is .View(path) && path == TASKS && (s.planner is .None || s.tasks_stale) { s.load_tasks() }
 }
 
 fn State.load(mut s: State, path: str) -> bool needs { std.sys.Fs } {
@@ -273,17 +325,10 @@ pub fn State.close_tab(mut s: State, i: u64) needs { std.sys.Fs, std.sys.Clock, 
     s.arrive()
 }
 
-/// Read the vault again after files were added, moved or removed.
-pub fn State.reindex(mut s: State) needs { std.sys.Fs } {
-    s.index = vault.open(s.root) catch { e => { s.notice = why(e); return } }
-    s.searchable = false
-    s.side.calendar.days = daily_days(s.index)
-}
-
-pub fn daily_days(index: vault.Index) -> Set<std.time.Date> {
-    let days: Set<std.time.Date> = Set.new()
+pub fn daily_days(index: vault.Index) -> Map<std.time.Date, u8> {
+    let days: Map<std.time.Date, u8> = Map.new()
     for e in index.entries {
-        if e.folder == "daily" && (try std.time.parse_date(e.name)) is .Ok(d) { let _ = days.insert(d) }
+        if e.folder == "daily" && (try std.time.parse_date(e.name)) is .Ok(d) { days.insert(d, year.fill(e.size)) }
     }
     days
 }
@@ -292,7 +337,7 @@ pub fn daily_days(index: vault.Index) -> Set<std.time.Date> {
 pub fn State.open_or_create(mut s: State, path: str, new_tab: bool = false) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
     if vault.lookup(s.index, path) is .None {
         let _ = vault.create(s.root, path, "") catch { e => { s.notice = why(e); return } }
-        s.reindex()
+        s.sync([path.clone()])
     }
     s.show(.Note(path.clone()), new_tab)
 }
@@ -305,14 +350,25 @@ pub fn State.follow(mut s: State, target: str, new_tab: bool) needs { std.sys.Fs
 }
 
 pub fn State.follow_from(mut s: State, from: str, target: str, new_tab: bool) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
-    match vault.resolve(s.index, from, target) {
-        .Some(path) => s.show(page_for(path), new_tab)
-        .None => s.open_or_create("notes/$target.md", new_tab)
+    let hash = target.find("#") ?? target.len()
+    let name = target[..hash].trim()
+    let heading = if hash < target.len() { std.text.lower(target[hash + 1..].trim()) } else { "" }
+    // `[[#Heading]]` points into the same note.
+    let found: Option<str> = if name.is_empty() { .Some(from.clone()) } else { vault.resolve(s.index, from, name) }
+    let .Some(path) = found else {
+        let bare = if std.text.lower(name).ends_with(".md") { name[..name.len() - 3].clone() } else { name.clone() }
+        s.open_or_create("notes/$bare.md", new_tab)
+        return
     }
+    let line: u64 = 0
+    if vault.lookup(s.index, path) is .Some(e) {
+        for h in e.headings { if std.text.lower(h.text.trim()) == heading { line = h.line; break } }
+    }
+    s.show_line(path, line, new_tab)
 }
 
 fn State.put_search(mut s: State, path: str) needs { std.sys.Fs } {
-    if !path.ends_with(".md") { return }
+    if !(page_for(path) is .Note) { return }
     let doc = vault.read(s.root, path) catch { _ => { find.forget(mut s.find, path); return } }
     find.put(mut s.find, path, doc.text)
 }
@@ -362,8 +418,10 @@ pub fn State.project_logos(mut s: State) needs { ui.WindowHost } {
 
 /// Apply one change from the Tasks page. Open notes are saved first and then read back.
 pub fn State.change_task(mut s: State, change: tasks.Change) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
-    if !s.save_all() { s.notice = "Some edits aren't saved yet" }
+    if !s.save_all() { s.notice = "Some edits aren't saved yet"; return }
     tasks.apply(s.root, s.today(), change) catch { _ => s.notice = "Couldn't save that task. It may have changed on disk." }
     s.refresh()
     s.load_tasks()
+    s.load_place()
+    s.fit()
 }

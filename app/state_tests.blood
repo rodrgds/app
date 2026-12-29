@@ -57,6 +57,8 @@ test "links open their note, missing ones are created, and history returns" {
         s.follow("Missing", true)
         assert s.tabs.len() == 2
         assert vault.read(s.root, "notes/Missing.md")?.text == ""
+        s.follow("New.md#Later", false)
+        assert vault.read(s.root, "notes/New.md")?.text == ""
         s.follow("../../escape", false)
         assert !std.sys.Fs.exists("${std.path.parent(s.root) ?? ""}/escape.md")?
     }
@@ -99,5 +101,40 @@ test "a session comes back with its tabs, without notes that are gone" {
         assert back.tabs[back.at].page == Page.Note("notes/B.md")
         assert back.current() is .Some
         assert !back.dark
+    }
+}
+
+test "a note deleted elsewhere while being edited can be put back or let go" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let t = std.r#test.TempDir.with_prefix("rgo-app")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let s = fixture(t.path())?
+        for mine in [true, false] {
+            s.show(.Note("notes/B.md"), false)
+            s.notes[0].e.insert("kept ")
+            let _ = std.sys.Fs.remove("${s.root}/notes/B.md")?
+            s.sync(["notes/B.md"])
+            assert !s.save_all() && s.notes[0].conflict
+            s.settle_conflict(mine)
+            if mine { assert vault.read(s.root, "notes/B.md")?.text == "kept old\n" }
+        }
+        assert s.notes.is_empty() && s.tabs[0].page == Page.Empty
+        assert !std.sys.Fs.exists("${s.root}/notes/B.md")?
+    }
+}
+
+test "a task isn't changed on disk while its note has edits that can't be saved" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let t = std.r#test.TempDir.with_prefix("rgo-app")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let s = fixture(t.path())?
+        s.show(.Note("notes/B.md"), false)
+        s.notes[0].e.insert("mine ")
+        std.sys.write_text("${s.root}/notes/B.md", "theirs\n")?
+        s.add_line("notes/A.md", "- [ ] later")
+        assert vault.read(s.root, "notes/A.md")?.text == "See [[B]] and [[Missing]]\n"
+        s.settle_conflict(false)
+        s.add_line("notes/A.md", "- [ ] later")
+        assert vault.read(s.root, "notes/A.md")?.text == "See [[B]] and [[Missing]]\n- [ ] later\n"
     }
 }

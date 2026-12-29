@@ -1,23 +1,56 @@
-/// The pages behind the sidebar: what they load, and what their actions do to files.
+/// The pages behind the sidebar. A new place needs an id in `features.places` and a line in each of
+/// `load_place`, `fit_place` and `place` here.
 namespace app
 
-/// Which grid the current tab shows, if it shows one.
-fn State.grid_kind(s: State) -> Option<grid.Kind> {
-    match s.tabs[s.at].page {
-        .View(id) => if id == "notes" { .Some(.Notes) } else if id == "people" { .Some(.People) } else { .None }
-        _ => .None
+/// The id of the place in the current tab, or "".
+pub fn State.place(s: State) -> str { if s.tabs[s.at].page is .View(id) { id.clone() } else { "" } }
+
+/// Bring the place on screen in step with the files. Called when it opens and when files change.
+pub fn State.load_place(mut s: State) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
+    let id = s.place()
+    let grid_of: Option<grid.Kind> = if id == "notes" { .Some(.Notes) } else if id == "people" { .Some(.People) } else { .None }
+    if grid_of != .Some(s.grid.kind) { release(s.host, s.grid.drop_images()) }
+    if grid_of is .Some(kind) { s.load_grid(kind) }
+    match id {
+        "tasks" => if s.planner is .None || s.tasks_stale { s.load_tasks() }
+        "daily" => s.days.set(s.side.calendar.days.clone(), s.side.calendar.today)
+        "quarters" => {
+            if s.planner is .None || s.tasks_stale { s.load_tasks() }
+            if s.planner is .Some(pl) { s.quarters.set(pl.store.goals, s.side.calendar.today) }
+        }
+        _ => {}
     }
 }
 
-/// Bring the grid on screen in step with the index. Away from it, only its pictures are dropped.
-fn State.load_grid(mut s: State) needs { std.sys.Fs, ui.WindowHost } {
-    let kind = s.grid_kind()
-    if kind != .Some(s.grid.kind) {
-        for im in s.grid.images { let _ = ui.WindowHost.release_image(s.host, im.id.raw.to_u64()) }
-        s.grid.images.clear()
+/// Lay the place on screen out for the window's size.
+pub fn State.fit_place(mut s: State) needs { ui.WindowHost } {
+    let w = s.page_width()
+    let h = s.h - BAR
+    provide { look.Metrics.Host(s.host) } {
+        match s.place() {
+            "notes" | "people" => s.grid.settle(w, h)
+            "daily" => s.days.settle(w, h)
+            "quarters" => s.quarters.settle(w, h)
+            _ => {}
+        }
     }
-    let .Some(k) = kind else { return }
-    if s.grid.kind != k { s.grid = grid.new(k) }
+}
+
+pub fn place(s: State, id: str, p: look.Palette, mut v: ui.View<Msg>) {
+    match id {
+        "tasks" => {
+            let .Some(pl) = s.planner else { return }
+            board.draw(pl.board, pl.store, s.today(), p, mut v) { move m => Msg.Board(move m) }
+        }
+        "notes" | "people" => grid.draw(s.grid, p, mut v) { move m => Msg.Grid(move m) }
+        "daily" => s.days.draw(p, mut v) { move m => Msg.Days(move m) }
+        "quarters" => s.quarters.draw(p, mut v) { move m => Msg.Quarters(move m) }
+        _ => blank(title(s.tabs[s.at].page), "This page isn't built yet", p, mut v)
+    }
+}
+
+fn State.load_grid(mut s: State, kind: grid.Kind) needs { std.sys.Fs } {
+    if s.grid.kind != kind { s.grid = grid.new(kind) }
     grid.refresh(mut s.grid, s.index)
     for path in grid.wants(s.grid) {
         let doc = vault.read(s.root, path) catch { e => { s.notice = "${why(e)}: $path"; continue } }
@@ -30,18 +63,24 @@ fn State.on_grid(mut s: State, a: grid.Action, mut cmds: ui.Cmds<Msg>) needs { s
         .Open { path, new_tab } => s.show(.Note(path.clone()), new_tab)
         .New => if s.grid.kind is .People { s.create("notes/New person", "---\ntags:\n  - person\n---\n") } else { s.create("notes/Untitled", "") }
         .Set { path, name, value } => s.set_property(path, name, value)
-        .Trash(path) => { trash(mut s, path); s.load_grid(); s.fit() }
+        .Trash(path) => trash(mut s, path)
+        .Focus(id) => cmds.focus(id)
+    }
+}
+
+fn State.on_quarters(mut s: State, a: year.QuarterAction, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
+    match a {
+        .Toggle(goal) => s.change_task(.ToggleGoal(goal.clone()))
+        .Create { quarter, text } => s.add_line("quarters/$quarter.md", "- [ ] $text")
+        .Open(quarter) => s.open_or_create("quarters/$quarter.md")
         .Focus(id) => cmds.focus(id)
     }
 }
 
 /// Create a note under a free name close to the wanted one, and open it.
 pub fn State.create(mut s: State, wanted: str, text: str) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
-    let path = "$wanted.md"
-    let n: u64 = 1
-    while vault.lookup(s.index, path) is .Some { n += 1; path = "$wanted $n.md" }
-    let _ = vault.create(s.root, path, text) catch { e => { s.notice = why(e); return } }
-    s.reindex()
+    let path = vault.create_note(s.root, "$wanted.md", text) catch { e => { s.notice = why(e); return } }
+    s.sync([path.clone()])
     s.show(.Note(path), false)
 }
 
@@ -51,5 +90,19 @@ pub fn State.set_property(mut s: State, path: str, name: str, value: Option<vaul
     let doc = vault.read(s.root, path) catch { e => { s.notice = why(e); return } }
     let text = vault.edit_property(doc.text, name, value) catch { _ => { s.notice = "The properties of this note can't be read"; return } }
     let _ = vault.write(s.root, path, text, doc.version) catch { e => { s.notice = why(e); return } }
-    s.refresh()
+    s.sync([path.clone()])
+}
+
+/// Add a line at the end of a file, creating the file when it isn't there yet.
+pub fn State.add_line(mut s: State, path: str, line: str) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
+    if !s.save_all() { s.notice = "Some edits aren't saved yet"; return }
+    if vault.lookup(s.index, path) is .None {
+        let _ = vault.create(s.root, path, "$line\n") catch { e => { s.notice = why(e); return } }
+    } else {
+        let doc = vault.read(s.root, path) catch { e => { s.notice = why(e); return } }
+        let eol = if doc.text.contains("\r\n") { "\r\n" } else { "\n" }
+        let gap = if doc.text.is_empty() || doc.text.ends_with("\n") { "" } else { eol }
+        let _ = vault.write(s.root, path, "${doc.text}$gap$line$eol", doc.version) catch { e => { s.notice = why(e); return } }
+    }
+    s.sync([path.clone()])
 }

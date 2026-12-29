@@ -4,7 +4,8 @@ pub struct Calendar {
     pub today: std.time.Date
     pub anchor: std.time.Date
     pub selected: Option<std.time.Date> = .None
-    pub days: Set<std.time.Date> = Set.new()
+    /// Days with a note: 1 for something, 2 for quite a lot.
+    pub days: Map<std.time.Date, u8> = Map.new()
     pub expanded: bool = false
 }
 

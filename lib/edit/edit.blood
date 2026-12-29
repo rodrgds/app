@@ -63,6 +63,8 @@ pub enum Action {
     OpenLink { target: str, new_tab: bool }
     OpenUrl(str)
     OpenTag(str)
+    /// The title was clicked, to give the note another name.
+    Title
     Changed
     /// Text after `[[` or `#` before the caret, for suggestions. `.None` closes them.
     Suggest(Option<edit.Query>)
@@ -478,6 +480,7 @@ pub fn on(mut s: edit.State, move msg: edit.Msg, mut out: Vec<edit.Action>) need
         .Up => { s.drag = .None; return }
         .Down { x, y, clicks, shift, cmd } => {
             s.focused = true
+            if s.top == 0 && y < -s.off - 14.0 && !s.title.is_empty() { out.push(.Title); return }
             let p = s.hit(x, y)
             let lx = x - s.doc.lines[p.line].laid.left
             if s.doc.lines[p.line].laid.block is .Task { .. } && lx < -2.0 && lx > -LIST_STEP - 4.0 {
