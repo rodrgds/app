@@ -55,13 +55,16 @@ fn context_menu(s: State, m: Menu, p: look.Palette, mut v: ui.View<Msg>) {
 pub struct Undo { path: str, text: str, until: u64 }
 const UNDO_NS: u64 = 8_000_000_000
 
+/// The time the window's timers go by.
+fn tick() -> u64 needs { std.sys.Clock, ui.WindowHost } { if std.os.target() is .Wasm { std.sys.Clock.now() } else { ui.WindowHost.now_ns() } }
+
 fn trash(mut s: State, path: str) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
     if !s.save_all() { s.notice = "Some edits aren't saved yet"; return }
     let text = s.text_of(path)
     vault.trash(s.root, path) catch { e => { s.notice = why(e); return } }
     s.forget(path)
     s.sync([path.clone()])
-    s.undo = if text is .Some(t) { .Some(Undo { path: path.clone(), text: t.clone(), until: ui.WindowHost.now_ns() + UNDO_NS }) } else { .None }
+    s.undo = if text is .Some(t) { .Some(Undo { path: path.clone(), text: t.clone(), until: tick() + UNDO_NS }) } else { .None }
     s.arrive()
 }
 
