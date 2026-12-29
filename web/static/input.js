@@ -16,7 +16,7 @@ export function input(canvas,send,host,frame,ask,schedule) {
   const point = (e,kind) => send(kind,e.mods,e.x*16,e.y*16);
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
   const pointers = new Map();
-  let hover=null, zoom=null, held=false, mouse=null, shape="", coasting=null, pulled=0, composing=false, typed="";
+  let hover=null, zoom=null, held=false, mouse=null, shape="", coasting=null, pulled=0, composing=false, typed="", touched=matchMedia("(pointer: coarse)").matches;
   const clear=()=>{ typed=editor.value=""; };
   function commit(text) {
     if (text) { host.text=text; send(104); }
@@ -28,6 +28,12 @@ export function input(canvas,send,host,frame,ask,schedule) {
   function focus() {
     if (writing()) editor.focus({preventScroll:true});
     else editor.blur();
+  }
+  // Accents, other alphabets and emoji arrive through the browser's own field, so it has to be ready
+  // however writing began. A finger asks for its keyboard with a tap, and the preview keeps its keys.
+  function ready() {
+    const at=document.activeElement;
+    if (!touched && !composing && (at===editor || at===document.body || !at)) focus();
   }
   function touch(e,state,kind) {
     if (host.exports.rgo_pointer(host.handle,e.id,kind,e.x,e.y,kind===5?performance.now():e.time)) {
@@ -103,6 +109,7 @@ export function input(canvas,send,host,frame,ask,schedule) {
     aim();
     for (const s of pointers.values()) follow(s);
     if (coasting) glide(now);
+    ready();
   }
   canvas.onpointerdown = event=>{
     event.preventDefault();
@@ -110,6 +117,7 @@ export function input(canvas,send,host,frame,ask,schedule) {
     menu.hidden=true;
     clear();
     const e=read(event);
+    touched=event.pointerType==="touch";
     // Touching a page that still glides stops it, and does nothing else. The header isn't the page.
     const caught=coasting && coasting.v>30 && e.y>(host.insets?.[0] ?? 0)+44 ? coasting : null;
     coasting=null;
@@ -222,6 +230,7 @@ export function input(canvas,send,host,frame,ask,schedule) {
     e.preventDefault();
     clear();
     wheel.stop();
+    touched=false;
     // Where nothing is being typed, Space is a key that can be held.
     if (!cmd && e.key===" " && !writing()) {
       if (!e.repeat) { held=true; send(EV.key,mods(e),32); aim(); }
