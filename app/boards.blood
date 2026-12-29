@@ -46,7 +46,7 @@ fn State.next_on_board(mut s: State, i: u64) -> bool needs { std.sys.Fs, ui.Wind
             release(s.host, b.put_image(canvas.Image { target, id, w: size.w, h: size.h }))
         } else if (try b.wanted_notes.pop()) is .Ok(target) {
             let path = vault.resolve(s.index, from, target) ?? target.clone()
-            let text = if (try vault.read(s.root, path)) is .Ok(doc) { doc.text.clone() } else { "" }
+            let text = vault.read_text(s.root, path) ?? ""
             b.preview(target, text)
         } else { more = false }
     }
