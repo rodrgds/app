@@ -179,6 +179,12 @@ priv fn note(mut m: fuzzy.Matcher, query: str, e: vault.Entry, recent: u64) -> O
 }
 
 priv fn notes(mut s: State, index: vault.Index, query: str) {
+    // An empty picker lists every note. Leave attachments out of the allocation.
+    if query.is_empty() {
+        let n: u64 = 0
+        for e in index.entries { if e.ext == "md" { n += 1 } }
+        s.rows.reserve(n)
+    }
     let m = fuzzy.Matcher.new(.Sensitive)
     for e in index.entries {
         if e.ext != "md" { continue }
