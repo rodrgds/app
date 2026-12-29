@@ -17,3 +17,19 @@ test "Tab moves among table cells, skips the rule, and extends the last row" {
         assert s.doc.lines[3].text == "| A |  |"
     }
 }
+
+test "Enter preserves the row, inserts below the header rule, and exits a blank final row" {
+    provide { look.Metrics.Fixed } {
+        let s = at("| a | b |\n| - | - |\n| 1 | 2 |\n\nend", 0, 2)
+        press_all(mut s, [.Enter])
+        assert s.doc.text() == "| a | b |\n| - | - |\n|  |  |\n| 1 | 2 |\n\nend"
+        assert s.caret == edit.Pos { line: 2, col: 2 }
+        s.move_to(edit.Pos { line: 3, col: 3 }, false)
+        press_all(mut s, [.Enter])
+        assert s.caret == edit.Pos { line: 4, col: 2 }
+        assert s.doc.lines[4].laid.h > 20.0
+        press_all(mut s, [.Enter])
+        typed(mut s, "outside")
+        assert s.doc.text() == "| a | b |\n| - | - |\n|  |  |\n| 1 | 2 |\noutside\n\nend"
+    }
+}

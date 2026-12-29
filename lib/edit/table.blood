@@ -56,3 +56,23 @@ fn State.table_tab(mut s: edit.State, back: bool) -> bool {
     s.move_to(edit.Pos { line, col }, false)
     true
 }
+
+fn State.table_enter(mut s: edit.State) -> bool {
+    let line = s.caret.line
+    let cuts = s.cells_in(line)
+    if cuts.is_empty() { return false }
+    let empty = for i in 1..cuts.len() {
+        if !s.doc.lines[line].text[cuts[i - 1] + 1..cuts[i]].trim_view().is_empty() { break false }
+    } else { true }
+    if s.table_rule(line + 1) { line += 1 }
+    else if empty && s.cells_in(line + 1).is_empty() {
+        let start = edit.Pos { line }
+        let end = edit.Pos { line, col: s.doc.lines[line].text.len() }
+        s.doc.seal()
+        let _ = s.doc.replace(start, end, "", s.caret)
+        s.move_to(start, false)
+        return true
+    }
+    s.new_row(line, cuts)
+    true
+}

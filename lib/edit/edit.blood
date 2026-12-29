@@ -493,6 +493,7 @@ fn State.continuation(mut s: edit.State, line: u64) -> str {
 }
 
 fn State.enter(mut s: edit.State) needs { look.Metrics } {
+    if s.anchor.line == s.caret.line && s.table_enter() { return }
     let (a, b) = s.selection()
     // A block id stays with its line.
     s.lay(a.line)
