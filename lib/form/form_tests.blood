@@ -102,6 +102,7 @@ priv fn last_list(out: Vec<Action>) -> Vec<str> {
 test "Typing narrows the values in use, and Enter, comma, Backspace and Escape work on chips" {
     let source = "---\ntags: [sea]\n---\n"
     let s = infer(source, [vault.Prop { name: "tags", value: .List([.Text("sea")]) }])
+    s.width = 700.0
     let out: Vec<Action> = []
     on(mut s, .Begin("tags", ui.key("x"), .Value), mut out)
     assert out[0] is .Want { key: "tags", what: .Values }
@@ -125,6 +126,30 @@ test "Typing narrows the values in use, and Enter, comma, Backspace and Escape w
     assert s.active == "tags" && s.shut
     on(mut s, .Cancel, mut out)
     assert s.active == ""
+    // On a phone the list goes once an item is in, so it isn't over the next field.
+    s.width = 360.0
+    on(mut s, .Begin("tags", ui.key("x"), .Value), mut out)
+    offer(mut s, ["walk"])
+    write(mut s, "wa", mut out)
+    assert listed(s)
+    on(mut s, .Save, mut out)
+    assert s.active == "tags" && !listed(s)
+}
+
+test "A new property takes the kind of what is typed in it" {
+    for (typed, want) in [("true", vault.Value.Bool(true)), ("5", .Num(5.0)), ("2.5", .Num(2.5)), ("0912", .Text("0912")), ("+351", .Text("+351")), ("1e3", .Text("1e3")), ("yes sir", .Text("yes sir"))] {
+        let out: Vec<Action> = []
+        let s = infer("---\nmood: null\n---\n", [vault.Prop { name: "mood", value: .Null }])
+        on(mut s, .Set("mood", typed.clone()), mut out)
+        assert out[0] is .Change(patch) && patch.value == .Some(want.clone())
+    }
+    let out: Vec<Action> = []
+    let s = infer("---\na: 1\n---\n", [vault.Prop { name: "a", value: .Num(1.0) }])
+    on(mut s, .Begin("", ui.key("x"), .Add), mut out)
+    s.input.set("pinned")
+    out.clear()
+    on(mut s, .Save, mut out)
+    assert out.len() == 1 && out[0] is .Change(patch) && patch.key == "pinned" && patch.value == .Some(vault.Value.Bool(true)) && s.active == ""
 }
 
 test "Enter on a choice that isn't among the options leaves it as it was" {

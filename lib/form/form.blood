@@ -61,6 +61,13 @@ pub fn typed(field: Field, raw: str) -> Option<vault.Value> {
     }
 }
 
+priv fn meant(text: str) -> Option<vault.Value> {
+    if text == "true" || text == "false" { return .Some(.Bool(text == "true")) }
+    let x = std.num.parse_f64(text) ?? return .None
+    // Written back the same, so a phone number keeps its zeros and its plus.
+    if std.f64.is_finite(x) && number(x) == text { .Some(.Num(x)) } else { .None }
+}
+
 @derive(Copy)
 pub struct Thumbnail { pub id: ui.ImageId, pub w: f32, pub h: f32 }
 
@@ -304,6 +311,8 @@ priv fn add(mut s: State, raw: str, mut out: Vec<Action>) {
         }
     }
     suggest(mut s)
+    // On a phone the list lies over the fields below. It comes back with the next letter.
+    s.shut = s.width < NARROW
 }
 
 priv fn drop(mut s: State, key: str, i: u64, mut out: Vec<Action>) {
@@ -317,7 +326,9 @@ priv fn drop(mut s: State, key: str, i: u64, mut out: Vec<Action>) {
 priv fn set(mut s: State, key: str, raw: str, mut out: Vec<Action>) {
     let i = s.fields.find_index { f => f.key == key } ?? return
     let field: view Field = s.fields[i]
-    let .Some(v) = typed(field, raw) else {
+    // A property that is still empty takes the kind of what is typed in it.
+    let plain: Option<vault.Value> = if !s.named && field.ty == .Text && value(s, key) == "" { meant(raw.trim()) } else { .None }
+    let .Some(v) = (if plain is .Some { plain } else { typed(field, raw) }) else {
         s.error = if field.ty is .List | .Episodes | .Links { "Check the quotes in this list" } else { "Enter a number" }
         return
     }
@@ -371,6 +382,8 @@ priv fn save(mut s: State, mut out: Vec<Action>) {
     if adding {
         let list = always_list(name) || s.lists.contains(name)
         patch.key = name.clone()
+        // Nobody adds this one to leave it off.
+        if name == "pinned" { patch.value = .Some(.Bool(true)); s.input = ui.TextField {}; s.hints.clear(); s.mode = .Value; out.push(.Change(move patch)); return }
         patch.value = .Some(if list { .List([]) } else { .Null })
         s.input = ui.TextField {}
         s.hints.clear()
