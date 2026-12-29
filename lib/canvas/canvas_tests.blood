@@ -12,3 +12,85 @@ test "unchanged canvas preserves nested extensions, escaped strings and whitespa
     assert text(s) == source
     assert text(new("{}")?) == "{}"
 }
+
+priv const PAIR: str = r#"{
+    "nodes":[
+        {"id":"a","type":"text","text":"**A**","x":0, "ext":{"x":0},"y":0,"width":200,"height":120},
+        {"type":"link","id":"b","url":"https://example.org","x":400,"y":0,"width":200,"height":120}
+    ],
+    "edges":[],
+    "version":{"unknown":true}
+}"#
+
+priv fn event(mut s: State, move kind: ui.InputKind, x: f32, y: f32, mut out: Vec<Action>) needs { Metrics } {
+    let ev = ui.InputEvent { kind: move kind, x, y, rect: ui.Rect.new(0.0, 0.0, 1000.0, 720.0), mods: ui.Mods {}, time_ns: 55 }
+    on(mut s, .Input { event: move ev, id: ui.key("canvas") }, mut out)
+}
+
+priv fn drag(mut s: State, ax: f32, ay: f32, bx: f32, by: f32, mut out: Vec<Action>) needs { Metrics } {
+    event(mut s, .Down { button: .Left, clicks: 1 }, ax, ay, mut out)
+    event(mut s, .Move, bx, by, mut out)
+    event(mut s, .Up { button: .Left }, bx, by, mut out)
+}
+
+test "one snapped drag patches only x and is undone and redone as one edit" {
+    provide { Metrics.Fixed } {
+        let s = new(PAIR)?
+        let out: Vec<Action> = []
+        drag(mut s, 90.0, 45.0, 129.0, 45.0, mut out)
+        let expected = PAIR.replace("\"x\":0, ", "\"x\":40, ")
+        assert out.len() == 1 && out[0] is .Changed
+        assert text(s) == expected
+        on(mut s, .Undo, mut out)
+        assert text(s) == PAIR
+        on(mut s, .Redo, mut out)
+        assert text(s) == expected
+    }
+}
+
+test "connect side to side, annotate, duplicate both endpoints and undo" {
+    provide { Metrics.Fixed } {
+        let s = new(PAIR)?
+        let out: Vec<Action> = []
+        drag(mut s, 200.0, 60.0, 400.0, 60.0, mut out)
+        assert out.len() == 1 && out[0] is .Changed
+        on(mut s, .Color("#42b3ad"), mut out)
+        on(mut s, .Connection { label: "a to b", from_end: "arrow", to_end: "none" }, mut out)
+        let saved = text(s)
+        let board = new(saved)?
+        assert board.edges.len() == 1 && board.edges[0].source == "a" && board.edges[0].target == "b"
+        assert board.edges[0].from_side == "right" && board.edges[0].to_side == "left"
+        assert board.edges[0].from_end == "arrow" && board.edges[0].to_end == "none"
+        assert board.edges[0].color == "#42b3ad" && board.edges[0].label == "a to b"
+        drag(mut s, 650.0, 170.0, 30.0, 10.0, mut out)
+        on(mut s, .Duplicate, mut out)
+        let copy = new(text(s))?
+        assert copy.nodes.len() == 4 && copy.edges.len() == 2
+        assert copy.edges[1].source == copy.nodes[2].id && copy.edges[1].target == copy.nodes[3].id
+        on(mut s, .Undo, mut out)
+        assert text(s) == saved
+        for _ in 0..3 { on(mut s, .Undo, mut out) }
+        assert text(s) == PAIR
+    }
+}
+
+test "type and erase UTF-8 in a new card, then browse the saved canvas read only" {
+    provide { Metrics.Fixed } {
+        let s = new(PAIR)?
+        let out: Vec<Action> = []
+        event(mut s, .Down { button: .Left, clicks: 2 }, 500.0, 350.0, mut out)
+        event(mut s, .Text { text: "# Olá 🌿" }, 0.0, 0.0, mut out)
+        event(mut s, .Key { key: .Backspace, repeat: false }, 0.0, 0.0, mut out)
+        let saved = text(s)
+        let page = new(saved)?
+        assert page.nodes.len() == 3 && page.nodes[2].body == "# Olá "
+        page.read_only = true
+        out.clear()
+        drag(mut page, 450.0, 55.0, 450.0, 55.0, mut out)
+        assert out.len() == 1 && out[0] is .OpenUrl("https://example.org")
+        on(mut page, .Delete, mut out)
+        on(mut page, .Paste("write"), mut out)
+        on(mut page, .Color("6"), mut out)
+        assert text(page) == saved && out.len() == 1
+    }
+}

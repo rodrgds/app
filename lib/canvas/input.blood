@@ -1,0 +1,179 @@
+namespace canvas
+
+fn State.insert(mut s: State, value: str, mut out: Vec<Action>) {
+    let .Some(i) = s.editing else { return }
+    let a = std.num.min(s.caret, s.anchor)
+    let b = std.num.max(s.caret, s.anchor)
+    if a == b && value.is_empty() { return }
+    let body = "${s.nodes[i].body[0..a]}$value${s.nodes[i].body[b..s.nodes[i].body.len()]}"
+    if !s.typing { s.checkpoint(); s.typing = true }
+    let raw = patch(s.nodes[i].raw, body_key(s.nodes[i].kind), std.json.encode(body))
+    s.nodes[i].raw = move raw
+    s.nodes[i].body = move body
+    s.nodes[i].layout.width = -1.0
+    s.caret = a + value.len()
+    s.anchor = s.caret
+    out.push(.Changed)
+}
+
+fn step(t: str, at: u64, forward: bool) -> u64 {
+    if forward {
+        if at < t.len() { return at + std.text.decode_char(t, at).len }
+    } else if at > 0 { return t.floor_char_boundary(at - 1) }
+    at
+}
+
+fn State.edit_key(mut s: State, i: u64, key: ui.KeyIn, mods: ui.Mods, mut out: Vec<Action>) {
+    let cmd = mods.cmd || mods.ctrl
+    let a = std.num.min(s.caret, s.anchor)
+    let b = std.num.max(s.caret, s.anchor)
+    match key {
+        .Char { ch } => {
+            if ch == 'a' { s.anchor = 0; s.caret = s.nodes[i].body.len() }
+            if (ch == 'x' || ch == 'c') && a != b {
+                out.push(.Copy(s.nodes[i].body[a..b].clone()))
+                if ch == 'x' { s.insert("", mut out) }
+            }
+        }
+        .Left | .Right | .Home | .End | .Up | .Down => {
+            let l: view Layout = s.nodes[i].layout
+            let c = l.cell(s.caret)
+            let right = key is .Right || key is .End
+            if key is .Up || key is .Down {
+                if cmd { s.caret = if key is .Up { 0 } else { s.nodes[i].body.len() } }
+                else { s.caret = l.offset(c.x, c.y + (if key is .Up { -0.5 } else { 1.5 }) * ROW) }
+            } else if cmd || key is .Home || key is .End {
+                s.caret = l.offset(if right { 100000.0 } else { 0.0 }, c.y + ROW * 0.5)
+            } else if !mods.shift && a != b { s.caret = if right { b } else { a } }
+            else { s.caret = step(s.nodes[i].body, s.caret, right) }
+            if !mods.shift { s.anchor = s.caret }
+            s.typing = false
+        }
+        .Backspace | .Delete => {
+            if a == b { s.anchor = step(s.nodes[i].body, s.caret, key is .Delete) }
+            s.insert("", mut out)
+        }
+        .Space => s.insert(" ", mut out)
+        .Tab => s.insert("\t", mut out)
+        .Enter => if cmd || s.nodes[i].kind == "group" { s.finish() } else { s.insert("\n", mut out) }
+        _ => {}
+    }
+}
+
+fn State.nudge(mut s: State, key: ui.KeyIn, shift: bool, mut out: Vec<Action>) {
+    let amount: f32 = if shift { 20.0 } else { 1.0 }
+    let dx = if key is .Right { amount } else if key is .Left { -amount } else { 0.0 }
+    let dy = if key is .Down { amount } else if key is .Up { -amount } else { 0.0 }
+    s.include_members()
+    let items = s.starts(false)
+    if items.is_empty() { s.left -= dx * 25.0; s.top -= dy * 25.0; return }
+    for a in items { s.nodes[a.i].box = a.box.offset(dx, dy) }
+    s.commit_move(items, false, mut out)
+}
+
+fn State.press(mut s: State, key: ui.KeyIn, mods: ui.Mods, mut out: Vec<Action>) {
+    if key is .Escape {
+        s.up(true, mut out)
+        if s.editing.is_some() { s.finish() } else { s.clear_selection() }
+        return
+    }
+    if !(s.drag is .Idle) { return }
+    if key is .Space && s.editing.is_none() { s.space = true; return }
+    if key is .Char { ch } && (mods.cmd || mods.ctrl) {
+        let p = ui.canvas.Pt.new(s.width * 0.5, s.height * 0.5)
+        if ch == '0' { s.fit(false); return }
+        if ch == '1' { s.fit(true); return }
+        if ch == '+' || ch == '=' { s.scale_at(p, s.zoom * 1.25); return }
+        if ch == '-' { s.scale_at(p, s.zoom / 1.25); return }
+        if s.read_only { return }
+        if ch == 'z' { s.restore(mods.shift, mut out); return }
+        if ch == 'v' { out.push(.Paste); return }
+        if s.editing.is_none() {
+            if ch == 'a' { for n in mut s.nodes { n.selected = true } }
+            if ch == 'd' || ch == 'c' || ch == 'x' {
+                let src = s.selection_text()
+                if src.is_empty() { return }
+                if ch == 'd' { let _ = s.paste_cards(src, mut out) }
+                else { out.push(.Copy(move src)); if ch == 'x' { s.remove_selected(mut out) } }
+            }
+            return
+        }
+    }
+    if s.read_only { return }
+    if s.editing is .Some(i) { s.edit_key(i, key, mods, mut out); return }
+    match key {
+        .Delete | .Backspace => s.remove_selected(mut out)
+        .Left | .Right | .Up | .Down => s.nudge(key, mods.shift, mut out)
+        .Enter => {
+            for i in 0..s.nodes.len() {
+                if !s.nodes[i].selected { continue }
+                if s.nodes[i].kind == "text" || s.nodes[i].kind == "group" {
+                    s.editing = .Some(i)
+                    s.caret = s.nodes[i].body.len()
+                    s.anchor = s.caret
+                } else {
+                    let p = center(s.screen(s.nodes[i].box))
+                    let _ = s.activate(i, p, mods.cmd, mut out)
+                }
+                break
+            }
+        }
+        _ => {}
+    }
+}
+
+fn State.input(mut s: State, move ev: ui.InputEvent, mut out: Vec<Action>) needs { Metrics } {
+    let p = ui.canvas.Pt.new(ev.x, ev.y)
+    match move ev.kind {
+        .Down { button, clicks } => {
+            if s.serial == 0 { s.serial = ev.time_ns }
+            s.down(p, button, clicks, ev.mods, mut out)
+        }
+        .Move => s.motion(p, ev.mods.shift || ev.mods.opt)
+        .Up { .. } => {
+            if p != s.pointer { s.motion(p, ev.mods.shift || ev.mods.opt) }
+            s.up(s.read_only, mut out)
+        }
+        .Cancel | .Blur => { s.up(true, mut out); s.space = false; s.finish() }
+        .Wheel { dx, dy, .. } => {
+            if ev.mods.cmd || ev.mods.ctrl { s.scale_at(p, s.zoom * std.f32.exp(std.num.clamp(dy * 0.008, -1.0, 1.0))) }
+            else { s.left += dx; s.top += dy }
+        }
+        .Key { key, .. } => s.press(key, ev.mods, mut out)
+        .KeyUp { key: .Space } => s.space = false
+        .Text { text } => if !s.read_only {
+            if s.editing.is_some() { s.insert(text, mut out) }
+            else if text == "0" { s.tint("", mut out) }
+            else if text.len() == 1 && text.byte(0) >= '1' && text.byte(0) <= '6' { s.tint(text, mut out) }
+        }
+        _ => {}
+    }
+}
+
+pub fn on(mut s: State, move msg: Msg, mut out: Vec<Action>) needs { Metrics } {
+    let mid = ui.canvas.Pt.new(s.width * 0.5, s.height * 0.5)
+    let at = s.world(mid)
+    if s.read_only && s.editing.is_some() { s.finish() }
+    match move msg {
+        .Input { event, id } => { s.focus = id; s.input(move event, mut out) }
+        .Fit => s.fit(false)
+        .ZoomSelection => s.fit(true)
+        .Zoom(z) => s.scale_at(mid, z)
+        _ if s.read_only || !(s.drag is .Idle) => return
+        .Color(c) => s.tint(c, mut out)
+        .Delete => s.remove_selected(mut out)
+        .Undo => s.restore(false, mut out)
+        .Redo => s.restore(true, mut out)
+        .Duplicate => { let source = s.selection_text(); let _ = s.paste_cards(source, mut out) }
+        .Add { kind, body } => s.create(at, kind, body, mut out)
+        .Connection { label, from_end, to_end } => s.connection(label, from_end, to_end, mut out)
+        .Paste(value) => {
+            if s.editing.is_some() { s.insert(value, mut out) }
+            else if !s.paste_cards(value, mut out) {
+                let link = value.starts_with("https://") || value.starts_with("http://")
+                s.create(at, if link { "link" } else { "text" }, value, mut out)
+            }
+        }
+    }
+    s.settle(s.width, s.height)
+}

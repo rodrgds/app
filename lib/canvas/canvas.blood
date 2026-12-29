@@ -16,6 +16,7 @@ pub struct Node {
     pub background_style: str = ""
     pub title: str = ""
     pub selected: bool = false
+    layout: Layout = Layout {}
     raw: str
     gap: str = ""
 }
@@ -39,6 +40,29 @@ pub struct State {
     pub nodes: Vec<Node> = []
     pub edges: Vec<Edge> = []
     pub read_only: bool = false
+    pub width: f32 = 1000.0
+    pub height: f32 = 720.0
+    pub zoom: f32 = 1.0
+    pub left: f32 = 0.0
+    pub top: f32 = 0.0
+    pub images: Vec<Image> = []
+    pub wanted: Vec<str> = []
+    pub wanted_notes: Vec<str> = []
+    previews: Map<str, str> = Map.new()
+    visible: Vec<u64> = []
+    scroll: f32 = 0.0
+    drag: Drag = .Idle
+    origin: ui.canvas.Pt = ui.canvas.Pt.new(0.0, 0.0)
+    pointer: ui.canvas.Pt = ui.canvas.Pt.new(0.0, 0.0)
+    space: bool = false
+    editing: Option<u64> = .None
+    caret: u64 = 0
+    anchor: u64 = 0
+    typing: bool = false
+    history: Vec<str> = []
+    future: Vec<str> = []
+    serial: u64 = 0
+    focus: ui.Id = ui.Id.none()
     index: Map<str, u64> = Map.new()
     root: str
     node_tail: str = ""
@@ -67,7 +91,7 @@ fn read_node(c: std.json.Cursor, move raw: str, move gap: str) -> Node fails { s
         id: c.field("id")?.as_str()?, kind: move kind, box, body: move body
         color: c.str_or("color", "")?, subpath: c.str_or("subpath", "")?
         background: c.str_or("background", "")?, background_style: c.str_or("backgroundStyle", "")?
-        title: c.str_or("title", "") catch { _ => "" }, raw: move raw, gap: move gap
+        title: c.str_or("title", "") ?? "", raw: move raw, gap: move gap
     }
 }
 

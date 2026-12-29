@@ -1,0 +1,199 @@
+namespace canvas
+
+fn State.starts(s: State, all: bool) -> Vec<Start> {
+    let list: Vec<Start> = []
+    for i in 0..s.nodes.len() {
+        let n: view Node = s.nodes[i]
+        if all || n.selected { list.push(Start { i, box: n.box, selected: n.selected }) }
+    }
+    list
+}
+
+fn State.include_members(mut s: State) {
+    for i in 0..s.nodes.len() {
+        if !s.nodes[i].selected || s.nodes[i].kind != "group" { continue }
+        let group = s.nodes[i].box
+        for n in mut s.nodes { if encloses(group, n.box) { n.selected = true } }
+    }
+}
+
+fn State.handle(s: State, i: u64, p: ui.canvas.Pt) -> Drag {
+    let b = s.screen(s.nodes[i].box)
+    let grip = std.num.min(7.0, std.num.min(b.w, b.h) * 0.24)
+    let side = nearest(b, p, "")
+    if p.dist(port(b, side)) <= grip + 2.0 { return .Wire { i, side } }
+    let x: f32 = if (p.x - b.x).abs() <= grip { -1.0 } else if (p.x - b.right()).abs() <= grip { 1.0 } else { 0.0 }
+    let y: f32 = if (p.y - b.y).abs() <= grip { -1.0 } else if (p.y - b.bottom()).abs() <= grip { 1.0 } else { 0.0 }
+    if x == 0.0 && y == 0.0 { return .Idle }
+    .Resize { item: Start { i, box: s.nodes[i].box, selected: true }, x, y }
+}
+
+fn State.edit_at(mut s: State, i: u64, p: ui.canvas.Pt, shift: bool) {
+    let w = s.world(p)
+    let b = s.nodes[i].box
+    s.editing = .Some(i)
+    s.typing = false
+    s.caret = s.nodes[i].layout.offset(w.x - b.x, w.y - b.y + s.scroll)
+    if !shift { s.anchor = s.caret }
+}
+
+fn State.activate(mut s: State, i: u64, p: ui.canvas.Pt, tab: bool, mut out: Vec<Action>) -> bool {
+    let w = s.world(p)
+    let n: view Node = s.nodes[i]
+    for run in n.layout.runs {
+        if !run.box.contains(w.x - n.box.x, w.y - n.box.y) { continue }
+        if !run.target.is_empty() {
+            if (run.flags & mark.URL) != 0 { out.push(.OpenUrl(run.target.clone())) }
+            else { out.push(.OpenNote { target: run.target.clone(), new_tab: tab }) }
+            return true
+        }
+        if run.task is .Some(done) && !s.read_only && n.kind == "text" {
+            let at = n.body.find_from("[", run.source) ?? return false
+            if at + 2 >= n.body.len() || n.body.byte(at+2) != ']' { return false }
+            s.editing = .Some(i)
+            s.anchor = at + 1
+            s.caret = at + 2
+            s.insert(if done { " " } else { "x" }, mut out)
+            s.finish()
+            return true
+        }
+    }
+    if n.kind == "link" { out.push(.OpenUrl(n.body.clone())); return true }
+    if n.kind == "file" { out.push(.OpenNote { target: "${n.body}${n.subpath}", new_tab: tab }); return true }
+    false
+}
+
+fn State.selected(s: State) -> bool {
+    for n in s.nodes { if n.selected { return true } }
+    for e in s.edges { if e.selected { return true } }
+    false
+}
+
+fn State.controls(mut s: State, p: ui.canvas.Pt, mut out: Vec<Action>) -> bool {
+    if p.x >= s.width - 56.0 && p.x < s.width - 16.0 && p.y >= s.height - 156.0 && p.y < s.height - 16.0 {
+        let mid = ui.canvas.Pt.new(s.width / 2.0, s.height / 2.0)
+        match ((p.y - s.height + 156.0) / 35.0).to_u64() {
+            0 => s.scale_at(mid, s.zoom * 1.25)
+            1 => s.scale_at(mid, s.zoom / 1.25)
+            2 => s.fit(false)
+            _ => s.fit(true)
+        }
+        return true
+    }
+    let x = p.x - (s.width * 0.5 - 112.0)
+    if !s.read_only && s.editing.is_none() && x >= 0.0 && x < 224.0 && p.y >= 16.0 && p.y < 56.0 && s.selected() {
+        let k = (x / 32.0).to_u64()
+        s.tint(if k == 0 { "" } else { "$k" }, mut out)
+        return true
+    }
+    false
+}
+
+fn State.down(mut s: State, p: ui.canvas.Pt, button: ui.Button, clicks: u32, mods: ui.Mods, mut out: Vec<Action>) needs { Metrics } {
+    s.origin = p
+    s.pointer = p
+    if button is .Middle || s.space { s.drag = .Pan { x: s.left, y: s.top }; return }
+    if !(button is .Left) { return }
+    if s.controls(p, mut out) { return }
+    let hit = s.at(p, if s.zoom < DETAIL { 0.0 } else { 7.0 })
+    if !s.read_only && s.editing.is_some() && s.editing == hit && hit is .Some(i) {
+        s.edit_at(i, p, mods.shift)
+        s.drag = .SelectText
+        return
+    }
+    s.finish()
+    let cmd = mods.cmd || mods.ctrl
+    if hit is .Some(i) {
+        let b = s.screen(s.nodes[i].box)
+        if (s.read_only || cmd || clicks >= 2) && s.activate(i, p, cmd, mut out) { return }
+        if !s.read_only && !mods.shift && s.zoom >= DETAIL {
+            let mode = s.handle(i, p)
+            if !(mode is .Idle) {
+                s.clear_selection()
+                s.nodes[i].selected = true
+                s.drag = move mode
+                return
+            }
+        }
+        if mods.shift && s.nodes[i].selected { s.nodes[i].selected = false; return }
+        if !mods.shift && !s.nodes[i].selected { s.clear_selection() }
+        s.nodes[i].selected = true
+        if s.read_only { s.drag = .Pan { x: s.left, y: s.top }; return }
+        if clicks >= 2 && (s.nodes[i].kind == "text" || s.nodes[i].kind == "group") {
+            if s.zoom < DETAIL { s.scale_at(center(b), 1.0) }
+            s.editing = .Some(i)
+            s.settle(s.width, s.height)
+            s.edit_at(i, p, false)
+            return
+        }
+        s.include_members()
+        if mods.opt { let contents = s.selection_text(); let _ = s.paste_cards(contents, mut out) }
+        s.drag = .Move(s.starts(false))
+        return
+    }
+    if !mods.shift { s.clear_selection() }
+    for i in 0..s.edges.len() {
+        if s.route(s.edges[i]) is .Some(q) && q.hit(p) {
+            s.edges[i].selected = !s.edges[i].selected
+            return
+        }
+    }
+    if s.read_only { s.drag = .Pan { x: s.left, y: s.top } }
+    else if clicks >= 2 { let at = s.world(p); s.create(at, "text", "", mut out) }
+    else { s.drag = .Box(s.starts(true)) }
+}
+
+fn State.motion(mut s: State, p: ui.canvas.Pt, free: bool) {
+    s.pointer = p
+    let dx = (p.x - s.origin.x) / s.zoom
+    let dy = (p.y - s.origin.y) / s.zoom
+    let mode = std.mem.replace(mut s.drag, .Idle)
+    match mode {
+        .Pan { x, y } => { s.left = x + p.x - s.origin.x; s.top = y + p.y - s.origin.y }
+        .Box(items) => {
+            let box = between(s.world(s.origin), s.world(p))
+            for a in items { s.nodes[a.i].selected = a.selected || (p.dist(s.origin) > 3.0 && intersects(box, a.box)) }
+        }
+        .Move(items) => {
+            if !items.is_empty() {
+                let b = items[0].box
+                let x = if dx.abs() < 0.01 { 0.0 } else { snap(b.x + dx, free) - b.x }
+                let y = if dy.abs() < 0.01 { 0.0 } else { snap(b.y + dy, free) - b.y }
+                for a in items { s.nodes[a.i].box = a.box.offset(x, y) }
+            }
+        }
+        .Resize { item, x, y } => {
+            let b = item.box
+            if x < 0.0 { let r = b.right(); b.x = std.num.min(r - 60.0, snap(b.x + dx, free)); b.w = r - b.x }
+            if y < 0.0 { let end = b.bottom(); b.y = std.num.min(end - 40.0, snap(b.y + dy, free)); b.h = end - b.y }
+            if x > 0.0 { b.w = std.num.max(60.0, snap(b.w + dx, free)) }
+            if y > 0.0 { b.h = std.num.max(40.0, snap(b.h + dy, free)) }
+            s.nodes[item.i].box = b
+        }
+        .SelectText => if s.editing is .Some(i) { s.edit_at(i, p, true) }
+        _ => {}
+    }
+    s.drag = move mode
+}
+
+fn State.commit_move(mut s: State, items: Vec<Start>, cancel: bool, mut out: Vec<Action>) {
+    let changed = false
+    for a in items {
+        if cancel { s.nodes[a.i].box = a.box }
+        else if s.nodes[a.i].box != a.box {
+            if !changed { s.checkpoint(); changed = true }
+            s.nodes[a.i].store(a.box)
+        }
+    }
+    if changed { out.push(.Changed) }
+}
+
+fn State.up(mut s: State, cancel: bool, mut out: Vec<Action>) {
+    let mode = std.mem.replace(mut s.drag, .Idle)
+    match move mode {
+        .Move(items) => s.commit_move(items, cancel, mut out)
+        .Resize { item, .. } => s.commit_move([item], cancel, mut out)
+        .Wire { i, side } => if !cancel { s.connect(i, side, s.pointer, mut out) }
+        _ => {}
+    }
+}

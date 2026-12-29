@@ -1,0 +1,224 @@
+namespace canvas
+
+pub enum Action {
+    Changed
+    OpenNote { target: str, new_tab: bool }
+    OpenUrl(str)
+    Copy(str)
+    Paste
+    Focus(ui.Id)
+}
+
+pub enum Msg {
+    Input { event: ui.InputEvent, id: ui.Id }
+    Fit
+    ZoomSelection
+    Zoom(f32)
+    Color(str)
+    Delete
+    Duplicate
+    Undo
+    Redo
+    Paste(str)
+    Add { kind: str, body: str }
+    Connection { label: str, from_end: str, to_end: str }
+}
+
+fn State.clear_selection(mut s: State) {
+    for n in mut s.nodes { n.selected = false }
+    for e in mut s.edges { e.selected = false }
+}
+
+fn State.finish(mut s: State) {
+    s.editing = .None
+    s.scroll = 0.0
+    s.typing = false
+}
+
+fn State.checkpoint(mut s: State) {
+    let source = text(s)
+    let limit = std.num.clamp(6000000 / std.num.max(1, source.len()), 1, 64)
+    if s.history.len() >= limit { let _ = s.history.remove(0) ?? return }
+    s.history.push(move source)
+    s.future.clear()
+}
+
+fn State.restore(mut s: State, redo: bool, mut out: Vec<Action>) {
+    let source = if redo { s.future.pop() ?? return } else { s.history.pop() ?? return }
+    let old = new(source) ?? return
+    let current = text(s)
+    if redo { s.history.push(move current) } else { s.future.push(move current) }
+    s.finish()
+    s.drag = .Idle
+    s.root = move old.root
+    s.node_tail = move old.node_tail
+    s.edge_tail = move old.edge_tail
+    s.nodes = move old.nodes
+    s.edges = move old.edges
+    s.index = move old.index
+    out.push(.Changed)
+}
+
+fn State.next_id(mut s: State) -> str {
+    loop {
+        s.serial += 1
+        let id = std.text.fmt_hex_u64(s.serial, 16)
+        if s.index.contains(id) { continue }
+        let used = for e in s.edges { if e.id == id { break true } } else { false }
+        if !used { return id }
+    }
+}
+
+fn body_key(kind: str) -> str {
+    match kind { "text" => "text", "file" => "file", "link" => "url", _ => "label" }
+}
+
+fn State.add_node(mut s: State, move n: Node) {
+    if s.nodes.is_empty() && s.node_tail.is_empty() { s.node_tail = "\n\t" }
+    s.index.insert(n.id.clone(), s.nodes.len())
+    s.nodes.push(move n)
+}
+
+fn State.add_edge(mut s: State, move e: Edge) {
+    if s.edges.is_empty() && s.edge_tail.is_empty() { s.edge_tail = "\n\t" }
+    s.edges.push(move e)
+}
+
+fn State.create(mut s: State, p: ui.canvas.Pt, kind: str, body: str, mut out: Vec<Action>) {
+    if !(kind == "text" || kind == "link" || kind == "file" || kind == "group") { return }
+    s.finish()
+    s.checkpoint()
+    s.clear_selection()
+    let id = s.next_id()
+    let w: f32 = if kind == "group" { 600.0 } else { 320.0 }
+    let h: f32 = if kind == "group" { 400.0 } else { 180.0 }
+    let x = snap(p.x - w * 0.5, false)
+    let y = snap(p.y - h * 0.5, false)
+    let raw = "{\"id\":\"$id\",\"type\":\"$kind\",\"${body_key(kind)}\":${std.json.encode(body)},\"x\":${x.to_i64()},\"y\":${y.to_i64()},\"width\":${w.to_i64()},\"height\":${h.to_i64()}}"
+    let i = s.nodes.len()
+    s.add_node(Node { id: move id, kind: kind.clone(), body: body.clone(), box: ui.Rect.new(x, y, w, h), raw: move raw, gap: "\n\t\t", selected: true })
+    if kind == "text" || kind == "group" {
+        s.editing = .Some(i)
+        s.caret = body.len()
+        s.anchor = s.caret
+        out.push(.Focus(s.focus))
+    }
+    out.push(.Changed)
+}
+
+fn State.connect(mut s: State, i: u64, side: u8, p: ui.canvas.Pt, mut out: Vec<Action>) {
+    let .Some(j) = s.at(p, 12.0) else { return }
+    if i == j { return }
+    s.checkpoint()
+    s.clear_selection()
+    let id = s.next_id()
+    let a = s.nodes[i].id.clone()
+    let b = s.nodes[j].id.clone()
+    let start = side_name(side)
+    let end = side_name(nearest(s.screen(s.nodes[j].box), p, ""))
+    let raw = "{\"id\":\"$id\",\"fromNode\":${std.json.encode(a)},\"fromSide\":\"$start\",\"toNode\":${std.json.encode(b)},\"toSide\":\"$end\"}"
+    s.add_edge(Edge { id: move id, source: move a, target: move b, from_side: move start, to_side: move end, raw: move raw, gap: "\n\t\t", selected: true })
+    out.push(.Changed)
+}
+
+fn State.remove_selected(mut s: State, mut out: Vec<Action>) {
+    let ids = Set.new<str>()
+    for n in s.nodes { if n.selected { let _ = ids.insert(n.id.clone()) } }
+    let any = for e in s.edges { if e.selected { break true } } else { false }
+    if !any && ids.len() == 0 { return }
+    s.checkpoint()
+    s.finish()
+    s.nodes.retain { n => !n.selected }
+    s.edges.retain { e => !e.selected && !ids.contains(e.source) && !ids.contains(e.target) }
+    s.index.clear()
+    for i in 0..s.nodes.len() { s.index.insert(s.nodes[i].id.clone(), i) }
+    out.push(.Changed)
+}
+
+fn State.tint(mut s: State, color: str, mut out: Vec<Action>) {
+    let changed = false
+    for n in s.nodes { if n.selected && n.color != color { changed = true } }
+    for e in s.edges { if e.selected && e.color != color { changed = true } }
+    if !changed { return }
+    s.checkpoint()
+    let value = if color.is_empty() { "" } else { std.json.encode(color) }
+    for n in mut s.nodes {
+        if n.selected && n.color != color { n.color = color.clone(); n.raw = patch(n.raw, "color", value) }
+    }
+    for e in mut s.edges {
+        if e.selected && e.color != color { e.color = color.clone(); e.raw = patch(e.raw, "color", value) }
+    }
+    out.push(.Changed)
+}
+
+fn State.connection(mut s: State, label: str, from_end: str, to_end: str, mut out: Vec<Action>) {
+    let changed = false
+    for e in s.edges { if e.selected && (e.label != label || e.from_end != from_end || e.to_end != to_end) { changed = true } }
+    if !changed { return }
+    s.checkpoint()
+    for e in mut s.edges {
+        if !e.selected { continue }
+        if e.label != label { e.raw = patch(e.raw, "label", std.json.encode(label)); e.label = label.clone() }
+        if e.from_end != from_end { e.raw = patch(e.raw, "fromEnd", std.json.encode(from_end)); e.from_end = from_end.clone() }
+        if e.to_end != to_end { e.raw = patch(e.raw, "toEnd", std.json.encode(to_end)); e.to_end = to_end.clone() }
+    }
+    out.push(.Changed)
+}
+
+fn Node.store(mut n: Node, b: ui.Rect) {
+    if n.box.x != b.x { n.raw = patch(n.raw, "x", "${n.box.x.to_i64()}") }
+    if n.box.y != b.y { n.raw = patch(n.raw, "y", "${n.box.y.to_i64()}") }
+    if n.box.w != b.w { n.raw = patch(n.raw, "width", "${n.box.w.to_i64()}") }
+    if n.box.h != b.h { n.raw = patch(n.raw, "height", "${n.box.h.to_i64()}") }
+}
+
+fn State.selection_text(s: State) -> str {
+    let nodes = "["
+    let edges = "["
+    let ids = Set.new<str>()
+    for n in s.nodes {
+        if !n.selected { continue }
+        let _ = ids.insert(n.id.clone())
+        append_record(mut nodes, "", n.raw)
+    }
+    if ids.len() == 0 { return "" }
+    for e in s.edges {
+        if ids.contains(e.source) && ids.contains(e.target) { append_record(mut edges, "", e.raw) }
+    }
+    "{\"nodes\":$nodes],\"edges\":$edges]}"
+}
+
+fn State.paste_cards(mut s: State, source: str, mut out: Vec<Action>) -> bool {
+    let board = new(source) ?? return false
+    if board.nodes.is_empty() { return false }
+    s.finish()
+    s.checkpoint()
+    s.clear_selection()
+    let names = Map.new<str, str>()
+    for i in 0..board.nodes.len() {
+        let n = board.nodes[i].clone()
+        let id = s.next_id()
+        names.insert(move n.id, id.clone())
+        n.id = move id
+        n.raw = patch(n.raw, "id", std.json.encode(n.id))
+        let box = n.box
+        n.box = box.offset(40.0, 40.0)
+        n.store(box)
+        n.selected = true
+        n.gap = "\n\t\t"
+        s.add_node(move n)
+    }
+    for i in 0..board.edges.len() {
+        let e = board.edges[i].clone()
+        e.source = names.get(e.source) ?? continue
+        e.target = names.get(e.target) ?? continue
+        e.id = s.next_id()
+        e.raw = patch(e.raw, "id", std.json.encode(e.id))
+        e.raw = patch(e.raw, "fromNode", std.json.encode(e.source))
+        e.raw = patch(e.raw, "toNode", std.json.encode(e.target))
+        e.gap = "\n\t\t"
+        s.add_edge(move e)
+    }
+    out.push(.Changed)
+    true
+}

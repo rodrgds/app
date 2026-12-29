@@ -1,0 +1,151 @@
+namespace canvas
+
+@derive(Copy)
+struct Start { i: u64, box: ui.Rect, selected: bool }
+
+enum Drag {
+    Idle
+    Pan { x: f32, y: f32 }
+    Box(Vec<Start>)
+    Move(Vec<Start>)
+    Resize { item: Start, x: f32, y: f32 }
+    Wire { i: u64, side: u8 }
+    SelectText
+}
+
+fn between(a: ui.canvas.Pt, b: ui.canvas.Pt) -> ui.Rect {
+    ui.Rect.new(std.num.min(a.x, b.x), std.num.min(a.y, b.y), (a.x - b.x).abs(), (a.y - b.y).abs())
+}
+
+fn intersects(a: ui.Rect, b: ui.Rect) -> bool {
+    a.right() >= b.x && b.right() >= a.x && a.bottom() >= b.y && b.bottom() >= a.y
+}
+
+fn encloses(a: ui.Rect, b: ui.Rect) -> bool {
+    a.x <= b.x && a.y <= b.y && a.right() >= b.right() && a.bottom() >= b.bottom()
+}
+
+pub fn State.screen(s: State, b: ui.Rect) -> ui.Rect {
+    ui.Rect.new(s.left + b.x * s.zoom, s.top + b.y * s.zoom, b.w * s.zoom, b.h * s.zoom)
+}
+
+fn State.world(s: State, p: ui.canvas.Pt) -> ui.canvas.Pt {
+    ui.canvas.Pt.new((p.x - s.left) / s.zoom, (p.y - s.top) / s.zoom)
+}
+
+fn State.scale_at(mut s: State, p: ui.canvas.Pt, zoom: f32) {
+    let a = s.world(p)
+    s.zoom = std.num.clamp(zoom, 0.005, 5.0)
+    s.left = p.x - a.x * s.zoom
+    s.top = p.y - a.y * s.zoom
+}
+
+fn State.fit(mut s: State, selection: bool) {
+    let bounds = ui.Rect.zero()
+    let any = false
+    for n in s.nodes {
+        if selection && !n.selected { continue }
+        let b = n.box
+        if !any { bounds = b; any = true; continue }
+        let x = std.num.min(bounds.x, b.x)
+        let y = std.num.min(bounds.y, b.y)
+        bounds = ui.Rect.new(x, y, std.num.max(bounds.right(), b.right()) - x, std.num.max(bounds.bottom(), b.bottom()) - y)
+    }
+    if !any && selection { return }
+    let z = std.num.min((s.width - 96.0) / std.num.max(1.0, bounds.w), (s.height - 96.0) / std.num.max(1.0, bounds.h))
+    s.zoom = if any { std.num.clamp(z, 0.005, 2.0) } else { 1.0 }
+    s.left = (s.width - bounds.w * s.zoom) * 0.5 - bounds.x * s.zoom
+    s.top = (s.height - bounds.h * s.zoom) * 0.5 - bounds.y * s.zoom
+}
+
+fn side_name(side: u8) -> str {
+    match side { 0 => "top", 1 => "right", 2 => "bottom", _ => "left" }
+}
+
+fn direction(side: u8) -> ui.canvas.Pt {
+    match side {
+        0 => ui.canvas.Pt.new(0.0, -1.0)
+        1 => ui.canvas.Pt.new(1.0, 0.0)
+        2 => ui.canvas.Pt.new(0.0, 1.0)
+        _ => ui.canvas.Pt.new(-1.0, 0.0)
+    }
+}
+
+fn center(b: ui.Rect) -> ui.canvas.Pt { ui.canvas.Pt.new(b.x + b.w * 0.5, b.y + b.h * 0.5) }
+
+fn port(b: ui.Rect, side: u8) -> ui.canvas.Pt {
+    let d = direction(side)
+    center(b).translate(d.x * b.w * 0.5, d.y * b.h * 0.5)
+}
+
+fn nearest(b: ui.Rect, p: ui.canvas.Pt, side: str) -> u8 {
+    match side {
+        "top" => 0
+        "right" => 1
+        "bottom" => 2
+        "left" => 3
+        _ => {
+            let dx = p.x - center(b).x
+            let dy = p.y - center(b).y
+            if dx.abs() * b.h > dy.abs() * b.w { if dx > 0.0 { 1 } else { 3 } }
+            else { if dy > 0.0 { 2 } else { 0 } }
+        }
+    }
+}
+
+@derive(Copy)
+struct Curve { a: ui.canvas.Pt, b: ui.canvas.Pt, c: ui.canvas.Pt, d: ui.canvas.Pt, start: u8, end: u8 }
+
+fn curve(a: ui.canvas.Pt, start: u8, d: ui.canvas.Pt, end: u8, z: f32) -> Curve {
+    let from = direction(start)
+    let to = direction(end)
+    let pull = std.num.clamp(a.dist(d) * 0.44, 24.0 * z, 350.0 * z)
+    Curve { a, b: a.translate(from.x * pull, from.y * pull), c: d.translate(to.x * pull, to.y * pull), d, start, end }
+}
+
+fn State.route(s: State, e: Edge) -> Option<Curve> {
+    let a = s.screen(s.nodes[s.index.get(e.source) ?? return .None].box)
+    let b = s.screen(s.nodes[s.index.get(e.target) ?? return .None].box)
+    let start = nearest(a, center(b), e.from_side)
+    let end = nearest(b, center(a), e.to_side)
+    .Some(curve(port(a, start), start, port(b, end), end, s.zoom))
+}
+
+fn Curve.point(q: Curve, t: f32) -> ui.canvas.Pt {
+    let u = 1.0 - t
+    let a = u * u * u
+    let b = 3.0 * u * u * t
+    let c = 3.0 * u * t * t
+    let d = t * t * t
+    ui.canvas.Pt.new(a * q.a.x + b * q.b.x + c * q.c.x + d * q.d.x, a * q.a.y + b * q.b.y + c * q.c.y + d * q.d.y)
+}
+
+fn Curve.hit(q: Curve, p: ui.canvas.Pt) -> bool {
+    let a = q.a
+    for i in 1..=32 {
+        let b = q.point(i.to_f32() / 32.0)
+        let x = b.x - a.x
+        let y = b.y - a.y
+        let u = std.num.clamp(((p.x - a.x) * x + (p.y - a.y) * y) / std.num.max(0.01, x*x + y*y), 0.0, 1.0)
+        if p.dist(a.translate(u*x, u*y)) < 6.0 { return true }
+        a = b
+    }
+    false
+}
+
+fn snap(x: f32, free: bool) -> f32 {
+    if free { std.f32.round(x) } else { 20.0 * std.f32.round(x / 20.0) }
+}
+
+fn State.at(s: State, p: ui.canvas.Pt, margin: f32) -> Option<u64> {
+    for groups in [false, true] {
+        let i = s.nodes.len()
+        while i > 0 {
+            i -= 1
+            if (s.nodes[i].kind == "group") != groups { continue }
+            let b = s.screen(s.nodes[i].box)
+            if ui.Rect.new(b.x - margin, b.y - margin, b.w + 2.0 * margin, b.h + 2.0 * margin).contains(p.x, p.y) { return .Some(i) }
+        }
+    }
+    .None
+}

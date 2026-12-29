@@ -1,0 +1,240 @@
+/// Card layout stays in document coordinates. A zoom only changes the transform.
+namespace canvas
+
+pub service Metrics {
+    fn offsets(t: str, size: f32, face: u8, at: Vec<u64>, mut xs: Vec<f32>)
+}
+
+pub layer Metrics.Host(host: u64): Metrics needs { ui.WindowHost } {
+    fn offsets(t: str, size: f32, face: u8, at: Vec<u64>, mut xs: Vec<f32>) {
+        let bytes = std.bytes.of_str(t)
+        let count = ui.host_field_offsets(host, bytes, size, face.to_u64(), at, mut xs)
+        if count == 0 { fixed(size, at, mut xs) }
+    }
+}
+
+fn fixed(size: f32, at: Vec<u64>, mut xs: Vec<f32>) {
+    xs.clear()
+    for i in 0..at.len() { xs.push(i.to_f32() * size * 0.52) }
+}
+
+pub layer Metrics.Fixed: Metrics {
+    fn offsets(_t: str, size: f32, _face: u8, at: Vec<u64>, mut xs: Vec<f32>) { fixed(size, at, mut xs) }
+}
+
+pub struct Image { pub target: str, pub id: ui.ImageId, pub w: f32, pub h: f32 }
+
+const DETAIL: f32 = 0.32
+const PAD: f32 = 14.0
+const ROW: f32 = 24.0
+
+@derive(Copy)
+struct Cell { at: u64, x: f32, y: f32 }
+
+struct Run {
+    box: ui.Rect
+    text: str
+    size: f32
+    face: u8
+    flags: u16
+    target: str = ""
+    muted: bool = false
+    task: Option<bool> = .None
+    source: u64 = 0
+}
+
+struct Layout {
+    width: f32 = -1.0
+    raw: bool = false
+    runs: Vec<Run> = []
+    cells: Vec<Cell> = []
+    y: f32 = PAD
+    x: f32 = PAD
+    indent: f32 = PAD
+    h: f32 = ROW
+}
+
+fn Layout.wrap(mut l: Layout) {
+    l.x = l.indent
+    l.y += l.h
+}
+
+fn Layout.span(mut l: Layout, t: str, size: f32, face: u8, flags: u16, target: str, muted: bool, offset: u64) needs { Metrics } {
+    if t.is_empty() {
+        if l.raw { l.cells.push(Cell { at: offset, x: l.x, y: l.y }) }
+        return
+    }
+    let at: Vec<u64> = []
+    let xs: Vec<f32> = []
+    for i in 0..=t.len() { if t.is_char_boundary(i) { at.push(i) } }
+    Metrics.offsets(t, size, face, at, mut xs)
+    let i: u64 = 0
+    while i + 1 < at.len() {
+        let j = i
+        let space = i
+        let room = l.width - PAD - l.x
+        while j + 1 < at.len() && xs[j+1] - xs[i] <= room {
+            if t.byte(at[j]) == ' ' || t.byte(at[j]) == '/' { space = j + 1 }
+            j += 1
+        }
+        if j + 1 < at.len() {
+            if space > i { j = space }
+            else if l.x > l.indent { l.wrap(); continue }
+            else if j == i { j += 1 }
+        }
+        let w = xs[j] - xs[i]
+        l.runs.push(Run { box: ui.Rect.new(l.x, l.y, w, l.h), text: t[at[i]..at[j]].clone(), size, face, flags, target: target.clone(), muted })
+        if l.raw {
+            for k in i..j { l.cells.push(Cell { at: offset + at[k], x: l.x + xs[k] - xs[i], y: l.y }) }
+        }
+        l.x += w
+        i = j
+        if i + 1 < at.len() { l.wrap() }
+    }
+    if l.raw { l.cells.push(Cell { at: offset + t.len(), x: l.x, y: l.y }) }
+}
+
+fn Layout.line(mut l: Layout, t: str, m: mark.Line, offset: u64) needs { Metrics } {
+    let size = look.TEXT_PT
+    let list = m.block is .Bullet || m.block is .Ordered || m.block is .Task { .. }
+    l.indent = if list { PAD + 22.0 + m.depth.to_f32() * 18.0 } else { PAD }
+    l.x = l.indent
+    l.h = ROW
+    if m.block is .Heading { level } {
+        size = match level { 1 => 28.0, 2 => 24.0, 3 => 21.0, _ => 18.0 }
+        l.h = size * 1.35
+        if l.y > PAD { l.y += 6.0 }
+    }
+    if m.block is .Blank { l.y += 10.0; return }
+    if list {
+        let marker = if m.block is .Ordered { t[m.marker_start.to_u64()..m.marker_end.to_u64()].trim() } else { "•" }
+        let task: Option<bool> = match m.block { .Task { done } => .Some(done), _ => .None }
+        l.runs.push(Run { box: ui.Rect.new(l.x - 21.0, l.y, 20.0, l.h), text: move marker, size, face: look.SERIF, flags: 0, task, source: offset + m.marker_start.to_u64() })
+    }
+    for g in m.spans {
+        if (g.flags & (mark.HIDDEN | mark.SYNTAX)) != 0 { continue }
+        let code = (g.flags & mark.CODE) != 0 || m.block is .Code
+        let bold = (g.flags & mark.BOLD) != 0 || m.block is .Heading { .. }
+        let face = if code { look.MONO } else if bold { look.SERIF_BOLD } else if (g.flags & mark.ITALIC) != 0 { look.SERIF_ITALIC } else { look.SERIF }
+        let target = m.targets.get(g.target.to_u64()) ?? ""
+        let done = m.block is .Task { done: true }
+        let flags = if done { g.flags | mark.STRIKE } else { g.flags }
+        l.span(t[g.start.to_u64()..g.end.to_u64()], if code { size * 0.9 } else { size }, face, flags, target, done, offset)
+    }
+    l.y += l.h
+}
+
+fn Layout.lines(mut l: Layout, t: str) needs { Metrics } {
+    let state: mark.State = .Body
+    let m = mark.Line {}
+    let start: u64 = 0
+    while start <= t.len() {
+        let end = t.find_from("\n", start) ?? t.len()
+        if l.raw {
+            l.x = PAD
+            l.span(t[start..end], look.TEXT_PT, look.SERIF, 0, "", false, start)
+            l.y += ROW
+        } else {
+            let stop = if end > start && t.byte(end-1) == '\r' { end-1 } else { end }
+            state = mark.line(t[start..stop], state, mut m)
+            l.line(t[start..stop], m, start)
+        }
+        start = end + 1
+    }
+}
+
+fn host_name(url: str) -> str {
+    let start = try { url.find("://")? + 3 } catch { std.NotFound {} => 0 }
+    let end = start
+    while end < url.len() && url.byte(end) != '/' && url.byte(end) != '?' && url.byte(end) != '#' { end += 1 }
+    url[start..end].clone()
+}
+
+fn picture(n: Node) -> bool {
+    if n.kind != "file" { return false }
+    match std.text.lower(std.path.extension(n.body) ?? "") {
+        "png" | "webp" | "jpg" | "jpeg" | "gif" | "avif" | "heic" => true
+        _ => false
+    }
+}
+
+fn layout(n: Node, raw: bool, previews: Map<str, str>) -> Layout needs { Metrics } {
+    let l = Layout { width: n.box.w, raw }
+    if raw || n.kind == "text" { l.lines(n.body) }
+    else if n.kind == "link" || n.kind == "file" {
+        let title = if !n.title.is_empty() { n.title.clone() }
+            else if n.kind == "link" { host_name(n.body) }
+            else { (std.path.file_name(n.body) ?? n.body.clone()).replace(".md", "") }
+        l.h = 27.0
+        l.span(title, 19.0, look.SERIF_BOLD, 0, "", false, 0)
+        l.wrap()
+        l.h = 20.0
+        if n.kind == "link" { l.span(n.body, look.UI_PT, 0, mark.URL, n.body, true, 0) }
+        else if previews.get_view(n.body) is .Some(preview) { l.lines(preview) }
+    }
+    l
+}
+
+fn Layout.cell(l: Layout, at: u64) -> Cell {
+    for c in l.cells { if c.at >= at { return c } }
+    Cell { at, x: PAD, y: PAD }
+}
+
+fn Layout.offset(l: Layout, x: f32, y: f32) -> u64 {
+    let distance: f32 = 1.0e30
+    let result: u64 = 0
+    for c in l.cells {
+        let d = (c.y + ROW * 0.5 - y).abs() * 10000.0 + (c.x - x).abs()
+        if d < distance { distance = d; result = c.at }
+    }
+    result
+}
+
+pub fn State.picture_room(s: State, target: str) -> f32 {
+    let w: f32 = 0.0
+    for i in s.visible {
+        if s.nodes[i].body == target { w = std.num.max(w, s.nodes[i].box.w * s.zoom) }
+    }
+    w
+}
+
+fn State.image(s: State, target: str) -> Option<view Image> {
+    for im in s.images { if im.target == target { return .Some(im) } }
+    .None
+}
+
+pub fn State.preview(mut s: State, path: str, body: str) needs { Metrics } {
+    let end = body.floor_char_boundary(std.num.min(body.len(), 2048))
+    s.previews.insert(path.clone(), body[0..end].clone())
+    for n in mut s.nodes { if n.kind == "file" && n.body == path { n.layout.width = -1.0 } }
+    s.settle(s.width, s.height)
+}
+
+pub fn State.settle(mut s: State, width: f32, height: f32) needs { Metrics } {
+    s.width = width
+    s.height = height
+    s.visible.clear()
+    s.wanted.clear()
+    s.wanted_notes.clear()
+    let clip = ui.Rect.new(-12.0, -12.0, width + 24.0, height + 60.0)
+    for i in 0..s.nodes.len() {
+        if !intersects(clip, s.screen(s.nodes[i].box)) { continue }
+        s.visible.push(i)
+        let raw = s.editing == .Some(i)
+        if s.zoom < DETAIL && !raw { continue }
+        if s.nodes[i].kind == "file" {
+            let path: view str = s.nodes[i].body
+            if picture(s.nodes[i]) {
+                if s.image(path).is_none() && !s.wanted.contains(path) { s.wanted.push(path.to_owned()) }
+            } else if !s.previews.contains(path) && !s.wanted_notes.contains(path) { s.wanted_notes.push(path.to_owned()) }
+        }
+        if s.nodes[i].layout.width != s.nodes[i].box.w || s.nodes[i].layout.raw != raw {
+            let fresh = layout(s.nodes[i], raw, s.previews)
+            s.nodes[i].layout = move fresh
+        }
+        if raw {
+            let y = s.nodes[i].layout.cell(s.caret).y
+            s.scroll = std.num.max(0.0, std.num.clamp(s.scroll, y + ROW + 6.0 - s.nodes[i].box.h, y - 4.0))
+        }
+    }
+}
