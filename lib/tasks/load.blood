@@ -13,6 +13,9 @@ priv struct Row {
 }
 
 priv struct Snapshot {
+    // Read-only loads need IDs for collision handling, but no undo text or original rows.
+    priv editing: bool = true
+    priv seen: Set<str> = Set.new()
     priv notes: Map<str, str> = Map.new()
     priv index: Map<str, std.json.Value> = Map.new()
     priv meta: Map<str, std.json.Value> = Map.new()
@@ -49,20 +52,31 @@ priv fn number(v: std.json.Value, key: str, fallback: u64) -> u64 {
 }
 
 priv fn strings(v: std.json.Value, key: str) -> Vec<str> {
-    if v.get_view(key) is .Some(x) { return std.json.decode<Vec<str>>(x.encode()) ?? [] }
-    []
+    let .Some(x) = v.get_view(key) else { return [] }
+    let .List { items } = x else { return [] }
+    let result: Vec<str> = Vec.with_capacity(items.len())
+    for i in 0..items.len() { result.push(items.get(i).as_str() ?? return []) }
+    result
 }
 
 priv fn object(text: str) -> Map<str, std.json.Value> fails { Error } {
     std.json.decode<Map<str, std.json.Value>>(text) catch { _ => fail .Invalid(INDEX) }
 }
 
+priv fn index_map(index: Map<str, std.json.Value>, name: str) -> Map<str, std.json.Value> fails { Error } {
+    let .Some(value) = index.get_view(name) else { fail .Invalid(INDEX) }
+    let .Object { keys, values } = value else { fail .Invalid(INDEX) }
+    let fields: Map<str, std.json.Value> = Map.with_capacity(keys.len())
+    for i in 0..keys.len() { fields.insert(keys.get(i).clone(), values.get(i).clone()) }
+    fields
+}
+
 priv fn read_index(mut s: Snapshot, text: str) fails { Error } {
     let empty = r#"{"version":1,"byId":{},"slots":{}}"#
-    s.index = object(if text.trim() == "" { empty } else { text })?
+    s.index = object(if text.trim_view() == "" { empty } else { text })?
     if (s.index.get("version") ?? .Null).as_u64() != .Some(1) { fail .Invalid(INDEX) }
-    s.meta = object((s.index.get("byId") ?? .Null).encode())?
-    s.slots = object((s.index.get("slots") ?? .Null).encode())?
+    s.meta = index_map(s.index, "byId")?
+    s.slots = index_map(s.index, "slots")?
 }
 
 priv fn read_repeat(v: std.json.Value) -> Repeat {
@@ -99,20 +113,20 @@ priv fn merge_meta(mut task: Task, v: std.json.Value) {
 priv fn scan_note(mut s: Snapshot, text: str, due: str, today: str) {
     let path = path_for(due)
     let scan = Scan {}
-    let lines = text.split("\n")
+    let lines = text.lines_views()
     for i in 0..lines.len() {
-        let raw = lines[i].strip_suffix("\r") ?? lines[i].clone()
+        let raw: view str = lines[i]
         if !visible(mut scan, raw, i, false) { continue }
         let .Some(task) = parse_line(raw) else { continue }
         if task.completed && task.id.starts_with("setup-done-") { continue }
         let pinned = task.id != ""
         if !pinned { task.id = line_key(path, task.title) }
-        if s.rows.contains(task.id) {
+        if s.seen.contains(task.id) {
             if pinned { let _ = s.ambiguous.insert(task.id.clone()) }
             let base = line_key(path, raw)
             task.id = base.clone()
             let n: u64 = 1
-            while s.rows.contains(task.id) {
+            while s.seen.contains(task.id) {
                 task.id = "$base-$n"
                 n += 1
             }
@@ -122,13 +136,16 @@ priv fn scan_note(mut s: Snapshot, text: str, due: str, today: str) {
         task.due = due.clone()
         task.line = i
         task.source_path = path.clone()
-        task.order = s.rows.len()
+        task.order = s.seen.len()
+        let _ = s.seen.insert(task.id.clone())
         if task.completed { task.completed_date = task.created.clone() }
         if s.meta.get_view(task.id) is .Some(meta) { merge_meta(mut task, meta) }
         let placeholder = !pinned && !task.completed && task.labels.is_empty() && s.slots.contains(task.id)
-        if !placeholder { s.store.tasks.push(task.clone()) }
-        let id = task.id.clone()
-        s.rows.insert(move id, Row { task, raw, pinned, placeholder })
+        if s.editing {
+            let id = task.id.clone()
+            s.rows.insert(move id, Row { task: task.clone(), raw: raw.to_owned(), pinned, placeholder })
+        }
+        if !placeholder { s.store.tasks.push(move task) }
     }
 }
 
@@ -170,12 +187,13 @@ priv fn read_settings(mut s: Store, raw: str) {
     }
 }
 
-priv fn snapshot(root: str, today: str) -> Snapshot needs { std.sys.Fs } fails { Error } {
+priv fn snapshot(root: str, today: str, editing: bool = true) -> Snapshot needs { std.sys.Fs } fails { Error } {
     if !valid_date(today) { fail .Invalid(today.clone()) }
-    let s = Snapshot {}
-    let index = read_file(root, INDEX)?
-    read_index(mut s, index.clone() ?? "")?
-    if index is .Some(raw) { s.notes.insert(INDEX.clone(), raw.clone()) }
+    let s = Snapshot { editing }
+    if read_file(root, INDEX)? is .Some(raw) {
+        read_index(mut s, raw)?
+        if editing { s.notes.insert(INDEX.clone(), raw.clone()) }
+    } else { read_index(mut s, "")? }
     let days = names(root, "daily")?
     days.push("")
     for due in days {
@@ -183,7 +201,7 @@ priv fn snapshot(root: str, today: str) -> Snapshot needs { std.sys.Fs } fails {
         let path = path_for(due)
         if read_file(root, path)? is .Some(text) {
             scan_note(mut s, text, due, today)
-            s.notes.insert(move path, text.clone())
+            if editing { s.notes.insert(move path, text.clone()) }
         }
     }
     advance_checked(mut s.store, today)?
@@ -196,7 +214,7 @@ priv fn valid_quarter(q: str) -> bool {
 }
 
 pub fn load(root: str, today: str) -> Store needs { std.sys.Fs, std.sys.Clock } fails { Error } {
-    let s = snapshot(root, today)?
+    let s = snapshot(root, today, false)?
     for q in names(root, "quarters")? {
         if !valid_quarter(q) { continue }
         let path = "quarters/$q.md"
