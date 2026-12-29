@@ -178,3 +178,28 @@ test "overview requests a thumbnail, then a sharper replacement only when needed
         assert release == [ui.ImageId { raw: 1 }] && s.images.len() == 1
     }
 }
+
+test "the top card covers text, a note, a group caption and an image in the encoded frame" {
+    let s = new(r#"{"nodes":[
+        {"id":"g","type":"group","label":"Group","x":40,"y":100,"width":200,"height":120},
+        {"id":"a","type":"text","text":"Bottom","x":40,"y":40,"width":200,"height":120},
+        {"id":"n","type":"file","file":"one.md","x":40,"y":40,"width":200,"height":120},
+        {"id":"i","type":"file","file":"one.jpg","x":40,"y":40,"width":200,"height":120},
+        {"id":"b","type":"text","text":"","x":30,"y":30,"width":230,"height":150}
+    ]}"#)?
+    provide { look.Metrics.Fixed } {
+        s.preview("one.md", "Preview")
+        let _ = s.put_image(Image { target: "one.jpg", id: ui.ImageId { raw: 1 }, w: 200.0, h: 120.0 })
+        s.settle(800.0, 600.0)
+    }
+    let scene = ui.Scene.open<Msg>(128, 800.0, 600.0)
+    defer scene.close()
+    let sh = ui.Window.headless(.Dark)
+    let _ = scene.step_with(s, mut sh, ui.OutlineText {}, paint)
+    let frame: view ui.engine.FrameBuffers = sh.core.fb
+    let top = frame.quads.find_index { q => std.simd.f32x4.to_array(q.rect)[2] == 230.0 } ?? fail std.NotFound {}
+    let band = (frame.quads[top].flags >> ui.engine.QUAD_DRAW_BAND_SHIFT) & ui.engine.MAX_DRAW_BAND
+    assert frame.runs.len() >= 3 && frame.images.len() == 1
+    for run in frame.runs { assert (std.simd.f32x4.to_array(run.clip)[1].to_bits() & ui.engine.MAX_DRAW_BAND) < band }
+    assert ((frame.images[0].flags >> ui.engine.IMAGE_DRAW_BAND_SHIFT) & ui.engine.MAX_DRAW_BAND) < band
+}
