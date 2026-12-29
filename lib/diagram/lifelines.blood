@@ -1,0 +1,272 @@
+namespace diagram
+
+priv fn wrap_lines(t: str, max_width: f32, size: f32) -> str needs { look.Metrics } {
+    let out = ""
+    for line in std.text.lines_views(t) {
+        if look.text_width(line, size, ui.FACE_REGULAR) > max_width {
+            for part in look.wrap(line, size, ui.FACE_REGULAR, max_width, 128) {
+                if !out.is_empty() { out.push("\n") }
+                out.push(part)
+            }
+        } else {
+            if !out.is_empty() { out.push("\n") }
+            out.push(line)
+        }
+    }
+    out
+}
+
+@derive(Copy)
+priv struct Timeline { w: f32, header: f32, top: f32 }
+
+priv fn Sequence.columns(mut s: Sequence, width: f32) -> Timeline needs { look.Metrics } {
+    let small = width < 500.0
+    let gap: f32 = if small { 15.0 } else { 28.0 }
+    let head: f32 = 38.0
+    let pad: f32 = 0.0
+    let top: f32 = 0.0
+    let depth: f32 = 0.0
+    let longest: f32 = 0.0
+    for i in 0..s.people.len() {
+        let t = wrap_lines(s.people[i].name, if small { 78.0 } else { 160.0 }, 14.0)
+        let size = measure(t, 14.0)
+        s.people[i].name = move t
+        let w = std.num.max(if small { 66.0 } else { 86.0 }, size.w+22.0)
+        let h = size.h + (if s.people[i].actor { 42.0 } else { 20.0 })
+        head = std.num.max(head, h)
+        s.people[i].w = w
+        s.people[i].h = h
+        s.people[i].left = w*0.5
+        s.people[i].right = w*0.5
+    }
+    for i in 0..s.events.len() {
+        let kind = s.events[i].kind
+        let note = kind == .Over || kind == .Left || kind == .Right
+        let a = s.events[i].a
+        let b = s.events[i].b
+        let limit: f32 = if kind == .Frame || kind == .Branch { std.num.max(120.0, width-155.0) }
+            else if kind == .Send && a == b { if small { 88.0 } else { 154.0 } }
+            else if small { 96.0 } else { 200.0 }
+        let text = wrap_lines(s.events[i].text, limit, 13.0)
+        let size = measure(text, 13.0)
+        s.events[i].size = size
+        s.events[i].text = move text
+        if note {
+            let w = size.w+24.0
+            if kind == .Left { s.people[a].left = std.num.max(s.people[a].left, w+15.0) }
+            if kind == .Right { s.people[b].right = std.num.max(s.people[b].right, w+15.0) }
+            if kind == .Over && a == b {
+                s.people[a].left = std.num.max(s.people[a].left, w*0.5)
+                s.people[a].right = std.num.max(s.people[a].right, w*0.5)
+            }
+        } else if kind == .Send && a == b {
+            s.people[a].right = std.num.max(s.people[a].right, size.w+26.0)
+        } else if kind == .Frame || kind == .Rect || kind == .Branch {
+            if kind != .Branch { depth += 1.0 }
+            pad = std.num.max(pad, 8.0+depth*7.0)
+            longest = std.num.max(longest, size.w + 100.0)
+        } else if kind == .End { depth -= 1.0 }
+        else if kind == .Box {
+            pad = std.num.max(pad, 10.0)
+            top = std.num.max(top, size.h+18.0)
+            if a == b {
+                s.people[a].left = std.num.max(s.people[a].left, size.w*0.5+5.0)
+                s.people[b].right = std.num.max(s.people[b].right, size.w*0.5+5.0)
+            }
+        }
+    }
+    // A message between non-neighbours constrains the whole span, not every gap.
+    let x = pad
+    for i in 0..s.people.len() {
+        x += s.people[i].left
+        for e in s.events {
+            if e.kind != .Send && e.kind != .Over && e.kind != .Box { continue }
+            let a = std.num.min(e.a, e.b)
+            if std.num.max(e.a,e.b) == i && a != i {
+                x = std.num.max(x, s.people[a].x + e.size.w + 28.0)
+            }
+        }
+        s.people[i].x = x
+        x += s.people[i].right + gap
+    }
+    let w = x-gap+pad
+    let extra = std.num.max(0.0, longest+2.0*pad-w)
+    for i in 0..s.people.len() { s.people[i].x += extra*0.5 }
+    Timeline { w: w+extra, header: head, top }
+}
+
+priv fn Drawing.person(mut d: Drawing, person: Person, y: f32) {
+    let x = person.x
+    let w = person.w
+    let box = center(x, y, w, person.h)
+    if person.actor {
+        let t = box.y+1.0
+        d.plate(center(x, t+5.0, 10.0, 10.0), .Panel, .Wire, 1.4, 5.0)
+        d.line(pt(x, t+10.0), pt(x, t+23.0))
+        d.line(pt(x-10.0, t+15.0), pt(x+10.0, t+15.0))
+        for dx in [-8.0f32, 8.0] { d.line(pt(x, t+23.0), pt(x+dx, t+33.0)) }
+        d.write(person.name, ui.Rect.new(box.x, t+38.0, w, person.h-40.0))
+    } else {
+        d.plate(box, .Panel, .Border, 1.25, 5.0)
+        d.write(person.name, box)
+    }
+}
+
+priv fn Person.stop(mut p: Person, y: f32, no: u64, mut d: Drawing) fails { Bad } {
+    let start = p.active.pop() ?? fail bad(no, "This participant is not active")
+    let x = p.x + p.active.len().to_f32()*5.0
+    let bar = ui.Rect.new(x-5.0, start, 10.0, std.num.max(5.0, y-start))
+    d.plates.insert(0, Plate { box: bar, fill: .Panel, edge: .Border, width: 1.2, radius: 1.5 }) ?? fail bad(no, "Cannot draw this activation")
+}
+
+priv fn contact(p: Person, sign: f32, opening: bool) -> f32 {
+    let n = p.active.len() + (if opening { 1 } else { 0 })
+    if n == 0 { return p.x }
+    p.x + (n-1).to_f32()*5.0 + sign*5.0
+}
+
+priv fn Drawing.message(mut d: Drawing, e: Event, a: Person, b: Person, y: f32) -> f32 {
+    let self_send = e.a == e.b
+    let sign: f32 = if e.a <= e.b { 1.0 } else { -1.0 }
+    let x = contact(a, sign, false)
+    let target = contact(b, if self_send { sign } else { -sign }, e.plus)
+    let mid = if self_send { x+e.size.w*0.5+10.0 } else { (x+target)*0.5 }
+    let text = center(mid, y-7.5-e.size.h*0.5, e.size.w+9.0, e.size.h+3.0)
+    if !e.text.is_empty() {
+        if std.num.max(e.a,e.b)-std.num.min(e.a,e.b) > 1 { d.plate(text, .Back, .Clear, 0.0, 3.0) }
+        d.write(e.text, text, .Text, 13.0)
+    }
+    if e.number != 0 {
+        let n = "${e.number}"
+        let w = std.num.max(16.0, 7.0+n.len().to_f32()*6.0)
+        let badge = center(if e.from == .None { x } else { x-sign*13.0 }, y, w, 16.0)
+        d.plate(badge, .Text, .Clear, 0.0, 8.0)
+        d.write(n, badge, .Back, 10.5, ui.FACE_SEMIBOLD)
+    }
+    let start = d.tip(e.from, pt(x,y), sign, 0.0)
+    if self_send {
+        let end = d.tip(e.to, pt(target, y+23.0), 1.0, 0.0)
+        let right = x+std.num.max(34.0, e.size.w+14.0)
+        d.rounded([start, pt(right,y), pt(right,y+23.0), end], 1.35, e.dash)
+        return y+23.0
+    }
+    let end = d.tip(e.to, pt(target,y), -sign, 0.0)
+    d.line(start, end, .Wire, 1.35, e.dash)
+    y
+}
+
+priv fn Drawing.note(mut d: Drawing, e: Event, people: Vec<Person>, y: f32) -> f32 {
+    let left = people[e.a].x
+    let right = people[e.b].x
+    let width = std.num.max(e.size.w+22.0, right-left+24.0)
+    let x: f32 = match e.kind {
+        .Left => left-13.0-width*0.5
+        .Right => right+13.0+width*0.5
+        _ => (left+right)*0.5
+    }
+    let h = e.size.h+14.0
+    let box = center(x, y+h*0.5, width, h)
+    d.plate(box, .Tint(0xd0a215), .Rim(0xd0a215), 1.0, 4.0)
+    d.write(e.text, box, .Text, 13.0)
+    y+h
+}
+
+priv fn Drawing.frame_title(mut d: Drawing, e: Event, x: f32, y: f32) -> f32 {
+    let w: f32 = if e.tag == "critical" || e.tag == "option" { 64.0 } else { 48.0 }
+    let h = std.num.max(e.size.h, 17.0)+8.0
+    let title = ui.Rect.new(x+1.0,y+1.0,w,24.0)
+    d.plate(title, .Panel, .Edge, 1.0, 3.0)
+    d.write(e.tag, title, .Quiet, 12.0, ui.FACE_SEMIBOLD)
+    if !e.text.is_empty() {
+        let box = ui.Rect.new(x+w+7.0, y+2.0, e.size.w+8.0, h-2.0)
+        d.plate(box, .Back, .Clear, 0.0, 3.0)
+        d.write(e.text, box, .Quiet, 13.0)
+    }
+    y+h
+}
+
+priv fn Sequence.frame_span(s: Sequence, index: u64, width: f32, level: u64) -> (f32,f32) {
+    let edge = level.to_f32()*7.0
+    let x = width
+    let right: f32 = 0.0
+    let title: f32 = 0.0
+    for i in index..s.events[index].b {
+        let e: view Event = s.events[i]
+        if e.kind == .Frame || e.kind == .Branch { title = std.num.max(title, e.size.w+92.0) }
+        if e.kind != .Send && e.kind != .Over && e.kind != .Left && e.kind != .Right { continue }
+        let a = std.num.min(e.a, e.b)
+        let b = std.num.max(e.a, e.b)
+        x = std.num.min(x, s.people[a].x-s.people[a].left)
+        right = std.num.max(right, s.people[b].x+s.people[b].right)
+    }
+    if right <= x { return (edge,width-edge) }
+    x = std.num.max(edge, x-12.0+edge)
+    right = std.num.min(width-edge, std.num.max(x+title, right+12.0-edge))
+    (std.num.max(edge, std.num.min(right-title,x)),right)
+}
+
+priv fn Sequence.scene(mut s: Sequence, t: Timeline) -> Drawing fails { Bad } {
+    let d = Drawing {}
+    let y = t.top + t.header + 14.0
+    let frames: Vec<u64> = []
+    for i in 0..s.events.len() {
+        let e: view Event = s.events[i]
+        match e.kind {
+            .Send => {
+                y += e.size.h + 12.0
+                let end = d.message(e, s.people[e.a], s.people[e.b], y)
+                if e.plus { s.people[e.b].active.push(end) }
+                if e.minus { s.people[e.a].stop(end, e.line, mut d)? }
+                y = end+14.0
+            }
+            .Start => s.people[e.a].active.push(y-5.0)
+            .Stop => s.people[e.a].stop(y-5.0, e.line, mut d)?
+            .Left | .Right | .Over => y = d.note(e, s.people, y)+12.0
+            .Rect | .Frame => {
+                let (x,right) = s.frame_span(i, t.w, frames.len())
+                let slot = d.backs.len()
+                frames.push(slot)
+                d.plate(ui.Rect.new(x,y,right-x,0.0), e.color, if e.kind == .Rect { .Clear } else { .Border }, 1.0, 5.0, true)
+                if e.kind == .Frame { y = d.frame_title(e, x, y) }
+                y += 9.0
+            }
+            .Branch => {
+                let b = d.backs[frames[frames.len()-1]].box
+                let x = b.x
+                d.line(pt(x,y), pt(b.right(),y), .Border, 1.0, true)
+                y = d.frame_title(e, x, y)+8.0
+            }
+            .End => {
+                let slot = frames.pop() ?? fail bad(e.line, "There is no block to close")
+                d.backs[slot].box.h = y-d.backs[slot].box.y
+                y += 11.0
+            }
+            .Box => {}
+        }
+    }
+    let height = y+t.header+std.num.min(10.0, t.top)
+    for e in s.events {
+        if e.kind != .Box { continue }
+        let x = s.people[e.a].x-s.people[e.a].left-8.0
+        let right = s.people[e.b].x+s.people[e.b].right+8.0
+        d.backs.insert(0, Plate { box: ui.Rect.new(x,0.0,right-x,height), fill: e.color, edge: .Edge, width: 1.0, radius: 7.0 }) ?? fail bad(e.line, "Cannot place this box")
+        d.write(e.text, ui.Rect.new(x,4.0,right-x,t.top-8.0), .Quiet, 13.0)
+    }
+    let top = t.top+t.header*0.5
+    let bottom = y+t.header*0.5
+    for i in 0..s.people.len() {
+        while !s.people[i].active.is_empty() { s.people[i].stop(y, 1, mut d)? }
+        let p: view Person = s.people[i]
+        d.line(pt(p.x,top+p.h*0.5), pt(p.x,bottom-p.h*0.5), .Border, 1.1, true)
+        d.person(p, top)
+        d.person(p, bottom)
+    }
+    d.size = ui.Size { w: t.w, h: height }
+    d
+}
+
+fn sequence(src: Source, width: f32) -> Drawing needs { look.Metrics } fails { Bad } {
+    let s = parse_sequence(src)?
+    let t = s.columns(width)
+    s.scene(t)?
+}

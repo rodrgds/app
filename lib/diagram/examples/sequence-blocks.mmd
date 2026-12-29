@@ -1,0 +1,15 @@
+sequenceDiagram
+    box rgb(67,133,190) Observatory
+        participant A as Sensor
+        participant B as Recorder
+    end
+    participant C as Console
+    loop Every hour
+        A->>+B: Sample
+        B->>B: Validate
+        par Publish
+            B-)C: Report
+        and Confirm
+            B-->>-A: Saved
+        end
+    end

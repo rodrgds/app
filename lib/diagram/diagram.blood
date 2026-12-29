@@ -66,6 +66,10 @@ fn source(text: str) -> Source fails { Bad } {
         }
         if directive || line.starts_with("%%{") { directive = !line.contains("}%%"); continue }
         if block || line.starts_with("accDescr {") { block = !line.contains("}"); continue }
+        if !src.lines.is_empty() && (line.starts_with("title ") || line.starts_with("title:")) {
+            src.title = unquote(line[6..])
+            continue
+        }
         if line.starts_with("accTitle:") || line.starts_with("accDescr:") { continue }
         let indent: u64 = 0
         skip(raw, mut indent)
@@ -113,6 +117,7 @@ priv fn layout(text: str, width: f32) -> Drawing needs { look.Metrics } fails { 
     let src = source(text)?
     let header: view Line = src.lines[0]
     let d = match first(header.text) {
+        "sequenceDiagram" => sequence(src, width)?
         "graph" | "flowchart" => flow(src, width)?
         _ => fail bad(header.no, "I don't know this diagram type")
     }

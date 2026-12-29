@@ -104,6 +104,11 @@ fn Drawing.tip(mut d: Drawing, t: Tip, p: ui.canvas.Pt, dx: f32, dy: f32, ink: I
     let b = base.translate(-dy*3.8, dx*3.8)
     match t {
         .Arrow => d.triangle(p, a, b, ink)
+        .Top | .Bottom | .TopLine | .BottomLine => {
+            let q = base.translate(0.0, if t == .Top || t == .TopLine { -4.5 } else { 4.5 })
+            if t == .TopLine || t == .BottomLine { d.line(p, q, ink); return p }
+            d.triangle(p, base, q, ink)
+        }
         .Open => { d.line(a, p, ink); d.line(p, b, ink); return p }
         .Dot => {
             let mid = p.mid(base)

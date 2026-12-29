@@ -1,0 +1,15 @@
+sequenceDiagram
+    actor R as Reader
+    participant L as Library
+    participant C as Catalog
+    autonumber
+    R->>+L: Find a book
+    L->>+C: Look up title
+    C-->>-L: Matches
+    alt Available
+        L-->>R: Reserve a copy
+    else On loan
+        L-->>R: Join waitlist
+    end
+    deactivate L
+    Note over R,L: Hold for 3 days

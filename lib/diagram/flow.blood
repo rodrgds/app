@@ -5,7 +5,7 @@ enum Dir { Down, Up, Right, Left }
 @derive(Copy, Eq)
 enum Shape { Box, Round, Pill, Subroutine, Store, Circle, Diamond, Hex, Slant, Flag, Group }
 @derive(Copy, Eq)
-enum Tip { None, Arrow, Dot, Cross, Open }
+enum Tip { None, Arrow, Dot, Cross, Open, Top, Bottom, TopLine, BottomLine }
 
 @derive(Copy)
 struct Style { fill: Ink = .Panel, edge: Ink = .Border, text: Ink = .Text }

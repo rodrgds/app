@@ -1,0 +1,47 @@
+namespace diagram
+
+fn word_box(d: Drawing, text: str) -> ui.Rect {
+    for w in d.words { if w.text == text { return w.box } }
+    ui.Rect.zero()
+}
+
+test "messages, notes and self calls keep their order and number across branches" {
+    provide { look.Metrics.Fixed } {
+        let d = read("sequenceDiagram\nactor R as Reader\nparticipant S as Store\nautonumber 4 2\nR->>+S: Ask\nS->>S: Check\nalt Found\nS-->>R: Send\nelse Missing\nNote over R,S: Wait\nend\nS-->>-R: Done", 340.0)
+        assert d.error.is_empty() && d.size.w <= 340.01 && !d.wide
+        assert word_box(d, "Reader").x < word_box(d,"Store").x
+        let y: f32 = 0.0
+        for word in ["Ask","4","Check","6","Found","Send","8","Missing","Wait","Done","10"] {
+            let b = word_box(d,word)
+            assert b.y > y
+            y = b.y
+        }
+    }
+}
+
+test "nested frames, side notes and simultaneous activations stay within the scene" {
+    provide { look.Metrics.Fixed } {
+        let s = "sequenceDiagram\nbox rgb(40,70,100) Desk\nparticipant A\nparticipant B\nend\nrect #99d\nloop Scan\npar Read\nA->>+B: Open\nactivate B\nNote right of B: One\ndeactivate B\nand Write\nB-->>-A: Close\nNote left of A: Two\nend\nend\nend"
+        let d = read(s,700.0)
+        assert d.error.is_empty()
+        assert word_box(d,"Two").x < word_box(d,"A").x && word_box(d,"One").x > word_box(d,"B").x
+        for w in d.words { assert w.box.x >= 0.0 && w.box.right() <= d.size.w && w.box.bottom() <= d.size.h }
+    }
+}
+
+test "sequence endpoints distinguish open, filled, dotted and reverse arrows" {
+    let s = parse_sequence(source("sequenceDiagram\nA->B: a\nB-->>A: b\nA-)B: c\nB--xA: d\nA<<->>B: e\nA//--B: f\nB-|/A: g")?)?
+    assert s.events.len() == 7 && s.events[0].to == .None
+    assert s.events[1].dash && s.events[1].to == .Arrow && s.events[1].b == 0
+    assert s.events[2].to == .Open && s.events[3].to == .Cross
+    assert s.events[4].from == .Arrow && s.events[4].to == .Arrow
+    assert s.events[5].from == .TopLine && s.events[6].to == .Bottom
+}
+
+test "unbalanced activations and blocks fail on the source line" {
+    provide { look.Metrics.Fixed } {
+        for s in ["deactivate A","par Branch\nA->B: wait","A-->>: missing","else Other","Note over : empty"] {
+            assert read("sequenceDiagram\n$s",340.0).error.starts_with("Line 2:")
+        }
+    }
+}
