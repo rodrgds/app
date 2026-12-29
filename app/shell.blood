@@ -228,6 +228,7 @@ fn handle(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
         .Edit(m) => {
             s.restart_blink()
             let .Some(i) = s.current() else { return }
+            if m is .Gallery(_, _) { cmds.focus(s.page_id().child("note").child("editor")) }
             // While suggestions are open, the keys that move through them don't reach the note.
             if m is .Key { key, mods } && find.suggestion_key(s.find, key, mods) is .Some(pick) {
                 handle(mut s, .Find(pick.clone()), mut cmds)
