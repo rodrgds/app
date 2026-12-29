@@ -214,3 +214,17 @@ test "many tabs keep readable titles, the open one in sight, and can be reordere
         assert s.tabs.len() == 1 && s.tabs[0].page == Page.Note("notes/A.md")
     }
 }
+
+test "a note moved to the trash comes back with Undo" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let t = std.r#test.TempDir.with_prefix("rgo-app")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let s = fixture(t.path())?
+        s.show(.Note("notes/B.md"), false)
+        s.notes[0].e.insert("new ")
+        trash(mut s, "notes/B.md")
+        assert vault.lookup(s.index, "notes/B.md") is .None && s.tabs[0].page is .Empty
+        s.bring_back()
+        assert vault.read(s.root, "notes/B.md")?.text == "new old\n" && s.undo is .None
+    }
+}

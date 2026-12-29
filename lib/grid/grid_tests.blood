@@ -123,6 +123,15 @@ test "the filter still finds text in a preview far below the screen" {
         }
         assert s.columns[0] == [99]
         assert wants(s).is_empty()
+        // Words the card has no room for are found as well.
+        s.filter = ui.TextField {}
+        on(mut s, .Filter(ui.key("page"), "tail"), mut out)
+        for _ in 0..10 {
+            let cards = wants(s)
+            for card in cards { put(mut s, index, card, if card.path == "notes/N1.md" { "${"line\n".repeat(40)}the tail" } else { "" }) }
+        }
+        s.settle(1000.0, 700.0)
+        assert s.columns[0] == [98] && wants(s).is_empty()
     }
 }
 

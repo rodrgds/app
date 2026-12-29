@@ -35,7 +35,12 @@ pub enum Msg {
     CloseTab(u64)
     /// All but this one, or only those after it.
     CloseTabs(u64, bool)
-    RenameTab(u64)
+    RenameNote(str)
+    OpenTab(str)
+    Trash(str)
+    Restore
+    /// The time to undo is over.
+    LetGo
     DragTab(u64, ui.DragEvent)
     OpenMenu(Subject, look.Spot)
     CloseMenu
@@ -72,6 +77,7 @@ pub fn shell(s: State, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
     sh.on_close(.Quit)
     sh.on_quit(.Quit)
     if s.focused && s.blink_ticks < BLINK_TICKS && s.current() is .Some(i) && s.notes[i].board is .None { sh.every("blink", std.time.millis(530), .Blink) }
+    if s.undo is .Some(u) { sh.at("undo", u.until, .LetGo) }
     if s.watching { sh.at("midnight", s.next_day, .Look) }
     else { sh.every("look", std.time.millis(20000), .Look) }
 }
@@ -85,6 +91,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
         if s.naming is .Some(n) && !n.here { rename_window(n, p, mut v) }
         if s.capturing() && s.planner is .Some(pl) { board.draw_capture(pl.board, p, mut v) { move m => Msg.Board(move m) } }
         if s.viewer is .Some(o) { viewer(o, mut v) }
+        if s.undo is .Some(u) { undo_toast(u, p, mut v) }
         if s.menu is .Some(m) { context_menu(s, m, p, mut v) }
     }
     for c in commands() {
@@ -175,7 +182,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
     if s.naming is .Some(n) && n.here && (msg is .Edit(.Down { .. }) || msg is .PickTab(_) || msg is .Side(_) || msg is .Run(_)) { handle(mut s, .Rename, mut cmds) }
     if msg is .Edit(.Down { .. }) || msg is .PickTab(_) || msg is .CloseTab(_) || msg is .Side(_) || msg is .Run(_) || msg is .AddTask { s.leave_form(mut cmds) }
     // Whatever is picked from a menu closes it. Clocks and saves don't.
-    if s.menu is .Some && !(msg is .Blink | .Look | .Autosave(_) | .Settle | .Keep(_) | .Peek) { s.menu = .None }
+    if s.menu is .Some && !(msg is .Blink | .Look | .Autosave(_) | .Settle | .Keep(_) | .Peek | .LetGo) { s.menu = .None }
     let picked = msg is .PickTab(_) | .Run(.NewTab)
     let naming = s.naming is .Some
     let seeking = s.seek is .Some
@@ -313,7 +320,11 @@ fn handle(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
         .PickTab(i) => s.pick_tab(i)
         .CloseTab(i) => s.close_tab(i)
         .CloseTabs(i, before) => s.close_tabs(i, before)
-        .RenameTab(i) => { s.pick_tab(i); s.start_naming() }
+        .RenameNote(path) => s.start_renaming(path)
+        .OpenTab(path) => s.show(page_for(path), true)
+        .Trash(path) => trash(mut s, path)
+        .Restore => s.bring_back()
+        .LetGo => s.undo = .None
         .DragTab(i, ev) => s.drag_tab(i, ev)
         .OpenMenu(of, at) => s.menu = .Some(Menu { of, at })
         .CloseMenu => {}
@@ -432,12 +443,4 @@ fn moved(path: str, from: str, to: str) -> Option<str> {
     if path == from { return .Some(to.clone()) }
     if path.starts_with("$from/") { return .Some("$to${path[from.len()..]}") }
     .None
-}
-
-fn trash(mut s: State, path: str) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
-    if !s.save_all() { s.notice = "Some edits aren't saved yet"; return }
-    vault.trash(s.root, path) catch { e => { s.notice = why(e); return } }
-    s.forget(path)
-    s.sync([path.clone()])
-    s.arrive()
 }

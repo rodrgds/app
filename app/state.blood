@@ -71,6 +71,7 @@ pub struct State {
     /// The first tab in the bar, when they don't all fit.
     pub tab_first: u64 = 0
     pub menu: Option<Menu> = .None
+    pub undo: Option<Undo> = .None
     pub notes: Vec<Note> = []
     pub dark: bool = true
     pub w: f32 = 1280.0

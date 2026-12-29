@@ -42,7 +42,10 @@ struct Card {
     when: i64
     modified: i64
     changed: i64
+    size: u64
     matches: bool = true
+    /// The filter isn't on the card, but may be further down in the note.
+    deeper: bool = false
     /// The file changed since its lines were read.
     stale: bool = true
     names: Vec<str> = []
@@ -86,6 +89,7 @@ pub enum Msg {
     Colors(str)
     Color(str, str)
     Trash(str)
+    Menu(str, look.Spot)
     Wheel(f32)
     Scroll(f32)
     /// Open the filter with this typed into it. The id is the page's.
@@ -103,6 +107,8 @@ pub enum Action {
     New
     Set { path: str, name: str, value: Option<vault.Value> }
     Trash(str)
+    /// Right click on a card, at a place in the window.
+    Menu(str, look.Spot)
     Focus(ui.Id)
     /// The cards on the page changed: call `settle`.
     Fit
@@ -147,12 +153,13 @@ pub fn refresh(mut s: State, index: vault.Index) {
     for e in index.entries {
         if !belongs(s.kind, e) { continue }
         let c = kept.remove(e.path) ?? Card {
-            path: e.path.clone(), title: "", when: e.mtime_ms, modified: e.modified_ns, changed: e.changed_ns
+            path: e.path.clone(), title: "", when: e.mtime_ms, modified: e.modified_ns, changed: e.changed_ns, size: e.size
         }
-        if c.modified != e.modified_ns || c.changed != e.changed_ns {
+        if c.modified != e.modified_ns || c.changed != e.changed_ns || c.size != e.size {
             c.stale = true
             c.modified = e.modified_ns
             c.changed = e.changed_ns
+            c.size = e.size
             c.when = e.mtime_ms
         }
         let title = if e.name.starts_with("Untitled") { "" } else { e.name.clone() }
@@ -167,7 +174,7 @@ pub fn refresh(mut s: State, index: vault.Index) {
             c.board = true
             c.stale = false
         }
-        c.matches = found(c, query)
+        c.look_for(query)
         s.cards.push(move c)
     }
     let people = s.kind is .People
@@ -190,7 +197,7 @@ pub fn wants(s: State) -> Vec<Preview> {
     if s.columns.is_empty() || !s.filter.value.is_empty() {
         let end = if s.filter.value.is_empty() { std.num.min(s.cards.len(), BATCH) } else { s.cards.len() }
         for i in s.unread..end {
-            if s.cards[i].stale { out.push(Preview { i, path: s.cards[i].path.clone() }) }
+            if s.cards[i].stale || s.cards[i].deeper { out.push(Preview { i, path: s.cards[i].path.clone() }) }
             if out.len() == BATCH { break }
         }
         return out
@@ -254,10 +261,12 @@ pub fn put(mut s: State, index: vault.Index, card: Preview, text: str) {
     s.cards[i].lines = move lines
     s.cards[i].stale = false
     s.cards[i].laid = 0.0
-    while s.unread < s.cards.len() && !s.cards[s.unread].stale { s.unread += 1 }
-    let show = found(s.cards[i], fold(s.filter.value))
+    let query = fold(s.filter.value)
+    let show = found(s.cards[i], query) || found(s.cards[i], query, text)
     if show || s.cards[i].matches { s.dirty = true }
     s.cards[i].matches = show
+    s.cards[i].deeper = false
+    while s.unread < s.cards.len() && !s.cards[s.unread].stale && !s.cards[s.unread].deeper { s.unread += 1 }
 }
 
 fn is_picture(t: str) -> bool {
@@ -270,6 +279,7 @@ pub fn on(mut s: State, move msg: Msg, mut out: Vec<Action>) {
         .Open(path, new_tab) => out.push(.Open { path: move path, new_tab })
         .New => out.push(.New)
         .Trash(path) => out.push(.Trash(move path))
+        .Menu(path, at) => out.push(.Menu(move path, at))
         .Pin(path) => {
             let i = s.cards.find_index { c => c.path == path } ?? return
             let value: Option<vault.Value> = if s.cards[i].pinned { .None } else { .Some(.Bool(true)) }
@@ -306,7 +316,8 @@ pub fn on(mut s: State, move msg: Msg, mut out: Vec<Action>) {
 
 fn changed(mut s: State, mut out: Vec<Action>) {
     let query = fold(s.filter.value)
-    for c in mut s.cards { c.matches = found(c, query) }
+    for c in mut s.cards { c.look_for(query) }
+    s.unread = 0
     s.dirty = true
     s.off = 0.0
     out.push(.Fit)
@@ -331,12 +342,18 @@ fn fold(text: str) -> str {
     out
 }
 
-/// Whether every word of a folded query is somewhere on the card.
-fn found(c: Card, query: str) -> bool {
+fn Card.look_for(mut c: Card, query: str) {
+    c.matches = found(c, query)
+    c.deeper = !c.matches && !c.board
+}
+
+/// Whether every word of a folded query is somewhere on the card, or in the whole note.
+fn found(c: Card, query: str, note: str = "") -> bool {
     if query.trim().is_empty() { return true }
     let text = fold(c.title)
     for n in c.names { text.push("\n"); text.push(fold(n)) }
     for l in c.lines { text.push("\n"); text.push(fold(l.text)) }
+    if !note.is_empty() { text.push("\n"); text.push(fold(note)) }
     for word in query.split(" ") { if !text.contains(word) { return false } }
     true
 }

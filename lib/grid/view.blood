@@ -156,8 +156,11 @@ fn card(s: State, i: u64, list: ui.Id, p: look.Palette, mut v: ui.View<Msg>) {
     }
     v.on_click(.Open(c.path.clone(), false))
     v.describe_click_label(c.title)
-    v.on_input_masked(ui.InputMask.of(.Key)) { move ev =>
+    v.on_input_masked(ui.InputMask.of(.Key).with(.Down)) { move ev =>
         match ev.kind {
+            .Down { button: .Middle, .. } => .Send(.Open(c.path.clone(), true))
+            .Down { button: .Right, .. } => .Send(.Menu(c.path.clone(), look.spot(ev)))
+            .Down { button: .Left, .. } if ev.mods.cmd => .Send(.Open(c.path.clone(), true))
             .Key { key, .. } if ev.mods == ui.Mods {} && key is .Up | .Down | .Left | .Right => .Send(.Move(list, i, key))
             _ => .Pass
         }

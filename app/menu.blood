@@ -5,6 +5,8 @@ pub enum Subject {
     Tab(u64)
     /// Every open tab, when they don't all fit.
     Tabs
+    /// A note, by its path.
+    Note(str)
 }
 
 pub struct Menu { of: Subject, at: look.Spot }
@@ -14,9 +16,10 @@ fn context_menu(s: State, m: Menu, p: look.Palette, mut v: ui.View<Msg>) {
     match m.of {
         .Tab(i) => {
             if i >= s.tabs.len() { return }
-            let note = s.tabs[i].page is .Note(_)
+            let path = if s.tabs[i].page is .Note(q) { q.clone() } else { "" }
+            let note = !path.is_empty()
             let more = s.tabs.len() > 1
-            look.menu(mut v, "menu", up, m.at, 1 + (if more { 2 } else { 0 }) + (if note { 1 } else { 0 }), if note { 1 } else { 0 }, .CloseMenu) { mut v =>
+            look.menu(mut v, "menu", up, m.at, 1 + (if more { 2 } else { 0 }) + (if note { 2 } else { 0 }), if note { 1 } else { 0 }, .CloseMenu) { mut v =>
                 look.menu_row(mut v, "close", up, "x", "Close", "⌘W", .CloseTab(i))
                 if more {
                     look.menu_row(mut v, "others", up, "minus", "Close others", "", .CloseTabs(i, true))
@@ -24,12 +27,70 @@ fn context_menu(s: State, m: Menu, p: look.Palette, mut v: ui.View<Msg>) {
                 }
                 if note {
                     look.menu_rule(mut v, "rule", up)
-                    look.menu_row(mut v, "rename", up, "pencil", "Rename", if i == s.at { "⌘R" } else { "" }, .RenameTab(i))
+                    look.menu_row(mut v, "rename", up, "pencil", "Rename", if i == s.at { "⌘R" } else { "" }, .RenameNote(path.clone()))
+                    look.menu_row(mut v, "trash", up, "trash-2", "Move to trash", "", .Trash(path.clone()), true)
                 }
+            }
+        }
+        .Note(path) => {
+            let .Some(e) = vault.lookup(s.index, path) else { return }
+            let text = e.ext == "md" && s.grid.kind is .Notes
+            let pinned = e.props.any { q => q.name == "pinned" && q.value is .Bool(true) }
+            look.menu(mut v, "menu", up, m.at, if text { 5 } else { 4 }, 1, .CloseMenu) { mut v =>
+                look.menu_row(mut v, "open", up, "file-text", "Open", "", .OpenPath(path.clone()))
+                look.menu_row(mut v, "tab", up, "plus", "Open in new tab", "", .OpenTab(path.clone()))
+                if text { look.menu_row(mut v, "pin", up, "pin", if pinned { "Unpin" } else { "Pin" }, "", .Grid(.Pin(path.clone()))) }
+                look.menu_row(mut v, "rename", up, "pencil", "Rename", "", .RenameNote(path.clone()))
+                look.menu_rule(mut v, "rule", up)
+                look.menu_row(mut v, "trash", up, "trash-2", "Move to trash", "", .Trash(path.clone()), true)
             }
         }
         .Tabs => look.menu(mut v, "menu", up, m.at, s.tabs.len(), 0, .CloseMenu) { mut v =>
             for i in 0..s.tabs.len() { look.menu_row(mut v, "tab$i", up, if i == s.at { "check" } else { icon_of(s.tabs[i].page) }, title(s.tabs[i].page), "", .PickTab(i)) }
+        }
+    }
+}
+
+/// What went to the trash last, for a moment.
+pub struct Undo { path: str, text: str, until: u64 }
+const UNDO_NS: u64 = 8_000_000_000
+
+fn trash(mut s: State, path: str) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
+    if !s.save_all() { s.notice = "Some edits aren't saved yet"; return }
+    let text = s.text_of(path)
+    vault.trash(s.root, path) catch { e => { s.notice = why(e); return } }
+    s.forget(path)
+    s.sync([path.clone()])
+    s.undo = if text is .Some(t) { .Some(Undo { path: path.clone(), text: t.clone(), until: ui.WindowHost.now_ns() + UNDO_NS }) } else { .None }
+    s.arrive()
+}
+
+/// Its copy stays in the trash.
+fn State.bring_back(mut s: State) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
+    let .Some(u) = std.mem.replace(mut s.undo, .None) else { return }
+    let _ = vault.create(s.root, u.path, u.text) catch { e => { s.notice = why(e); return } }
+    s.sync([u.path.clone()])
+    s.fit()
+}
+
+fn State.start_renaming(mut s: State, path: str) needs { ui.WindowHost } {
+    if s.current() is .Some(i) && s.notes[i].path == path { s.start_naming(); return }
+    let field = ui.TextField {}
+    field.set(name_of(path))
+    field.select_all()
+    s.naming = .Some(Naming { path: path.clone(), field })
+}
+
+fn undo_toast(u: Undo, p: look.Palette, mut v: ui.View<Msg>) {
+    v.key(.Char { ch: 'z' }, ui.Mods { cmd: true }, .Restore)
+    v.col("undo", ui.Box { h: .Fill, align: .Center, justify: .End, pad: ui.Insets.all(24.0) }) { mut v =>
+        let st = v.style(ui.Style {
+            overlay: true, bg: .Some(p.raised), border: .Some(p.edge), border_w: 1.0, radius: 10.0
+            shadow_blur: 16.0, shadow_dy: 4.0, shadow_alpha: if p.dark { 0.36 } else { 0.12 }
+        })
+        v.row("toast", ui.Box { w: .Hug, h: .Fixed(42.0), align: .Center, gap: 10.0, pad: ui.Insets { left: 14.0, right: 5.0 }, style: st }) { mut v =>
+            v.text("what", "Moved “${name_of(u.path)}” to the trash", v.style(ui.Style { color: .Some(p.text), font: ui.Font.sized(13.5, ui.FACE_REGULAR) }))
+            look.text_button(mut v, "undo", look.on_raised(p), "Undo", .Plain, .Restore)
         }
     }
 }
