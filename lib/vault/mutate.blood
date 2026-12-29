@@ -30,6 +30,11 @@ pub fn make_folder(root: str, path: str) needs { std.sys.Fs } fails { Error } {
 /// Publish the fully synced staging file with link(2), which cannot replace
 /// a concurrent creator. Only the private staging name is ever removed.
 pub fn create(root: str, path: str, text: str) -> Version needs { std.sys.Fs } fails { Error } {
+    create_bytes(root, path, text)?
+}
+
+/// The same no-replace publication for binary attachments.
+pub fn create_bytes(root: str, path: str, text: [u8]) -> Version needs { std.sys.Fs } fails { Error } {
     if !valid(path) { fail .InvalidPath }
     ensure_folders(root, parent(path), false)?
     let file = checked(root, path)?

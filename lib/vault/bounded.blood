@@ -10,6 +10,13 @@ pub fn read_bytes(root: str, path: str, limit: u64) -> std.bytes.Bytes needs { s
     std.sys.Fs.read_regular_bounded_nofollow(full, limit) catch { e => fail .Io(e) }
 }
 
+pub fn read_bounded(root: str, path: str, limit: u64) -> Document needs { std.sys.Fs } fails { Error } {
+    let bytes = read_bytes(root, path, limit)?
+    let version = Version { digest: std.hash.blake3(bytes.view_of()) }
+    let text = std.bytes.Bytes.into_str(move bytes) catch { _ => fail .InvalidUtf8 }
+    Document { text: move text, version }
+}
+
 pub fn Version.hex(v: Version) -> str { std.enc.hex_32(v.digest) }
 
 /// Move one regular file. The caller publishes any link edits separately, each
