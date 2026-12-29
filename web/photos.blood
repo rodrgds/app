@@ -18,10 +18,27 @@ pub fn picture_ready(handle: u64, id: u32, width: u32, height: u32) {
     defer { std.hot.box_put<Browser>(handle, move s) }
     provide { PageHost, ui.WindowHost, std.sys.MemFs } {
         std.sys.VolumeSwap.swap(mut s.volume)
-        s.model.picture_size(id, width.to_f32() / 2.0, height.to_f32() / 2.0)
+        if width == 0 || height == 0 { s.model.unreadable_picture(id) }
+        else { s.model.picture_size(id, width.to_f32() / 2.0, height.to_f32() / 2.0) }
         std.sys.VolumeSwap.swap(mut s.volume)
     }
     s.surface.win.invalidate()
+}
+
+/// An asynchronous decode failed after upload reserved its place. Discard
+/// only the matching live image, then lay the filename out like a missing file.
+fn State.unreadable_picture(mut s: State, id: u32) needs { ui.WindowHost, std.sys.Fs } {
+    for n in 0..s.notes.len() {
+        for i in 0..s.notes[n].e.images.len() {
+            if s.notes[n].e.images[i].id.raw != id { continue }
+            let target = s.notes[n].e.images[i].target.clone()
+            let _ = s.notes[n].e.images.try_remove(i)
+            s.notes[n].e.give_up(target)
+            s.notes[n].e.relayout()
+            s.fit()
+            return
+        }
+    }
 }
 
 fn State.picture_size(mut s: State, id: u32, w: f32, h: f32) needs { ui.WindowHost, std.sys.Fs } {

@@ -188,6 +188,8 @@ async function browser(br) {
   const rendered = value=>page.waitForFunction(value=>window.runs.some(run=>run.text.includes(value)),value,{timeout:5000});
   await page.goto(origin+"/?file=notes%2FTest.md");
   await rendered("Example");
+  // Picture.png is deliberately text. Its failed decode leaves a named box.
+  await rendered("Picture.png");
   await page.mouse.click(332,145);
   await page.keyboard.type("Browser");
   await until(()=>contents().includes("Browser"));
@@ -589,7 +591,7 @@ async function sync(br) {
 
 async function run() {
   fs.mkdirSync(path.dirname(file),{recursive:true});
-  fs.writeFileSync(file,"Example note\n");
+  fs.writeFileSync(file,"Example note\n\n![[Picture.png]]\n");
   fs.writeFileSync(path.join(vault,"notes/Picture.png"),"First picture");
   fs.mkdirSync(path.join(vault,".obsidian"));
   fs.writeFileSync(path.join(vault,".obsidian/private.md"),"private");

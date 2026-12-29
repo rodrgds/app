@@ -133,8 +133,13 @@ async function decode(id,file,width) {
     textures.set(id,image);
     host.exports.rgo_picture(host.handle,id,image.width,image.height);
     ask();
-  } catch { textures.delete(id); }
-  finally { if (url) URL.revokeObjectURL(url); }
+  } catch {
+    // An evicted texture no longer belongs to the page that requested it.
+    if (textures.delete(id)) {
+      host.exports.rgo_picture(host.handle,id,0,0);
+      ask();
+    }
+  } finally { if (url) URL.revokeObjectURL(url); }
 }
 function upload(_,raw,p,n,w,h) {
   const id = Number(raw);
