@@ -198,7 +198,7 @@ fn Quarters.press(mut s: Quarters, page: ui.Id, key: ui.KeyIn, mut out: Vec<Quar
     } else if key is .Space | .Enter {
         out.push(.Toggle(s.goals[quad.lines[at.line].goal].clone()))
         return
-    } else { s.cursor = .Some(if was is .Some { s.step(at, key) } else { at }) }
+    } else { s.cursor = .Some(s.step(at, key)) }
     if s.cursor is .Some(to) { s.reveal(to) }
 }
 

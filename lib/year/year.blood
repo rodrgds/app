@@ -196,7 +196,7 @@ pub fn Days.on(mut s: Days, move msg: DayMsg) -> Option<std.time.Date> {
         .Key(.Enter) => return s.cursor
         .Key(key) => {
             let step: i64 = match key { .Left => -1, .Right => 1, .Up => -7, .Down => 7, _ => 0 }
-            let to = if s.cursor is .Some(from) { std.time.add_days(from, step) } else { s.today }
+            let to = std.time.add_days(s.cursor ?? s.today, step)
             if to.year >= s.first && to.year <= s.last { s.cursor = .Some(to); s.show(to) }
         }
     }

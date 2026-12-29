@@ -23,3 +23,24 @@ test "every day can be found under the pointer, across years and after a resize"
         }
     }
 }
+
+test "the first arrow moves from today across the year boundary" {
+    let s = days(day(2026, 12, 31))
+    let notes: Map<std.time.Date, u8> = Map.new()
+    notes.insert(day(2027, 1, 1), 1)
+    s.set(move notes, day(2026, 12, 31))
+    s.settle(1000.0, 800.0)
+    let _ = s.on(.Key(.Right))
+    assert s.on(.Key(.Enter)) == .Some(day(2027, 1, 1))
+}
+
+test "the first quarter arrow moves from the current quarter" {
+    provide { look.Metrics.Fixed } {
+        let s = quarters(day(2026, 8, 24))
+        s.settle(1000.0, 800.0)
+        let out: Vec<QuarterAction> = []
+        s.on(.Key(ui.Id.none(), .Right), mut out)
+        s.on(.Key(ui.Id.none(), .Enter), mut out)
+        assert s.adding == "2026-Q4"
+    }
+}
