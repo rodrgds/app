@@ -15,6 +15,7 @@ pub fn State.next_picture(mut s: State) -> bool needs { std.sys.Fs, ui.WindowHos
         return true
     }
     let .Some(i) = s.current() else { return false }
+    if s.notes[i].board is .Some { return s.next_on_board(i) }
     let target = s.notes[i].e.wanted.pop() ?? return false
     let room = s.notes[i].e.picture_room(target)
     let path = vault.resolve(s.index, s.notes[i].path, target) ?? ""
@@ -65,4 +66,7 @@ fn decode(bytes: [u8], need: ui.Size) -> image.Image fails { image.Error } {
     image.jpeg_decode_with(bytes, caps, image.JpegOptions { scale })?
 }
 
-pub fn forget_pictures(host: u64, note: Note) needs { ui.WindowHost } { release(host, note.e.images.map { im => im.id }) }
+pub fn forget_pictures(host: u64, note: Note) needs { ui.WindowHost } {
+    release(host, note.e.images.map { im => im.id })
+    if note.board is .Some(b) { release(host, b.images.map { im => im.id }) }
+}

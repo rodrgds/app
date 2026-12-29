@@ -1,0 +1,56 @@
+/// Canvas files. They live in `State.notes` like any note, so saving, conflicts and tabs are shared.
+namespace app
+
+fn State.fit_board(mut s: State, i: u64, w: f32, h: f32) needs { ui.WindowHost } {
+    let .Some(b) = std.mem.replace(mut s.notes[i].board, .None) else { return }
+    provide { look.Metrics.Host(s.host) } {
+        if s.notes[i].placed { b.settle(w, h) } else {
+            b.width = w
+            b.height = h
+            let out: Vec<canvas.Action> = []
+            canvas.on(mut b, .Fit, mut out)
+        }
+    }
+    s.notes[i].placed = true
+    s.notes[i].board = .Some(move b)
+}
+
+fn on_board(mut s: State, i: u64, move msg: canvas.Msg, mut cmds: ui.Cmds<Msg>)
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, ui.WindowHost } {
+    let .Some(b) = std.mem.replace(mut s.notes[i].board, .None) else { return }
+    let out: Vec<canvas.Action> = []
+    provide { look.Metrics.Host(s.host) } { canvas.on(mut b, move msg, mut out) }
+    s.notes[i].board = .Some(move b)
+    for a in out {
+        match a {
+            .Changed => { s.notes[i].drawn += 1; changed(mut s, mut cmds) }
+            .OpenNote { target, new_tab } => { s.follow(target, new_tab); return }
+            .OpenUrl(url) => browse(mut s, url)
+            .Copy(text) => { let _ = ui.engine.host_clipboard_write(s.host, text) }
+            .Paste => if ui.engine.host_clipboard_read(s.host) is .Some(text) { on_board(mut s, i, .Paste(move text), mut cmds) }
+            .Focus(id) => cmds.focus(id)
+        }
+    }
+}
+
+/// Load the next picture, note preview or slice of text a board waits for. True when there was one.
+fn State.next_on_board(mut s: State, i: u64) -> bool needs { std.sys.Fs, ui.WindowHost } {
+    let .Some(b) = std.mem.replace(mut s.notes[i].board, .None) else { return false }
+    let from = s.notes[i].path.clone()
+    let more = true
+    provide { look.Metrics.Host(s.host) } {
+        if b.pending { b.prepare() } else if (try b.wanted.pop()) is .Ok(target) {
+            // Loaded at the card's own size, so zooming in doesn't blur it.
+            let w = b.picture_room(target) / std.num.min(b.zoom, 1.0)
+            let path = vault.resolve(s.index, from, target) ?? target.clone()
+            let (id, size) = s.upload(path, ui.Size { w, h: 4000.0 }) ?? (ui.ImageId { raw: 0 }, ui.Size { w: 16.0, h: 10.0 })
+            b.images.push(canvas.Image { target, id, w: size.w, h: size.h })
+        } else if (try b.wanted_notes.pop()) is .Ok(target) {
+            let path = vault.resolve(s.index, from, target) ?? target.clone()
+            let text = if (try vault.read(s.root, path)) is .Ok(doc) { doc.text.clone() } else { "" }
+            b.preview(target, text)
+        } else { more = false }
+    }
+    s.notes[i].board = .Some(move b)
+    more
+}

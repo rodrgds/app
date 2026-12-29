@@ -20,6 +20,32 @@ pub struct Note {
     pub saved: u64
     /// The file changed on disk while this copy had unsaved edits.
     pub conflict: bool = false
+    /// Set for a `.canvas` file, which is drawn on instead of typed in.
+    pub board: Option<canvas.State> = .None
+    /// Counts changes to the board.
+    pub drawn: u64 = 0
+    /// The board was already placed in the window once.
+    pub placed: bool = false
+}
+
+/// Grows with every edit.
+pub fn Note.rev(n: Note) -> u64 { if n.board is .Some { n.drawn } else { n.e.doc.rev } }
+
+pub fn Note.text(n: Note) -> str { if n.board is .Some(b) { canvas.text(b) } else { n.e.doc.text() } }
+
+/// Take the text on disk in place of this one.
+fn Note.reload(mut n: Note, text: str) {
+    if n.board is .Some(old) {
+        // A board that can't be read any more stays as it was, to be saved over or closed.
+        let b = canvas.new(text) catch { _ => return }
+        b.zoom = old.zoom
+        b.left = old.left
+        b.top = old.top
+        b.images = old.images.clone()
+        n.board = .Some(move b)
+        n.drawn += 1
+    } else { n.e.reload(text) }
+    n.saved = n.rev()
 }
 
 pub struct Naming { pub path: str, pub field: ui.TextField }
@@ -104,6 +130,9 @@ fn name_of(path: str) -> str {
     if dot > 0 { name[..dot].clone() } else { move name }
 }
 
+/// Whether a path has this extension, in any case.
+pub fn ends_in(path: str, ext: str) -> bool { std.text.lower(std.path.extension(path) ?? "") == ext }
+
 /// Lay the current note out for the window's size.
 pub fn State.fit(mut s: State) needs { ui.WindowHost } {
     if s.host == 0 { return }
@@ -111,16 +140,17 @@ pub fn State.fit(mut s: State) needs { ui.WindowHost } {
     let .Some(i) = s.current() else { return }
     let room = s.page_width()
     let col = std.num.min(room - 96.0, look.LINE_WIDTH)
+    if s.notes[i].board is .Some { s.fit_board(i, room, s.h - BAR); return }
     s.notes[i].e.left = std.f32.floor((room - col) / 2.0)
     provide { look.Metrics.Host(s.host) } { s.notes[i].e.settle(col, s.h - BAR) }
 }
 
 /// Write a note if it has edits. False when it could not be saved.
 pub fn State.save(mut s: State, i: u64) -> bool needs { std.sys.Fs } {
-    let rev = s.notes[i].e.doc.rev
+    let rev = s.notes[i].rev()
     if rev == s.notes[i].saved { return true }
     if s.notes[i].conflict { return false }
-    let text = s.notes[i].e.doc.text()
+    let text = s.notes[i].text()
     let path = s.notes[i].path.clone()
     let v = vault.write(s.root, path, text, s.notes[i].version) catch {
         vault.Error.Changed => { s.notes[i].conflict = true; return false }
@@ -130,7 +160,7 @@ pub fn State.save(mut s: State, i: u64) -> bool needs { std.sys.Fs } {
     s.notes[i].saved = rev
     vault.refresh(mut s.index, [path.clone()]) catch { e => s.notice = why(e) }
     s.tasks_stale = true
-    if s.searchable { find.put(mut s.find, path, text) }
+    if s.searchable && s.notes[i].board is .None { find.put(mut s.find, path, text) }
     true
 }
 
@@ -184,11 +214,10 @@ pub fn State.sync(mut s: State, paths: Vec<str>) needs { std.sys.Fs, std.sys.Clo
         // A note deleted elsewhere stays open; saving it then reports the change.
         let doc = vault.read(s.root, s.notes[i].path) catch { _ => continue }
         if doc.version == s.notes[i].version { continue }
-        if s.notes[i].e.doc.rev != s.notes[i].saved {
+        if s.notes[i].rev() != s.notes[i].saved {
             s.notes[i].conflict = true
         } else {
-            s.notes[i].e.reload(doc.text)
-            s.notes[i].saved = s.notes[i].e.doc.rev
+            s.notes[i].reload(doc.text)
             s.notes[i].version = doc.version
         }
     }
@@ -210,8 +239,7 @@ pub fn State.settle_conflict(mut s: State, mine: bool) needs { std.sys.Fs, std.s
     if mine {
         let _ = s.save(i)
     } else {
-        s.notes[i].e.reload(doc.text)
-        s.notes[i].saved = s.notes[i].e.doc.rev
+        s.notes[i].reload(doc.text)
         s.fit()
     }
 }
@@ -220,8 +248,8 @@ pub fn State.settle_conflict(mut s: State, mine: bool) needs { std.sys.Fs, std.s
 fn State.settle_deleted(mut s: State, i: u64, mine: bool) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
     let path = s.notes[i].path.clone()
     if mine {
-        s.notes[i].version = vault.create(s.root, path, s.notes[i].e.doc.text()) catch { e => { s.notice = why(e); return } }
-        s.notes[i].saved = s.notes[i].e.doc.rev
+        s.notes[i].version = vault.create(s.root, path, s.notes[i].text()) catch { e => { s.notice = why(e); return } }
+        s.notes[i].saved = s.notes[i].rev()
         s.notes[i].conflict = false
     } else { s.forget(path) }
     s.sync([path])
@@ -263,6 +291,7 @@ pub fn State.show_line(mut s: State, path: str, line: u64, new_tab: bool) needs 
     s.show(page_for(path), new_tab)
     if line == 0 || s.host == 0 { return }
     let .Some(i) = s.current() else { return }
+    if s.notes[i].board is .Some { return }
     provide { look.Metrics.Host(s.host) } { s.notes[i].e.scroll_to_line(line) }
 }
 
@@ -291,6 +320,11 @@ fn State.arrive(mut s: State) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost }
 fn State.load(mut s: State, path: str) -> bool needs { std.sys.Fs } {
     if s.find_note(path) is .Some { return true }
     let doc = vault.read(s.root, path) catch { e => { s.notice = why(e); return false } }
+    if ends_in(path, "canvas") {
+        let b = canvas.new(if doc.text.trim().is_empty() { "{\"nodes\":[],\"edges\":[]}" } else { doc.text }) catch { _ => { s.notice = "This canvas can't be read"; return false } }
+        s.notes.push(Note { path: path.clone(), e: edit.State.open("", name_of(path)), version: doc.version, saved: 0, board: .Some(move b) })
+        return true
+    }
     let e = edit.State.open(doc.text, name_of(path))
     e.rewind()
     let saved = e.doc.rev
@@ -368,7 +402,7 @@ pub fn State.follow_from(mut s: State, from: str, target: str, new_tab: bool) ne
 }
 
 fn State.put_search(mut s: State, path: str) needs { std.sys.Fs } {
-    if !(page_for(path) is .Note) { return }
+    if !ends_in(path, "md") { return }
     let doc = vault.read(s.root, path) catch { _ => { find.forget(mut s.find, path); return } }
     find.put(mut s.find, path, doc.text)
 }

@@ -4,6 +4,7 @@ namespace app
 pub enum Msg {
     Side(side.Msg)
     Edit(edit.Msg)
+    Canvas(canvas.Msg)
     Board(board.Msg)
     Find(find.Msg)
     Grid(grid.Msg)
@@ -34,7 +35,7 @@ pub fn shell(s: State, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
     // Closing the window asks too, so an unsaved note is never lost behind a closed window.
     sh.on_close(.Quit)
     sh.on_quit(.Quit)
-    if s.focused && s.current() is .Some { sh.every("blink", std.time.millis(530), .Blink) }
+    if s.focused && s.current() is .Some(i) && s.notes[i].board is .None { sh.every("blink", std.time.millis(530), .Blink) }
     sh.every("look", std.time.millis(20000), .Look)
 }
 
@@ -63,7 +64,9 @@ fn page(s: State, p: look.Palette, mut v: ui.View<Msg>) {
                 .Note(path) => {
                     let .Some(i) = s.find_note(path) else { return }
                     if s.notes[i].conflict { conflict(p, mut v) }
-                    edit.draw(s.notes[i].e, p, mut v) { move m => Msg.Edit(move m) }
+                    if s.notes[i].board is .Some(b) { canvas.draw(b, p, mut v) { move m => Msg.Canvas(move m) } } else {
+                        edit.draw(s.notes[i].e, p, mut v) { move m => Msg.Edit(move m) }
+                    }
                 }
                 .View(id) => place(s, id, p, mut v)
                 .Empty => blank("", "", p, mut v)
@@ -157,7 +160,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
         if !searching { cmds.focus(find.field_id(ui.key("window"))) }
     } else if s.refocus || searching || naming {
         s.refocus = false
-        if s.current() is .Some { cmds.focus(ui.key("window").child("root").child("main").child("editor")) }
+        if s.current() is .Some(i) { cmds.focus(ui.key("window").child("root").child("main").child(if s.notes[i].board is .Some { "canvas" } else { "editor" })) }
     }
 }
 
@@ -182,6 +185,7 @@ fn handle(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
             provide { look.Metrics.Host(s.host) } { edit.on(mut s.notes[i].e, move m, mut out) }
             for a in out { editor(mut s, i, a, mut cmds) }
         }
+        .Canvas(m) => if s.current() is .Some(i) { on_board(mut s, i, move m, mut cmds) }
         .Board(m) => {
             let out: Vec<board.Action> = []
             let today = s.today()
@@ -278,7 +282,7 @@ fn editor(mut s: State, i: u64, a: edit.Action, mut cmds: ui.Cmds<Msg>)
         }
         .Changed => changed(mut s, mut cmds)
         .OpenLink { target, new_tab } => s.follow(target, new_tab)
-        .OpenUrl(url) => if url.starts_with("https://") || url.starts_with("http://") || url.starts_with("mailto:") { launch(mut s, ["/usr/bin/open", url.clone()]) } else { s.notice = "Only web and mail links open outside the app" }
+        .OpenUrl(url) => browse(mut s, url)
         .Title => run(mut s, .Rename)
         .OpenTag(tag) => { run(mut s, .Search); find.query(mut s.find, s.index, "#$tag") }
         .Suggest(.Some(q)) => {
@@ -294,6 +298,11 @@ fn changed(mut s: State, mut cmds: ui.Cmds<Msg>) {
     s.edits += 1
     s.quitting = false
     cmds.after(std.time.millis(SAVE_MS), .Autosave(s.edits))
+}
+
+/// Only web and mail links leave the app; a note can't start anything else.
+fn browse(mut s: State, url: str) needs { std.sys.Process } {
+    if url.starts_with("https://") || url.starts_with("http://") || url.starts_with("mailto:") { launch(mut s, ["/usr/bin/open", url.clone()]) } else { s.notice = "Only web and mail links open outside the app" }
 }
 
 fn launch(mut s: State, argv: Vec<str>) needs { std.sys.Process } {

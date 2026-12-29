@@ -71,7 +71,7 @@ fn State.on_grid(mut s: State, a: grid.Action, mut cmds: ui.Cmds<Msg>) needs { s
 fn State.on_quarters(mut s: State, a: year.QuarterAction, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
     match a {
         .Toggle(goal) => s.change_task(.ToggleGoal(goal.clone()))
-        .Create { quarter, text } => s.add_line("quarters/$quarter.md", "- [ ] $text")
+        .Create { quarter, text } => s.change_task(.AddGoal { quarter: quarter.clone(), text: text.clone() })
         .Open(quarter) => s.open_or_create("quarters/$quarter.md")
         .Focus(id) => cmds.focus(id)
     }
@@ -79,7 +79,7 @@ fn State.on_quarters(mut s: State, a: year.QuarterAction, mut cmds: ui.Cmds<Msg>
 
 /// Create a note under a free name close to the wanted one, and open it.
 pub fn State.create(mut s: State, wanted: str, text: str) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
-    let path = vault.create_note(s.root, "$wanted.md", text) catch { e => { s.notice = why(e); return } }
+    let path = vault.create_note(s.root, if wanted.contains(".") { wanted.clone() } else { "$wanted.md" }, text) catch { e => { s.notice = why(e); return } }
     s.sync([path.clone()])
     s.show(.Note(path), false)
 }
