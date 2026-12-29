@@ -37,7 +37,7 @@ priv fn actions_height(ed: Editor, w: f32) -> f32 {
 }
 
 priv fn header_size(ed: Editor, w: f32) -> f32 {
-    form.height(ed.fields, w) + actions_height(ed, w) + 1.0
+    form.height(ed.fields) + actions_height(ed, w) + 1.0
 }
 
 pub fn header_height(s: State, width: f32) -> f32 {
@@ -92,7 +92,7 @@ priv fn actions(mut v: ui.View<Msg>, ed: Editor, e: Entry, p: look.Palette, w: f
 
 priv fn render_header(mut v: ui.View<Msg>, ed: Editor, e: Entry, w: f32, p: look.Palette) {
     v.col("header", ui.Box { h: .Fixed(header_size(ed, w)) }) { mut v =>
-        form.draw(ed.fields, w, p, mut v) { move m => Msg.Edit(.Form(move m)) }
+        form.draw(ed.fields, p, mut v) { move m => Msg.Edit(.Form(move m)) }
         actions(mut v, ed, e, p, w)
         look.divider(mut v, "rule", p)
     }
@@ -106,11 +106,16 @@ pub fn header<M: std.Clone + std.Storable>(s: State, width: f32, p: look.Palette
     }
 }
 
+/// What opens under the field being edited. Draw it over the page, with the header's corner at `x`, `y`.
+pub fn popup<M: std.Clone + std.Storable>(s: State, x: f32, y: f32, area: ui.Rect, p: look.Palette, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    if s.editor is .Some(ed) { form.popup(ed.fields, x, y, area, p, mut v) { move m => wrap(Msg.Edit(.Form(move m))) } }
+}
+
 /// Register an uploaded image in the overview and in the active picture well.
 pub fn image_ready(mut s: State, path: str, image: Image) {
     if std.mem.replace(mut s.editor, .None) is .Some(ed) {
-        if s.entries[ed.i].picture == path && image.id.raw != 0 {
-            ed.fields.thumbnails.insert(ed.fields.hero.clone(), form.Thumbnail { id: image.id, w: image.w, h: image.h })
+        for f in ed.fields.fields {
+            if f.ty == .Picture && image.id.raw != 0 && (asset(form.value(ed.fields, f.key)) ?? "") == path { ed.fields.thumbnails.insert(f.key.clone(), form.Thumbnail { id: image.id, w: image.w, h: image.h }) }
         }
         s.editor = .Some(move ed)
     }

@@ -133,13 +133,13 @@ for slug, kind, name, start, mark, more in [
     ("moss-atlas", "project", "Moss atlas", "2024-05", "fernworks", "tagline: Every moss within a day's walk\nurl: https://example.com/moss\nskills: [Photography, Cartography]\nrelated: [\"[[tidehouse]]\"]"),
     ("coast-school", "education", "Coast School", "2019-09", "tidehouse", "endDate: 2022-06\ngrade: 17/20")]:
     note(f"site/cv/{slug}.md", f'---\nslug: {slug}\nkind: {kind}\nname: {name}\nstartDate: {start}\nlogo: "[[{mark}.svg]]"\n{more}\n---\n## What it was\n\nThe short version of {name}, with one picture.\n\n![[site-fjord.jpg|large]] Where it happened\n')
-note("site/cv-skills/field.md", "---\nlabel: Field work\nitems: [Tides, Maps, Film]\norder: 1\n---\n")
+note("site/cv-skills/field.md", "---\nslug: field\nlabel: Field work\nitems: [Tides, Maps, Film]\norder: 1\n---\n")
 for n, (name, section, about) in enumerate([("Field camera", "Photography", "Heavy, slow and right."), ("Tide clock", "Desk", "Tells the only time that matters."), ("Wool jacket", "Clothes", "Older than the camera.")]):
-    note(f"site/uses/{name.lower().replace(' ', '-')}.md", f"---\nname: {name}\nsection: {section}\ndescription: {about}\nurl: https://example.com/{n}\norder: {n}\n---\n")
+    note(f"site/uses/{name.lower().replace(' ', '-')}.md", f"---\nslug: {name.lower().replace(' ', '-')}\nname: {name}\nsection: {section}\ndescription: {about}\nurl: https://example.com/{n}\norder: {n}\n---\n")
 for n, (kind, title, who, rating) in enumerate([("books", "Letters from a lighthouse", "I. Marsh", 5), ("books", "The slow library", "O. Finch", 4), ("movies", "Two ferries", "R. Holm", 4), ("podcasts", "Low water", "Coast Radio", 5), ("blogs", "Notes on fog", "A. Lima", 4)]):
-    note(f"site/faves/{kind}-{title.lower().replace(' ', '-')}.md", f"---\nkind: {kind}\ntitle: {title}\ncreator: {who}\nrating: {rating}\nurl: https://example.com/{n}\norder: {n}\n---\nI keep going back to it.\n")
+    note(f"site/faves/{kind}-{title.lower().replace(' ', '-')}.md", f"---\nslug: {kind}-{title.lower().replace(' ', '-')}\nkind: {kind}\ntitle: {title}\ncreator: {who}\nrating: {rating}\nurl: https://example.com/{n}\norder: {n}\n---\nI keep going back to it.\n")
 for n, (label, handle) in enumerate([("Photos", "@robin"), ("Letters", "robin@example.com")]):
-    note(f"site/socials/{label.lower()}.md", f'---\nlabel: {label}\nhandle: "{handle}"\nurl: https://example.com/{label.lower()}\nlogo: "[[lantern.svg]]"\nprimary: true\norder: {n}\n---\n')
+    note(f"site/socials/{label.lower()}.md", f'---\nslug: {label.lower()}\nlabel: {label}\nhandle: "{handle}"\nurl: https://example.com/{label.lower()}\nlogo: "[[lantern.svg]]"\nprimary: true\norder: {n}\n---\n')
 
 (root / "attachments").mkdir()
 for picture in (pathlib.Path(__file__).parent.parent / "assets/demo").glob("*.jpg"): shutil.copy(picture, root / "site/assets" / f"site-{picture.name}")

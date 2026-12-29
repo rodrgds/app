@@ -9,7 +9,12 @@ pub struct Field {
     pub ty: Type
     pub required: bool
     pub more: bool
+    /// Takes a row of its own.
+    pub wide: bool = false
+    /// The values it can have, or some that go first among those in use.
     pub options: Vec<str> = []
+    /// Only the options are allowed.
+    pub closed: bool = false
     pub problem: str = ""
     pub line: u64 = 0
 }
@@ -63,16 +68,37 @@ pub struct State {
     pub fields: Vec<Field>
     pub values: Map<str, str>
     pub today: str = ""
+    /// The first field is the name of the note, drawn as its title with the picture beside it.
     pub named: bool = false
     pub collapsed: bool = false
     pub more: bool = false
+    /// The field with the picture beside the name, and whether that is a poster.
     pub hero: str = ""
+    pub poster: bool = false
+    /// The field written small under the name.
+    pub second: str = ""
     pub thumbnails: Map<str, Thumbnail> = Map.new()
     pub active: str = ""
     pub error: str = ""
     priv input: ui.TextField = ui.TextField {}
     priv mode: Mode = .Value
-    priv suggestions: Vec<str> = []
+    /// Values in use elsewhere, most used first. Only while a field is edited.
+    priv hints: Vec<str> = []
+    /// Property names that hold lists elsewhere.
+    priv lists: Vec<str> = []
+    priv rows: Vec<str> = []
+    /// The last row makes a new value.
+    priv fresh: bool = false
+    priv pick: u64 = 0
+    /// An arrow or the pointer chose the row, so Enter takes it even when nothing is typed.
+    priv moved: bool = false
+    /// Escape closed the list of suggestions.
+    priv shut: bool = false
+    /// The month the date picker shows.
+    priv month: std.time.Date = std.time.Date { year: 2000, month: 1, day: 1 }
+    priv spots: Vec<Spot> = []
+    priv tall: f32 = 0.0
+    priv width: f32 = 0.0
     priv expected: [u8; 32]
 }
 
@@ -90,7 +116,17 @@ pub enum Msg {
     Set(str, str)
     Step(str, i64)
     Cancel
-    Choose(str)
+    /// Take a suggestion, or point at it.
+    Choose(u64)
+    Point(u64)
+    Move(i64)
+    /// Backspace in an empty field.
+    Back
+    Drop(str, u64)
+    /// Show another month in the date picker.
+    Turn(i64)
+    /// Something else was pressed: keep what was typed.
+    Leave
     Image(str, Source)
     Jump(u64)
     OpenUrl(str)
@@ -99,16 +135,27 @@ pub enum Msg {
 
 pub enum Action {
     Focus(ui.Id)
+    /// A property was just added at this place. Give its field the keyboard.
+    FocusField { i: u64, list: bool }
     Change(Patch)
     Image(str, Source)
     Jump(u64)
     OpenUrl(str)
     OpenLink(str)
+    /// Answer with `offer`: values used for this property, notes to link to, or property names.
+    Want { key: str, what: Want }
 }
+
+@derive(Copy, Eq)
+pub enum Want { Values, Notes, Names }
+
+/// A change to one item of a list, so the others keep how they are written.
+pub enum Item { Add(str), Drop(u64) }
 
 pub struct Patch {
     pub key: str
     pub value: Option<vault.Value>
+    pub item: Option<Item> = .None
     pub rename: str = ""
     priv expected: [u8; 32]
 }
@@ -126,22 +173,130 @@ pub fn carry(mut s: State, old: State) {
     s.mode = old.mode
     s.input = old.input.clone()
     s.error = old.error.clone()
+    s.hints = old.hints.clone()
+    s.lists = old.lists.clone()
+    s.shut = old.shut
+    s.month = old.month
     suggest(mut s)
 }
+
+/// Aim a change at the text another change from the same moment just made.
+pub fn rebase(mut patch: Patch, text: str) { patch.expected = std.hash.blake3(text) }
 
 pub fn value(s: State, key: str) -> str {
     if s.values.get_view(key) is .Some(v) { return v.to_owned() }
     ""
 }
 
-priv fn suggest(mut s: State) {
-    s.suggestions.clear()
-    let i = s.fields.find_index { f => f.key == s.active } ?? return
-    let q = if s.input.selection.anchor != s.input.selection.caret { "" } else { s.input.value.lower() }
-    for option in s.fields[i].options {
-        if q == "" || option.lower().contains(q) { s.suggestions.push(option.clone()) }
-        if s.suggestions.len() == 6 { break }
+/// Names by how often they are used, then in the order of the alphabet.
+pub fn ranked(counts: Map<str, u64>) -> Vec<str> {
+    let all: Vec<(str, u64)> = []
+    for name in counts.keys_view() { all.push((name.clone(), counts.get(name) ?? 0)) }
+    all.sort_by { a, b => if a.1 != b.1 { if a.1 > b.1 { .Less } else { .Greater } } else { std.text.cmp(a.0.lower(), b.0.lower()) } }
+    all.map { pair => pair.0.clone() }
+}
+
+/// The values used elsewhere for the property being edited, most used first.
+pub fn offer(mut s: State, move values: Vec<str>, move lists: Vec<str> = []) {
+    s.hints = move values
+    s.lists = move lists
+    suggest(mut s)
+}
+
+priv fn is_list(ty: Type) -> bool { ty is .List | .Links | .Episodes }
+
+/// The items of a list as they are shown, without brackets around links.
+priv fn items(s: State, key: str) -> Vec<str> {
+    let all: Vec<str> = []
+    if parse_list(value(s, key), false) is .Some(.List(xs)) {
+        for x in xs { if x is .Text(t) { all.push(t.clone()) } }
     }
+    all
+}
+
+priv const MOST: u64 = 40
+
+priv fn suggest(mut s: State) {
+    s.rows.clear()
+    s.fresh = false
+    s.pick = 0
+    s.moved = false
+    if s.active == "" || s.mode is .Rename | .Remove { return }
+    let text = s.input.value.trim()
+    // The whole value is still selected: everything is on offer.
+    let whole = s.input.selection.anchor != s.input.selection.caret && s.mode == .Value
+    let q = if whole { "" } else { text.lower() }
+    let used: Set<str> = Set.new()
+    let options: Vec<str> = []
+    let closed = false
+    if s.mode == .Add { for f in s.fields { let _ = used.insert(f.key.lower()) } } else {
+        let i = s.fields.find_index { f => f.key == s.active } ?? return
+        let f: view Field = s.fields[i]
+        if !(is_list(f.ty) || f.ty is .Choice | .Link) || f.ty == .Episodes { return }
+        if is_list(f.ty) { for item in items(s, f.key) { let (name, _) = link(item); let _ = used.insert(name.lower()) } }
+        options = f.options.clone()
+        closed = f.closed
+    }
+    let exact = false
+    let later: Vec<str> = []
+    let all: Vec<str> = if closed { [] } else { s.hints.clone() }
+    for option in options { all.push(option.clone()) }
+    for option in all {
+        let low = option.lower()
+        if low == q { exact = true }
+        if q != "" && !low.contains(q) || !used.insert(low.clone()) { continue }
+        // What starts with the letters typed goes before what has them somewhere.
+        if low.starts_with(q) { s.rows.push(option.clone()) } else { later.push(option.clone()) }
+    }
+    for option in later { s.rows.push(option.clone()) }
+    s.rows.truncate(MOST)
+    if whole {
+        let now = s.active.clone()
+        let (name, _) = link(value(s, now))
+        // What it holds now is always there, so Enter alone never changes it.
+        if name != "" && !s.rows.contains(name) {
+            let rows: Vec<str> = [name.clone()]
+            for row in s.rows { rows.push(row.clone()) }
+            s.rows = move rows
+        }
+        s.pick = (s.rows.find_index { row => row == name }) ?? 0
+    } else if q != "" && !exact && !closed && !used.contains(q) {
+        s.rows.push(text)
+        s.fresh = true
+    }
+}
+
+priv fn listed(s: State) -> bool { !s.shut && !s.rows.is_empty() }
+
+/// Whether Enter takes a row: something was typed, or a row was chosen.
+priv fn picking(s: State) -> bool { listed(s) && (s.moved || s.input.value.trim() != "") }
+
+/// Add an item to the list being edited. The field stays open for the next one.
+priv fn add(mut s: State, raw: str, mut out: Vec<Action>) {
+    let i = s.fields.find_index { f => f.key == s.active } ?? return
+    let key = s.fields[i].key.clone()
+    let links = s.fields[i].ty == .Links
+    let text = raw.trim()
+    s.input = ui.TextField {}
+    if text != "" {
+        let all = items(s, key)
+        let item = if links && !text.starts_with("[[") { "[[$text]]" } else { text }
+        if !all.contains(item) {
+            all.push(item.clone())
+            let value: Vec<vault.Value> = []
+            for x in all { value.push(.Text(x.clone())) }
+            out.push(.Change(Patch { key, value: .Some(.List(move value)), item: .Some(.Add(item)), expected: s.expected }))
+        }
+    }
+    suggest(mut s)
+}
+
+priv fn drop(mut s: State, key: str, i: u64, mut out: Vec<Action>) {
+    let all = items(s, key)
+    if i >= all.len() { return }
+    let value: Vec<vault.Value> = []
+    for j in 0..all.len() { if j != i { value.push(.Text(all[j].clone())) } }
+    out.push(.Change(Patch { key: key.clone(), value: .Some(.List(move value)), item: .Some(.Drop(i)), expected: s.expected }))
 }
 
 priv fn set(mut s: State, key: str, raw: str, mut out: Vec<Action>) {
@@ -156,6 +311,8 @@ priv fn set(mut s: State, key: str, raw: str, mut out: Vec<Action>) {
         if (try std.time.parse_date(date)).is_err() { s.error = if field.ty == .Month { "Use YYYY-MM" } else { "Use YYYY-MM-DD" }; return }
     }
     s.active = ""
+    // A link that stays the same keeps its other name.
+    if field.ty is .Link | .Picture && raw != "" && raw == shown(s, field) { return }
     if raw != value(s, key) { out.push(.Change(Patch { key: key.clone(), value: .Some(move v), expected: s.expected })) }
 }
 
@@ -175,19 +332,125 @@ priv fn step(mut s: State, key: str, days: i64, mut out: Vec<Action>) {
 priv fn save(mut s: State, mut out: Vec<Action>) {
     let key = s.active.clone()
     let raw = s.input.value.clone()
-    if s.mode == .Value { set(mut s, key, raw, mut out); return }
-    if s.named { return }
+    if s.mode == .Value {
+        let i = s.fields.find_index { f => f.key == key } ?? return
+        if is_list(s.fields[i].ty) {
+            if raw.trim() == "" { s.active = "" } else { add(mut s, raw, mut out) }
+            return
+        }
+        if s.fields[i].closed && raw != "" && !s.fields[i].options.contains(raw) { s.error = "Choose one from the list"; return }
+        set(mut s, key, raw, mut out)
+        return
+    }
+    if s.named && s.mode != .Add { return }
     let name = raw.trim()
-    if s.mode != .Remove && (name == "" || name.contains("\n") || name.contains("\r") || s.values.contains(name)) {
+    if s.mode != .Remove && (name == "" || name.contains("\n") || name.contains("\r") || s.values.contains(name) || s.fields.any { f => f.key == name }) {
         s.error = "Use a new property name"
         return
     }
     let patch = Patch { key: key.clone(), expected: s.expected, value: .None }
     if s.mode == .Rename { patch.rename = name.clone() }
-    if s.mode == .Add { patch.key = name; patch.value = .Some(.Null) }
+    let adding = s.mode == .Add
     s.active = ""
+    if adding {
+        let list = always_list(name) || s.lists.contains(name)
+        patch.key = name.clone()
+        patch.value = .Some(if list { .List([]) } else { .Null })
+        s.input = ui.TextField {}
+        s.hints.clear()
+        // Its value comes next.
+        s.active = name.clone()
+        out.push(.Change(move patch))
+        out.push(.FocusField { i: s.fields.len(), list })
+        if list { out.push(.Want { key: name, what: .Values }) }
+    } else { out.push(.Change(move patch)) }
     s.mode = .Value
-    out.push(.Change(move patch))
+}
+
+/// Properties that are lists whatever they hold now, as in Obsidian.
+priv fn always_list(key: str) -> bool { key == "tags" || key == "aliases" || key == "cssclasses" }
+
+/// Take the row picked in the list of suggestions.
+priv fn choose(mut s: State, i: u64, mut out: Vec<Action>) {
+    if i >= s.rows.len() { return }
+    let text = s.rows[i].clone()
+    if s.mode == .Add { s.input.set(text); save(mut s, mut out); return }
+    let key = s.active.clone()
+    let at = s.fields.find_index { f => f.key == key } ?? return
+    if is_list(s.fields[at].ty) { add(mut s, text, mut out) } else { set(mut s, key, text, mut out) }
+}
+
+/// Settle the field being edited because something else was pressed.
+priv fn leave(mut s: State, mut out: Vec<Action>) {
+    let typed = s.input.value.clone()
+    if s.active == "" { return }
+    if s.mode == .Value {
+        let key = s.active.clone()
+        let i = s.fields.find_index { f => f.key == key }
+        if i is .Some(at) && !(is_list(s.fields[at].ty) && typed.trim() == "") && typed != shown(s, s.fields[at]) { save(mut s, mut out) }
+    }
+    s.active = ""
+    s.error = ""
+    s.mode = .Value
+}
+
+/// What a field starts with when it is edited.
+priv fn shown(s: State, f: Field) -> str {
+    let raw = value(s, f.key)
+    if f.ty is .Link | .Picture { let (name, _) = link(raw); return name }
+    if is_list(f.ty) { "" } else { raw }
+}
+
+priv fn begin(mut s: State, key: str, id: ui.Id, mode: Mode, mut out: Vec<Action>) {
+    if s.active == key && mode == .Value && s.mode == .Value && key != "" { out.push(.Focus(id)); return }
+    leave(mut s, mut out)
+    s.mode = mode
+    s.shut = false
+    s.hints.clear()
+    s.input = ui.TextField {}
+    s.active = if mode == .Add { "+property" } else { key.clone() }
+    if mode == .Rename { s.input.set(key) }
+    let i = s.fields.find_index { f => f.key == key }
+    if mode == .Value && i is .Some(at) {
+        let f: view Field = s.fields[at]
+        let text = shown(s, f)
+        s.input.set(text)
+        if is_list(f.ty) || f.ty is .Link {
+            if f.ty != .Episodes { out.push(.Want { key: key.clone(), what: if f.ty is .Link | .Links { .Notes } else { .Values } }) }
+        } else if f.ty == .Choice && !f.closed { out.push(.Want { key: key.clone(), what: .Values }) }
+        if f.ty is .Day | .Month {
+            let day = std.time.parse_date(if text.len() == 7 { "$text-01" } else { text }) ?? (std.time.parse_date(s.today) ?? s.month)
+            s.month = std.time.Date { day: 1, ..day }
+        }
+    }
+    if mode == .Add { out.push(.Want { key: "", what: .Names }) }
+    s.input.select_all()
+    suggest(mut s)
+    if mode != .Remove { out.push(.Focus(id)) }
+}
+
+/// Several items typed or pasted with commas between them.
+priv fn split(mut s: State, mut out: Vec<Action>) {
+    let i = s.fields.find_index { f => f.key == s.active } ?? return
+    if s.mode != .Value || !is_list(s.fields[i].ty) || !s.input.value.contains(",") { return }
+    let parts = s.input.value.split(",")
+    let rest = parts[parts.len() - 1].clone()
+    let key = s.active.clone()
+    let all = items(s, key)
+    let links = s.fields[i].ty == .Links
+    let one: Vec<str> = []
+    for j in 0..parts.len() - 1 {
+        let text = parts[j].trim()
+        let item = if links && text != "" && !text.starts_with("[[") { "[[$text]]" } else { move text }
+        if item != "" && !all.contains(item) { all.push(item.clone()); one.push(move item) }
+    }
+    s.input = ui.TextField {}
+    s.input.set(rest.trim())
+    if one.is_empty() { return }
+    let value: Vec<vault.Value> = []
+    for x in all { value.push(.Text(x.clone())) }
+    let item: Option<Item> = if one.len() == 1 { .Some(.Add(one[0].clone())) } else { .None }
+    out.push(.Change(Patch { key, value: .Some(.List(move value)), item, expected: s.expected }))
 }
 
 pub fn on(mut s: State, move msg: Msg, mut out: Vec<Action>) {
@@ -195,29 +458,36 @@ pub fn on(mut s: State, move msg: Msg, mut out: Vec<Action>) {
     match move msg {
         .Toggle => s.collapsed = !s.collapsed
         .More => s.more = !s.more
-        .Begin(key, id, mode) => {
-            s.mode = mode
-            s.input = ui.TextField {}
-            s.input.set(if mode == .Rename { key.clone() } else { value(s, key) })
-            s.input.select_all()
-            s.active = if mode == .Add { "+property" } else { move key }
+        .Begin(key, id, mode) => begin(mut s, key, id, mode, mut out)
+        .Input(change) => {
+            let _ = s.input.apply_change(change)
+            s.shut = false
+            split(mut s, mut out)
             suggest(mut s)
-            if mode != .Remove { out.push(.Focus(id)) }
         }
-        .Input(change) => { let _ = s.input.apply_change(change); suggest(mut s) }
-        .Cancel => { s.active = ""; s.mode = .Value }
-        .Save => save(mut s, mut out)
-        .Set(key, raw) => set(mut s, key, raw, mut out)
+        .Cancel => { if listed(s) && s.mode == .Value { s.shut = true } else { s.active = ""; s.mode = .Value } }
+        .Save => if picking(s) { choose(mut s, s.pick, mut out) } else { save(mut s, mut out) }
+        .Leave => leave(mut s, mut out)
+        .Set(key, raw) => { if s.active != key { leave(mut s, mut out) }; set(mut s, key, raw, mut out) }
         .Step(key, days) => step(mut s, key, days, mut out)
-        .Choose(option) => {
-            let key = s.active.clone()
-            let i = s.fields.find_index { f => f.key == key } ?? return
-            if s.fields[i].ty == .Links {
-                let old = value(s, key)
-                let sep = if old == "" { "" } else { ", " }
-                set(mut s, key, "$old$sep[[$option]]", mut out)
-            } else { set(mut s, key, option, mut out) }
+        .Choose(i) => choose(mut s, i, mut out)
+        .Point(i) => { s.pick = i; s.moved = true }
+        .Move(by) => {
+            if s.shut { s.shut = false; return }
+            let n = s.rows.len().to_i64()
+            if n == 0 { return }
+            // The first press of an arrow lands on the first or the last row.
+            let from = if picking(s) { s.pick.to_i64() } else if by > 0 { -1 } else { 0 }
+            s.pick = ((from + by + n) % n).to_u64()
+            s.moved = true
         }
+        .Back => {
+            let key = s.active.clone()
+            let n = items(s, key).len()
+            if s.mode == .Value && s.input.value == "" && n > 0 { drop(mut s, key, n - 1, mut out) }
+        }
+        .Drop(key, i) => drop(mut s, key, i, mut out)
+        .Turn(by) => s.month = std.time.add_months(s.month, by)
         .Image(key, source) => out.push(.Image(move key, move source))
         .Jump(line) => out.push(.Jump(line))
         .OpenLink(name) => out.push(.OpenLink(move name))

@@ -57,7 +57,7 @@ priv fn fit(mut d: Demo) needs { ui.WindowHost } {
     let w = width(d)
     if std.mem.replace(mut d.body, .None) is .Some(body) {
         body.left = (d.s.width - w) / 2.0
-        provide { look.Metrics.Host(d.host) } { body.settle(w, std.num.max(36.0, d.s.height - 12.0 - site.header_height(d.s, w))) }
+        provide { look.Metrics.Host(d.host) } { site.settle(mut d.s, w); body.settle(w, std.num.max(36.0, d.s.height - 12.0 - site.header_height(d.s, w))) }
         d.body = .Some(move body)
     }
 }

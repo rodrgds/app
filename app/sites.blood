@@ -71,7 +71,7 @@ fn State.load_head(mut s: State, i: u64) needs { std.sys.Fs, ui.WindowHost } {
     let f = form.infer(text, e.props.view_of())
     f.today = s.today()
     if s.notes[i].form is .Some(old) {
-        f.collapsed = old.collapsed
+        form.carry(mut f, old)
         // A picture stays while its property says the same.
         for key in old.thumbnails.keys_view() {
             let .Some(pic) = old.thumbnails.get_view(key) else { continue }
@@ -84,9 +84,13 @@ fn State.load_head(mut s: State, i: u64) needs { std.sys.Fs, ui.WindowHost } {
 fn State.fit_head(mut s: State, i: u64, width: f32) needs { std.sys.Fs, ui.WindowHost } {
     s.load_head(i)
     let on_site = site.kind(s.notes[i].path) is .Some
-    // The site's form shows the title itself.
-    if on_site { s.notes[i].e.title = "" }
-    let room: Option<f32> = if s.notes[i].form is .Some(f) { .Some(form.height(f, width) + HEAD_GAP) } else if on_site { .Some(site.header_height(s.site, width) + HEAD_GAP) } else { .None }
+    // The site's form shows the title itself, unless the page has no properties.
+    if on_site { s.notes[i].e.title = if site.titled(s.site) { "" } else { name_of(s.notes[i].path) } }
+    provide { look.Metrics.Host(s.host) } {
+        if on_site { site.settle(mut s.site, width) }
+        else if std.mem.replace(mut s.notes[i].form, .None) is .Some(f) { form.settle(mut f, width); s.notes[i].form = .Some(move f) }
+    }
+    let room: Option<f32> = if s.notes[i].form is .Some(f) { .Some(form.height(f) + HEAD_GAP) } else if on_site { .Some(site.header_height(s.site, width) + HEAD_GAP) } else { .None }
     s.notes[i].e.set_head(room)
 }
 
@@ -98,7 +102,7 @@ fn head(s: State, n: Note, p: look.Palette, mut v: ui.View<Msg>) {
     let height = n.e.head_height() - HEAD_GAP
     v.col("head", look.over(n.e.left, y, n.e.width, height)) { mut v =>
         v.col("fields", ui.Box { w: .Fixed(n.e.width), h: .Fixed(height) }) { mut v =>
-            if n.form is .Some(f) { form.draw(f, n.e.width, p, mut v) { move m => Msg.Form(move m) } } else {
+            if n.form is .Some(f) { form.draw(f, p, mut v) { move m => Msg.Form(move m) } } else {
                 site.header(s.site, n.e.width, p, mut v) { move m => Msg.Site(move m) }
             }
         }
@@ -106,26 +110,125 @@ fn head(s: State, n: Note, p: look.Palette, mut v: ui.View<Msg>) {
     }
 }
 
+/// What opens under the field being edited. Drawn last, so it lies over the note.
+fn head_popup(s: State, n: Note, p: look.Palette, mut v: ui.View<Msg>) {
+    let .Some(y) = n.e.head_y() else { return }
+    let area = ui.Rect { x: 0.0, y: 0.0, w: s.page_width(), h: s.page_height() }
+    if n.form is .Some(f) { form.popup(f, n.e.left, y, area, p, mut v) { move m => Msg.Form(move m) } }
+    else if site.kind(n.path) is .Some { site.popup(s.site, n.e.left, y, area, p, mut v) { move m => Msg.Site(move m) } }
+}
+
+/// The fields of the form at the top of the note, where they are drawn.
+fn State.form_id(s: State) -> ui.Id { s.page_id().child("note").child("head").child("fields").child("properties").child("fields") }
+
+/// Whether one of the note's properties has the keyboard.
+fn State.filling(s: State) -> bool {
+    let .Some(i) = s.current() else { return false }
+    if site.kind(s.notes[i].path) is .Some { return site.filling(s.site) }
+    if s.notes[i].form is .Some(f) { f.active != "" } else { false }
+}
+
+/// Something else was pressed: keep what was typed in a property.
+fn State.leave_form(mut s: State, mut cmds: ui.Cmds<Msg>)
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, ui.WindowHost, Chooser } {
+    if !s.filling() { return }
+    let .Some(i) = s.current() else { return }
+    if site.kind(s.notes[i].path) is .Some { s.on_site(.Edit(.Form(.Leave)), mut cmds) } else { s.on_form(i, .Leave, mut cmds) }
+}
+
+/// The keyboard is either in a property or in the note.
+fn State.settle_caret(mut s: State, was: bool) {
+    let .Some(i) = s.current() else { return }
+    let now = s.filling()
+    if now { s.notes[i].e.focused = false; s.refocus = false }
+    else if was { s.notes[i].e.focused = !s.phone(); s.refocus = true }
+}
+
+/// Values used for a property in other notes. Read a few notes per frame, and forgotten once told.
+pub struct Hints { pub key: str, pub names: bool, pub at: u64 = 0, pub counts: Map<str, u64> = Map.new(), pub lists: Set<str> = Set.new() }
+
+const HINT_NOTES: u64 = 48
+
+fn State.want(mut s: State, key: str, what: form.Want) {
+    s.hints = .None
+    if what == .Notes {
+        let notes: Vec<(str, i64)> = []
+        let seen: Set<str> = Set.new()
+        for e in s.index.entries { if e.ext == "md" && !e.path.starts_with("daily/") { notes.push((if seen.insert(e.name.lower()) { e.name.clone() } else { e.path[..e.path.len() - 3].clone() }, e.mtime_ms)) } }
+        notes.sort_by { a, b => if a.1 > b.1 { .Less } else if a.1 < b.1 { .Greater } else { .Equal } }
+        s.offer_values(notes.map { n => n.0.clone() }, [])
+    } else if key == "tags" {
+        let counts: Map<str, u64> = Map.new()
+        for e in s.index.entries { for tag in e.tags { counts.insert(tag.clone(), (counts.get(tag) ?? 0) + 1) } }
+        s.offer_values(form.ranked(counts), [])
+    } else { s.hints = .Some(Hints { key: key.clone(), names: what == .Names }) }
+}
+
+fn State.offer_values(mut s: State, move values: Vec<str>, move lists: Vec<str>) {
+    let .Some(i) = s.current() else { return }
+    if site.kind(s.notes[i].path) is .Some { site.offer(mut s.site, move values); return }
+    let .Some(f) = std.mem.replace(mut s.notes[i].form, .None) else { return }
+    form.offer(mut f, move values, move lists)
+    s.notes[i].form = .Some(move f)
+}
+
+/// Read the next notes for the suggestions being gathered. True while there is more to do.
+fn State.next_hints(mut s: State) -> bool needs { std.sys.Fs } {
+    let .Some(h) = std.mem.replace(mut s.hints, .None) else { return false }
+    if !s.filling() { return false }
+    let left = HINT_NOTES
+    while h.at < s.index.entries.len() && left > 0 {
+        let e: view vault.Entry = s.index.entries[h.at]
+        h.at += 1
+        // The website's own fields would drown the names used in notes.
+        if e.ext != "md" || h.names && site.kind(e.path) is .Some { continue }
+        left -= 1
+        let text = std.sys.Fs.read_text("${s.root}/${e.path}") catch { _ => continue }
+        if !text.starts_with("---") { continue }
+        // Only the properties are needed, not the note under them.
+        let end = text.find("\n---") ?? continue
+        if !h.names && !text[..end].contains(h.key) { continue }
+        for prop in vault.parse("${text[..end]}\n---\n").props {
+            if h.names {
+                h.counts.insert(prop.name.clone(), (h.counts.get(prop.name) ?? 0) + 1)
+                if prop.value is .List(_) { let _ = h.lists.insert(prop.name.clone()) }
+            } else if prop.name == h.key {
+                for value in form.texts(prop.value) { h.counts.insert(value.clone(), (h.counts.get(value) ?? 0) + 1) }
+            }
+        }
+    }
+    if h.at < s.index.entries.len() { s.hints = .Some(move h); return true }
+    s.offer_values(form.ranked(h.counts), h.lists.items())
+    true
+}
+
 /// A form at the top of an ordinary note.
 fn State.on_form(mut s: State, i: u64, move m: form.Msg, mut cmds: ui.Cmds<Msg>)
     needs { std.sys.Fs, std.sys.Clock, std.sys.Process, ui.WindowHost, Chooser } {
     s.load_head(i)
+    let was = s.filling()
     let .Some(f) = std.mem.replace(mut s.notes[i].form, .None) else { return }
     let out: Vec<form.Action> = []
     form.on(mut f, move m, mut out)
-    if f.active.is_empty() { s.notes[i].naming_property = false }
+    if f.active != "+property" { s.notes[i].naming_property = false }
     s.notes[i].form = .Some(move f)
     let path = s.notes[i].path.clone()
+    let saved = false
     for a in out {
         match a {
             .Focus(id) => cmds.focus(id)
+            .FocusField { i, list } => cmds.focus(form.input_id(s.form_id(), i, list))
+            .Want { key, what } => s.want(key, what)
             .OpenUrl(url) => browse(mut s, url)
             .Jump(_) => {}
             .OpenLink(name) => s.follow_from(path, name, false)
-            .Change(patch) => {
+            .Change(change) => {
                 let before = s.notes[i].text()
+                let patch = change.clone()
+                // Leaving one field and pressing another can change two at once.
+                if saved { form.rebase(mut patch, before) }
                 let text = form.apply(patch, before) catch { _ => { s.notice = "These properties can't be changed safely"; return } }
-                let _ = s.put_text(path, text, vault.Version.of(before))
+                saved = s.put_text(path, text, vault.Version.of(before))
             }
             .Image(name, source) => {
                 let from = chosen(source) ?? return
@@ -135,16 +238,31 @@ fn State.on_form(mut s: State, i: u64, move m: form.Msg, mut cmds: ui.Cmds<Msg>)
         }
     }
     s.fit()
+    if s.find_note(path) == s.current() { s.settle_caret(was) }
 }
 
 fn State.on_site(mut s: State, move m: site.Msg, mut cmds: ui.Cmds<Msg>)
     needs { std.sys.Fs, std.sys.Clock, std.sys.Process, ui.WindowHost, Chooser } {
     // Typing in the body since the form was made would make its changes look stale.
     if s.current() is .Some(i) { s.load_head(i) }
+    let was = s.filling()
+    let page = s.tabs[s.at].page.clone()
     let out: Vec<site.Action> = []
     site.on(mut s.site, move m, mut out)
-    for a in out { if !s.do_site(a, mut cmds) { break } }
+    let saved = false
+    for a in out {
+        if a is .Property(patch) && saved && s.text_of(patch.path) is .Some(text) {
+            let next = patch.clone()
+            site.rebase(mut next, text)
+            if !s.do_site(.Property(next), mut cmds) { break }
+            continue
+        }
+        if !s.do_site(a, mut cmds) { break }
+        saved = a is .Property(_)
+    }
     s.fit()
+    // A new entry's name has the keyboard already. Elsewhere it goes back to the note.
+    if s.tabs[s.at].page == page || s.filling() { s.settle_caret(was) }
 }
 
 /// Carry out one action. False stops the ones after it.
@@ -163,6 +281,7 @@ fn State.do_site(mut s: State, a: site.Action, mut cmds: ui.Cmds<Msg>) -> bool
         .OpenUrl(url) => browse(mut s, url)
         .Preview => if s.preview is .None { s.toggle_preview() }
         .Focus(id) => cmds.focus(id)
+        .Want { key, what } => s.want(key, what)
         .Insert(text) => if s.current() is .Some(i) { s.notes[i].e.insert(text); changed(mut s, mut cmds) }
         .Property(patch) => {
             let before = s.text_of(patch.path) ?? return false
@@ -261,6 +380,7 @@ fn State.next_on_site(mut s: State) -> bool needs { std.sys.Fs, ui.WindowHost, T
 
 /// Load the next picture among a note's properties. True when there was one.
 fn State.next_in_head(mut s: State, i: u64) -> bool needs { std.sys.Fs, ui.WindowHost, Thumbnails } {
+    if s.next_hints() { return true }
     if site.kind(s.notes[i].path) is .Some { return s.next_on_site() }
     let .Some(f) = std.mem.replace(mut s.notes[i].form, .None) else { return false }
     let list = form.wanted(f)

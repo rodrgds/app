@@ -185,3 +185,14 @@ test "A canvas is listed among the pages and opens like any file, unread" {
     show(mut s, "pages")
     assert s.order.len() == 2 && s.entries.any { e => e.path == "site/pages/edu.canvas" && e.board }
 }
+
+test "A page without properties has none in its header, and one with a value nobody expects shows it" {
+    let s = new()
+    let _ = edit(mut s, "site/pages/about.md", "Only text.\n")
+    let .Some(plain) = s.editor else { assert false; return }
+    assert plain.fields.fields.is_empty()
+    let _ = edit(mut s, "site/cv/a.md", "---\nslug: a\nkind: project\nname: A\nstartDate: 2025-03\ngrade: 17\nodd: yes please\n---\n")
+    let .Some(ed) = s.editor else { assert false; return }
+    let shown = (ed.fields.fields.filter { f => !f.more }).map { f => f.key.clone() }
+    assert shown.contains("grade") && shown.contains("odd") && !shown.contains("slug") && !shown.contains("bullets")
+}

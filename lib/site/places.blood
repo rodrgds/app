@@ -16,6 +16,8 @@ pub enum Action {
     /// Move files to the trash.
     Trash(Vec<str>)
     Property(Patch)
+    /// Answer with `offer`: values used for this property anywhere.
+    Want { key: str, what: form.Want }
     Jump { path: str, line: u64 }
     PickPicture { path: str, key: str, source: form.Source }
     Publish(Request)
@@ -200,9 +202,11 @@ priv fn picture_size(s: State, k: Kind) -> ui.Size {
 pub fn wanted(s: State) -> Vec<Picture> {
     let requests: Vec<Picture> = []
     if s.editor is .Some(ed) {
-        let path = s.entries[ed.i].picture
-        if path != "" && !s.images.contains(path) && s.files.contains(path) {
-            requests.push(Picture { path: path.clone(), size: ui.Size { w: 132.0, h: 164.0 } })
+        for f in ed.fields.fields {
+            if f.ty != .Picture || f.more && !ed.fields.more || asset(form.value(ed.fields, f.key)).is_none() { continue }
+            let path = asset(form.value(ed.fields, f.key)) ?? continue
+            if s.images.contains(path) || !s.files.contains(path) { continue }
+            requests.push(Picture { path, size: if f.key == ed.fields.hero { form.hero_size(ed.fields) } else { ui.Size { w: 28.0, h: 28.0 } } })
         }
         return requests
     }

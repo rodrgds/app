@@ -1,0 +1,120 @@
+/// Where everything in the form goes. Worked out once when it changes, never while drawing.
+namespace form
+
+@derive(Copy, Eq)
+priv enum Part { Name, Second, Field, Heading, More, Add, Problem, Error }
+
+@derive(Copy)
+priv struct Point { x: f32 = 0.0, y: f32 = 0.0 }
+
+priv struct Chip { x: f32, y: f32, w: f32, text: str, open: str }
+
+/// One line of the form. `i` is its field.
+priv struct Spot {
+    part: Part
+    i: u64 = 0
+    x: f32 = 0.0
+    y: f32
+    w: f32
+    h: f32
+    chips: Vec<Chip> = []
+    /// Where typing goes after the last chip, inside the value.
+    at: Point = Point {}
+}
+
+priv const NARROW: f32 = 500.0
+priv const NAME_H: f32 = 42.0
+priv const SECOND_H: f32 = 26.0
+priv const CHIP_H: f32 = 24.0
+/// The part of a chip that removes it.
+priv fn cross_w(w: f32) -> f32 { if w < NARROW { 40.0 } else { 22.0 } }
+priv const PAD: f32 = 8.0
+
+priv fn row_h(w: f32) -> f32 { if w < NARROW { 44.0 } else { 29.0 } }
+priv fn label_w(s: State) -> f32 { if s.width < NARROW { 96.0 } else if s.named { 84.0 } else { 136.0 } }
+
+/// The room for a value in a spot this wide.
+priv fn value_w(s: State, w: f32) -> f32 { std.num.max(60.0, w - label_w(s) - (if s.named { 0.0 } else { row_h(s.width) })) }
+
+priv fn chips(s: State, mut spot: Spot, f: Field) needs { look.Metrics } {
+    let room = value_w(s, spot.w)
+    let step = if s.width < NARROW { 44.0 } else { 28.0 }
+    let x: f32 = PAD
+    let line: u64 = 0
+    for item in items(s, f.key) {
+        let (name, label) = link(item)
+        let text = look.text_width(label, 13.0, ui.FACE_REGULAR)
+        let w = std.num.min(text + 10.0 + cross_w(s.width), room - PAD * 2.0)
+        if x > PAD && x + w > room - PAD { line += 1; x = PAD }
+        spot.chips.push(Chip { x, y: line.to_f32() * step, w, text: label, open: if item.starts_with("[[") { name } else { "" } })
+        x += w + 5.0
+    }
+    if s.active == f.key && s.mode == .Value && x > PAD && x + 110.0 > room { line += 1; x = PAD }
+    spot.at = Point { x: if spot.chips.is_empty() || x == PAD { 0.0 } else { x - PAD + 2.0 }, y: line.to_f32() * step }
+    let tall = line.to_f32() * step + CHIP_H + (row_h(s.width) - CHIP_H)
+    spot.h = std.num.max(spot.h, tall)
+}
+
+/// Lay the form out for this width. Call it after anything changed, before drawing.
+pub fn settle(mut s: State, w: f32) needs { look.Metrics } {
+    s.width = w
+    let spots: Vec<Spot> = []
+    let row = row_h(w)
+    let left: f32 = 0.0
+    let y: f32 = 0.0
+    let least: f32 = 0.0
+    if s.fields.is_empty() && s.named { s.spots.clear(); s.tall = 0.0; return }
+    if s.named {
+        let side: f32 = if s.hero == "" { 0.0 } else { hero_size(s).w + 16.0 - PAD }
+        spots.push(Spot { part: .Name, x: side, y: 0.0, w: w - side, h: NAME_H })
+        y = NAME_H
+        if (s.fields.find_index { f => f.key == s.second }) is .Some(i) {
+            spots.push(Spot { part: .Second, i, x: side, y, w: w - side, h: SECOND_H })
+            y += SECOND_H
+        }
+        y += 8.0
+        if s.poster {
+            least = hero_size(s).h + 8.0
+            if w >= NARROW { left = side + PAD } else { y = least }
+        }
+    } else { spots.push(Spot { part: .Heading, y, w, h: row }); y += row }
+    if s.collapsed && !s.named { s.spots = move spots; s.tall = y; return }
+    let room = w - left
+    let two = s.named && room >= 460.0
+    let gap: f32 = 20.0
+    let half = std.f32.floor((room - gap) / 2.0)
+    let extra = false
+    let second = false
+    // The picture is replaced in a line of its own, then short fields two by two, then long ones.
+    for pass in 0..3 {
+        for i in 0..s.fields.len() {
+            let f: view Field = s.fields[i]
+            let hero = f.key == s.hero && s.hero != ""
+            if hero && s.active != f.key || s.named && i == 0 || f.key == s.second && s.second != "" { continue }
+            let editing = s.active == f.key
+            if f.more { extra = true; if !s.more && !editing { continue } }
+            let wide = !two || f.wide || is_list(f.ty)
+            if pass != (if hero { 0 } else if !s.named { 1 } else if wide { 2 } else { 1 }) { continue }
+            if second && (wide || hero) { y += row; second = false }
+            let spot = Spot { part: .Field, i, x: left, y, w: if wide || hero { room } else { half }, h: row }
+            if second { spot.x = left + half + gap }
+            if is_list(f.ty) { chips(s, mut spot, f) }
+            if wide || hero { y += spot.h } else if second { y += row; second = false } else { second = true }
+            spots.push(move spot)
+        }
+        if second { y += row; second = false }
+    }
+    for i in 0..s.fields.len() {
+        // A field that only waits to be filled in says so itself.
+        if s.fields[i].problem == "" || value(s, s.fields[i].key) == "" { continue }
+        spots.push(Spot { part: .Problem, i, x: left, y, w: room, h: if w < NARROW { 40.0 } else { 24.0 } })
+        y += if w < NARROW { 40.0 } else { 24.0 }
+    }
+    if extra { spots.push(Spot { part: .More, x: left, y, w: room, h: row }); y += row }
+    if !s.named { spots.push(Spot { part: .Add, y, w, h: row }); y += row }
+    if s.error != "" { spots.push(Spot { part: .Error, x: left, y, w: room, h: 24.0 }); y += 24.0 }
+    s.spots = move spots
+    s.tall = std.num.max(y, least)
+}
+
+pub fn height(s: State) -> f32 { s.tall }

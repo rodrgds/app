@@ -8,7 +8,10 @@ priv fn guess(v: vault.Value) -> Type {
         .Null => .Text
         .Bool(_) => .Switch
         .Num(_) => .Number
-        .List(_) => .List
+        .List(xs) => {
+            if !xs.is_empty() && !(xs.any { x => !(x is .Text(t) && t.starts_with("[[") && t.ends_with("]]")) }) { return .Links }
+            .List
+        }
         .Text(t) => {
             if t.starts_with("[[") && t.ends_with("]]") {
                 let (target, _) = link(t)
@@ -40,13 +43,28 @@ priv fn display(v: vault.Value) -> str {
     }
 }
 
+/// A property nothing is known about, by what it holds. Also its value as text.
+pub fn other(prop: vault.Prop) -> (Field, str) {
+    (Field { key: prop.name.clone(), label: prop.name.clone(), ty: guess(prop.value), required: false, more: false }, display(prop.value))
+}
+
+/// The texts in a value, one by one.
+pub fn texts(v: vault.Value) -> Vec<str> {
+    match v {
+        .List(xs) => { let all: Vec<str> = []; for x in xs { if !(x is .Null) { let t = display(x); if t != "" { all.push(move t) } } }; all }
+        .Null => []
+        one => [display(one)]
+    }
+}
+
 /// Pass the parsed note's top-level properties. The host can populate options
 /// on link fields from its own index, without making a copy for every note.
 pub fn infer(text: str, props: [vault.Prop]) -> State {
     let fields: Vec<Field> = []
     let values = Map.new<str, str>()
     for prop in props {
-        fields.push(Field { key: prop.name.clone(), label: prop.name.clone(), ty: guess(prop.value), required: false, more: false })
+        let ty = if always_list(prop.name) && (prop.value is .Null | .Text(_)) { Type.List } else { guess(prop.value) }
+        fields.push(Field { key: prop.name.clone(), label: prop.name.clone(), ty, required: false, more: false })
         values.insert(prop.name.clone(), display(prop.value))
     }
     new(text, move fields, move values)
@@ -85,7 +103,126 @@ priv fn rename(text: str, key: str, name: str) -> str fails { Error } {
 pub fn apply(patch: Patch, text: str) -> str fails { Error } {
     if std.hash.blake3(text) != patch.expected { fail .Changed }
     if patch.rename != "" { return rename(text, patch.key, patch.rename)? }
+    if patch.item is .Some(item) { return edit_list(text, patch.key, item)? }
     vault.edit_property(text, patch.key, patch.value) ?? fail .BadHeader
+}
+
+/// Add or remove one item of a list. The rest of the list stays as it is written, on one line or
+/// several. A layout this can't follow is written again on one line, with the same values.
+pub fn edit_list(text: str, key: str, item: Item) -> str fails { Error } {
+    let props = vault.parse(text).props
+    let at = props.find_index { prop => prop.name == key }
+    let list: Vec<vault.Value> = match (if at is .Some(i) { props[i].value.clone() } else { vault.Value.Null }) {
+        .List(xs) => xs.clone()
+        .Null => []
+        one => [one.clone()]
+    }
+    match item {
+        .Add(t) => list.push(.Text(t.clone()))
+        .Drop(i) => { let _ = list.remove(i) catch { _ => fail .Changed } }
+    }
+    let want = vault.Value.List(move list)
+    if at is .Some(i) && in_place(text, key, item) is .Some(edited) {
+        let after = vault.parse(edited).props
+        let same = after.len() == props.len()
+        for j in 0..props.len() {
+            if !same { break }
+            same = after[j].name == props[j].name && (if j == i { after[j].value == want } else { after[j].value == props[j].value })
+        }
+        if same { return edited }
+    }
+    vault.edit_property(text, key, .Some(move want)) ?? fail .BadHeader
+}
+
+/// One item as it is written inside brackets.
+priv fn written(item: str) -> Option<str> {
+    let probe = vault.set_property("", "k", .List([.Text(item.clone())])) ?? return .None
+    let from = (probe.find("[") ?? return .None) + 1
+    let to = probe.rfind("]") ?? return .None
+    .Some(probe[from..to].clone())
+}
+
+priv fn in_place(text: str, key: str, item: Item) -> Option<str> {
+    let start = (text.find("\n") ?? return .None) + 1
+    // The property's own line.
+    loop {
+        if start >= text.len() { return .None }
+        let line: view str = text[start..std.text.find_byte_in(text, start, text.len(), '\n')]
+        if line.trim_end_view() == "---" { return .None }
+        if line.starts_with("$key:") { break }
+        start += line.len() + 1
+    }
+    let end = std.text.find_byte_in(text, start, text.len(), '\n')
+    let at = start + key.len() + 1
+    while at < end && text.byte(at) == ' ' { at += 1 }
+    if at < end && text.byte(at) == '[' { return flow(text, at, end, item) }
+    if at < end && text.byte(at) != '\r' && text.byte(at) != '#' { return .None }
+    // Items below it, one to a line.
+    let rows: Vec<(u64, u64)> = []
+    let pos = end + 1
+    while pos < text.len() {
+        let stop = std.num.min(text.len(), std.text.find_byte_in(text, pos, text.len(), '\n') + 1)
+        let line: view str = text[pos..stop].trim_view()
+        if line == "---" { break }
+        if line.starts_with("- ") { rows.push((pos, stop)) }
+        else if line != "" && !line.starts_with("#") { break }
+        pos = stop
+    }
+    if rows.is_empty() { return .None }
+    match item {
+        .Add(t) => {
+            let (from, to) = rows[rows.len() - 1]
+            let dash = std.text.find_byte_in(text, from, to, '-')
+            let line: view str = text[from..to]
+            let eol = if line.ends_with("\r\n") { "\r\n" } else { "\n" }
+            .Some("${text[..to]}${text[from..dash]}- ${written(t)?}$eol${text[to..]}")
+        }
+        .Drop(i) => {
+            if rows.len() == 1 || i >= rows.len() { return .None }
+            let (from, to) = rows[i]
+            .Some("${text[..from]}${text[to..]}")
+        }
+    }
+}
+
+priv fn flow(text: str, open: u64, end: u64, item: Item) -> Option<str> {
+    // Where each item starts and ends, spaces included.
+    let parts: Vec<(u64, u64)> = []
+    let quote: u8 = 0
+    let from = open + 1
+    let i = from
+    while i < end {
+        let b = text.byte(i)
+        if quote != 0 {
+            if quote == '"' && b == '\\' { i += 2; continue }
+            if b == quote { quote = 0 }
+        } else if (b == '"' || b == 39) && text[from..i].trim_view() == "" { quote = b }
+        else if b == '[' || b == '{' { return .None }
+        else if b == ',' || b == ']' {
+            if b == ',' || text[from..i].trim_view() != "" { parts.push((from, i)) }
+            if b == ']' { break }
+            from = i + 1
+        }
+        i += 1
+    }
+    if i >= end { return .None }
+    match item {
+        .Add(t) => {
+            if parts.is_empty() { return .Some("${text[..open + 1]}${written(t)?}${text[i..]}") }
+            let (a, b) = parts[parts.len() - 1]
+            let stop = a + text[a..b].trim_end_view().len()
+            .Some("${text[..stop]}, ${written(t)?}${text[stop..]}")
+        }
+        .Drop(n) => {
+            if n >= parts.len() { return .None }
+            let (a, b) = parts[n]
+            if n > 0 { return .Some("${text[..a - 1]}${text[b..]}") }
+            if parts.len() == 1 { return .Some("${text[..a]}${text[b..]}") }
+            let next = b + 1
+            while text.byte(next) == ' ' { next += 1 }
+            .Some("${text[..a]}${text[next..]}")
+        }
+    }
 }
 
 priv fn link(text: str) -> (str, str) {
@@ -100,14 +237,19 @@ priv fn link(text: str) -> (str, str) {
 
 pub struct Picture { pub key: str, pub target: str, pub size: ui.Size }
 
+priv const LOGO: f32 = 48.0
+priv const POSTER: f32 = 104.0
+
+/// The size of the picture beside the name.
+pub fn hero_size(s: State) -> ui.Size { if s.poster { ui.Size { w: POSTER, h: POSTER * 1.5 } } else { ui.Size { w: LOGO, h: LOGO } } }
+
 pub fn wanted(s: State) -> Vec<Picture> {
     let result: Vec<Picture> = []
     if s.collapsed { return result }
     for f in s.fields {
         if f.ty != .Picture || f.more && !s.more || s.thumbnails.contains(f.key) { continue }
         let (target, _) = link(value(s, f.key))
-        let side: f32 = if f.key == s.hero { 86.0 } else { 28.0 }
-        if target != "" { result.push(Picture { key: f.key.clone(), target, size: ui.Size { w: side, h: side } }) }
+        if target != "" { result.push(Picture { key: f.key.clone(), target, size: if f.key == s.hero { hero_size(s) } else { ui.Size { w: 28.0, h: 28.0 } } }) }
     }
     result
 }

@@ -112,6 +112,7 @@ fn body(s: State, page: Page, p: look.Palette, mut v: ui.View<Msg>) {
                     edit.draw(s.notes[i].e, p, mut v) { move m => Msg.Edit(move m) }
                     head(s, s.notes[i], p, mut v)
                     if s.naming is .Some(n) && n.here && s.notes[i].e.title_box() is .Some(r) { title_field(n, r, p, mut v) }
+                    head_popup(s, s.notes[i], p, mut v)
                     if s.seek is .Some(f) { seek_bar(f, s.notes[i].e, s.page_width(), p, mut v) }
                 }
             }
@@ -160,6 +161,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
     if s.dismisses(msg) { s.leave_sheet(); cmds.focus(ui.NO_KEY); return }
     // Doing something else keeps the name typed so far.
     if s.naming is .Some(n) && n.here && (msg is .Edit(.Down { .. }) || msg is .PickTab(_) || msg is .Side(_) || msg is .Run(_)) { handle(mut s, .Rename, mut cmds) }
+    if msg is .Edit(.Down { .. }) || msg is .PickTab(_) || msg is .CloseTab(_) || msg is .Side(_) || msg is .Run(_) || msg is .AddTask { s.leave_form(mut cmds) }
     let naming = s.naming is .Some
     let seeking = s.seek is .Some
     let capturing = s.capturing()

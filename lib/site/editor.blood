@@ -6,6 +6,8 @@ pub struct Patch {
     pub path: str
     pub key: str
     pub value: vault.Value
+    /// The change is to one item of a list.
+    pub item: Option<form.Item> = .None
     priv slug: str = ""
     priv expected: vault.Version
 }
@@ -25,10 +27,13 @@ pub enum Error { Changed, BadHeader, Invalid, BadMedia, NotPicture, InvalidDate 
 
 pub fn apply(patch: Patch, text: str) -> str fails { Error } {
     if vault.Version.of(text) != patch.expected { fail .Changed }
-    let edited = vault.set_property(text, patch.key, patch.value) ?? fail .BadHeader
+    let edited = if patch.item is .Some(item) { form.edit_list(text, patch.key, item) ?? fail .BadHeader } else { vault.set_property(text, patch.key, patch.value) ?? fail .BadHeader }
     if patch.slug == "" { return edited }
     vault.set_property(edited, "slug", .Text(patch.slug.clone())) ?? fail .BadHeader
 }
+
+/// Aim a change at the text another change from the same moment just made.
+pub fn rebase(mut patch: Patch, text: str) { patch.expected = vault.Version.of(text) }
 
 priv struct Editor {
     i: u64
@@ -182,33 +187,62 @@ priv fn edit_event(mut s: State, move msg: Edit, mut out: Vec<Action>) {
 
 priv fn properties(s: State, i: u64, text: str, move spec: Schema, move data: Form) -> form.State {
     let entry: view Entry = s.entries[i]
+    let known: Set<str> = Set.new()
+    for f in spec.fields { let _ = known.insert(f.key.clone()) }
+    let props = vault.parse(text).props
+    for prop in props {
+        // Properties the site doesn't know still belong to the note.
+        if known.contains(prop.name) || prop.name == "publish" || prop.value is .Null { continue }
+        let (f, raw) = form.other(prop)
+        spec.fields.push(move f)
+        data.values.insert(prop.name.clone(), move raw)
+    }
+    let filled: Set<str> = Set.new()
+    for f in spec.fields { if data.values.get_view(f.key) is .Some(raw) && raw != "" { let _ = filled.insert(f.key.clone()) } }
     let fields = form.new(text, move spec.fields, move data.values)
     fields.named = true
     fields.today = s.today.clone()
     if entry.kind is .Fave | .Use | .Social | .CV { fields.hero = spec.picture }
+    fields.poster = entry.kind == .Fave
+    fields.second = spec.second
     for f in mut fields.fields {
         for prob in entry.problems {
             if prob.key == f.key { f.problem = prob.message.clone(); f.line = prob.line; break }
         }
-        if f.key == "kind" { f.options = choices(entry.kind) }
-        if f.key == "section" || f.key == "subsection" || f.ty is .Link | .Links {
-            for other in s.entries {
-                if other.path == entry.path { continue }
-                if entry.kind == .Use && other.kind != .Use { continue }
-                if f.ty == .Links && !(other.kind is .CV | .Post) { continue }
-                let name = match f.key {
-                    "section" => other.section.clone()
-                    "subsection" => other.subsection.clone()
-                    _ => basename(other.path)
-                }
-                if name != "" && !f.options.contains(name) { f.options.push(move name) }
-            }
+        if f.key == "kind" { f.options = choices(entry.kind); f.closed = entry.kind == .CV }
+        // Whatever has a value is shown, save for what only machines read.
+        let plumbing = match f.key { "slug" | "payloadId" | "order" | "logoSize" | "tmdbId" => true, _ => false }
+        if f.more && filled.contains(f.key) && !plumbing { f.more = false }
+        if f.problem != "" { f.more = false }
+    }
+    // A plain page asks for nothing.
+    if entry.kind == .Page && props.is_empty() { fields.fields.clear() }
+    for f in fields.fields {
+        if f.ty != .Picture || asset(form.value(fields, f.key)) is .None { continue }
+        if s.images.get_view(asset(form.value(fields, f.key)) ?? "") is .Some(pic) && pic.id.raw != 0 {
+            fields.thumbnails.insert(f.key.clone(), form.Thumbnail { id: pic.id, w: pic.w, h: pic.h })
         }
     }
-    if s.images.get_view(entry.picture) is .Some(pic) && pic.id.raw != 0 {
-        fields.thumbnails.insert(fields.hero.clone(), form.Thumbnail { id: pic.id, w: pic.w, h: pic.h })
-    }
     fields
+}
+
+/// What the site's own files answer: its groups, and the notes it can link to.
+priv fn known(s: State, i: u64, key: str, what: form.Want) -> Option<Vec<str>> {
+    let entry: view Entry = s.entries[i]
+    let counts: Map<str, u64> = Map.new()
+    if what == .Values && key != "kind" && key != "section" && key != "subsection" { return .None }
+    for other in s.entries {
+        if other.board || what == .Notes && other.path == entry.path { continue }
+        let name = if what == .Notes {
+            if entry.kind == .Use && other.kind != .Use || entry.kind != .Use && !(other.kind is .CV | .Post) { continue }
+            basename(other.path)
+        } else {
+            if other.kind != entry.kind { continue }
+            match key { "section" => other.section.clone(), "subsection" => other.subsection.clone(), _ => other.group.clone() }
+        }
+        if name != "" { counts.insert(name.clone(), (counts.get(name) ?? 0) + 1) }
+    }
+    .Some(form.ranked(counts))
 }
 
 priv fn forward(mut ed: Editor, s: State, move msg: form.Msg, mut out: Vec<Action>) {
@@ -219,9 +253,14 @@ priv fn forward(mut ed: Editor, s: State, move msg: form.Msg, mut out: Vec<Actio
     for action in actions {
         match action {
             .Focus(id) => out.push(.Focus(id))
+            .FocusField { .. } => {}
+            .Want { key, what } => {
+                if known(s, ed.i, key, what) is .Some(values) { form.offer(mut ed.fields, values) }
+                else { out.push(.Want { key: key.clone(), what }) }
+            }
             .Jump(line) => out.push(.Jump { path: ed.path.clone(), line })
             .OpenLink(name) => {
-                let i = s.entries.find_index { e => basename(e.path) == name } ?? continue
+                let i = s.entries.find_index { e => basename(e.path) == basename(name) } ?? continue
                 out.push(.Open { path: s.entries[i].path.clone(), new_tab: false })
             }
             .OpenUrl(url) => out.push(.OpenUrl(url.clone()))
@@ -232,7 +271,7 @@ priv fn forward(mut ed: Editor, s: State, move msg: form.Msg, mut out: Vec<Actio
                 if patch.key == ed.fields.fields[0].key && s.auto_slug.contains(ed.path) && s.entries[ed.i].kind != .Page {
                     if v is .Text(title) && title != "" { slug = free_slug(s, ed.path, slugify(title)) }
                 }
-                out.push(.Property(Patch { path: ed.path.clone(), key: patch.key.clone(), value: v.clone(), expected: ed.digest, slug: slug.clone() }))
+                out.push(.Property(Patch { path: ed.path.clone(), key: patch.key.clone(), value: v.clone(), item: patch.item.clone(), expected: ed.digest, slug: slug.clone() }))
                 if slug != "" && slug != basename(ed.path) { out.push(.Rename { path: ed.path.clone(), name: slug }) }
             }
         }
@@ -247,13 +286,41 @@ pub fn editing(s: State) -> Option<str> {
 /// Begin typing the entry's name, when the header is drawn at this id.
 pub fn name(s: State, header: ui.Id) -> Option<Msg> {
     let .Some(ed) = s.editor else { return .None }
+    if ed.fields.fields.is_empty() { return .None }
     .Some(.Edit(.Form(.Begin(ed.fields.fields[0].key.clone(), form.first_id(header.child("properties").child("fields")), .Value))))
 }
 
 /// The pictures the note being edited shows.
 pub fn shown(s: State) -> Vec<str> {
-    if s.editor is .Some(ed) { return [s.entries[ed.i].picture.clone()] }
-    []
+    let paths: Vec<str> = []
+    if s.editor is .Some(ed) { for f in ed.fields.fields { if f.ty == .Picture && asset(form.value(ed.fields, f.key)) is .Some(path) { paths.push(path) } } }
+    paths
+}
+
+/// Answer what a field asked for in `Action.Want`.
+pub fn offer(mut s: State, move values: Vec<str>) {
+    let .Some(ed) = std.mem.replace(mut s.editor, .None) else { return }
+    form.offer(mut ed.fields, move values)
+    s.editor = .Some(move ed)
+}
+
+/// Lay the header out for this width, before it is drawn.
+pub fn settle(mut s: State, w: f32) needs { look.Metrics } {
+    let .Some(ed) = std.mem.replace(mut s.editor, .None) else { return }
+    form.settle(mut ed.fields, w)
+    s.editor = .Some(move ed)
+}
+
+/// A page without properties has no form, only its name.
+pub fn titled(s: State) -> bool { s.editor is .Some(ed) && !ed.fields.fields.is_empty() }
+
+/// Whether a field has the keyboard.
+pub fn filling(s: State) -> bool { s.editor is .Some(ed) && ed.fields.active != "" }
+
+/// The file a picture property names.
+priv fn asset(raw: str) -> Option<str> {
+    let name = link_name(raw)
+    if name == "" { .None } else { .Some("site/assets/${leaf(name)}") }
 }
 
 /// Entries open as notes, so nothing covers their page.

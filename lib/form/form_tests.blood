@@ -1,13 +1,14 @@
 namespace form
 
 priv fn paint(s: State, mut v: ui.View<Msg>) {
-    draw(s, 520.0, look.light(), mut v) { move msg => move msg }
+    draw(s, look.light(), mut v) { move msg => move msg }
 }
 
 test "Rename keeps a commented block list in place, remove and add are guarded" {
     let source = "---\r\n# preface\r\ntags: # mine\r\n  - one\r\n  - two\r\nflag: true\r\n---\r\nBody"
     let s = infer(source, [vault.Prop { name: "tags", value: .List([.Text("one"), .Text("two")]) }, vault.Prop { name: "flag", value: .Bool(true) }])
     assert s.fields[0].ty == .List && s.fields[1].ty == .Switch
+    provide { look.Metrics.Fixed } { settle(mut s, 520.0) }
     let w = ui.Scene.open<Msg>(256, 520.0, 440.0)
     let sh = ui.FakeShell {}
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, paint)
@@ -43,7 +44,7 @@ test "Typed edits preserve quotes, unknown keys, comments and the body around th
 
 priv fn phone(s: State, mut v: ui.View<Msg>) {
     v.col("phone", ui.Box.fill()) { mut v =>
-        draw(s, 340.0, look.light(), mut v) { move msg => move msg }
+        draw(s, look.light(), mut v) { move msg => move msg }
     }
 }
 
@@ -52,12 +53,86 @@ test "Ordinary pictures request a thumbnail and link rows reserve touch-sized ta
     let f = infer("", props)
     let pictures = wanted(f)
     assert pictures.len() == 1 && pictures[0].target == "img.jpg" && pictures[0].key == "cover"
+    provide { look.Metrics.Fixed } { settle(mut f, 340.0) }
     let w = ui.Scene.open<Msg>(256, 340.0, 600.0)
     let sh = ui.FakeShell {}
     let _ = w.step_with(f, mut sh, ui.OutlineText {}, phone)
     let id = ui.key("phone").child("properties").child("fields").index(1)
-    let .Some(link) = w.rect_of(id.child("link")) else { assert false; return }
+    let .Some(link) = w.rect_of(id.child("value").child("open")) else { assert false; return }
     let .Some(trash) = w.rect_of(id.child("remove")) else { assert false; return }
     assert link.h >= 40.0 && link.w >= 40.0 && trash.h >= 40.0 && trash.w >= 40.0
     w.close()
+}
+
+priv fn around(list: str) -> str { "---\r\nkeep: 'as is' # why\r\n$list\r\nother: [z]\r\n---\r\nBody\r\n" }
+
+test "A list item is added or removed where it stands, and everything else stays byte for byte" {
+    for (before, item, after) in [
+        ("tags: ['a b', \"c, d\",e] # mine", Item.Add("f"), "tags: ['a b', \"c, d\",e, f] # mine"),
+        ("tags: ['a b', \"c, d\",e] # mine", .Drop(1), "tags: ['a b',e] # mine"),
+        ("tags: ['a b', c]", .Drop(0), "tags: [c]"),
+        ("tags: [a]", .Drop(0), "tags: []"),
+        ("tags: []", .Add("x, y"), "tags: [\"x, y\"]"),
+        ("tags:\r\n  - 'one' # first\r\n  # note\r\n  - two", .Add("three"), "tags:\r\n  - 'one' # first\r\n  # note\r\n  - two\r\n  - three"),
+        ("tags:\r\n  - 'one' # first\r\n  # note\r\n  - two", .Drop(1), "tags:\r\n  - 'one' # first\r\n  # note"),
+        ("tags:\r\n- one\r\n- two", .Drop(0), "tags:\r\n- two")] {
+        assert edit_list(around(before), "tags", item)? == around(after)
+    }
+    // A single word becomes a list that still has it.
+    let one = edit_list(around("tags: solo"), "tags", .Add("duo"))?
+    assert vault.parse(one).props[1].value == .List([.Text("solo"), .Text("duo")])
+    assert one.contains("keep: 'as is' # why\r\n") && one.ends_with("other: [z]\r\n---\r\nBody\r\n")
+}
+
+priv fn write(mut s: State, text: str, mut out: Vec<Action>) {
+    let next = s.input.clone()
+    let change = next.paste(text)
+    let _ = change
+    s.input = move next
+    split(mut s, mut out)
+    suggest(mut s)
+}
+
+priv fn last_list(out: Vec<Action>) -> Vec<str> {
+    let result: Vec<str> = []
+    for a in out { if a is .Change(patch) && patch.value is .Some(v) { result = texts(v) } }
+    result
+}
+
+test "Typing narrows the values in use, and Enter, comma, Backspace and Escape work on chips" {
+    let source = "---\ntags: [sea]\n---\n"
+    let s = infer(source, [vault.Prop { name: "tags", value: .List([.Text("sea")]) }])
+    let out: Vec<Action> = []
+    on(mut s, .Begin("tags", ui.key("x"), .Value), mut out)
+    assert out[0] is .Want { key: "tags", what: .Values }
+    offer(mut s, ["walk", "sea", "seaweed", "overseas"])
+    assert s.rows == ["walk", "seaweed", "overseas"]
+    // Nothing typed and nothing picked: Enter only closes.
+    let quiet = s.clone()
+    let n = out.len()
+    on(mut quiet, .Save, mut out)
+    assert quiet.active == "" && out.len() == n
+    write(mut s, "se", mut out)
+    assert s.rows == ["seaweed", "overseas", "se"] && s.fresh
+    on(mut s, .Move(1), mut out)
+    on(mut s, .Save, mut out)
+    assert last_list(out) == ["sea", "overseas"] && s.active == "tags" && s.input.value == ""
+    write(mut s, "New one,", mut out)
+    assert last_list(out) == ["sea", "New one"] && s.input.value == ""
+    on(mut s, .Back, mut out)
+    assert last_list(out).is_empty()
+    on(mut s, .Cancel, mut out)
+    assert s.active == "tags" && s.shut
+    on(mut s, .Cancel, mut out)
+    assert s.active == ""
+}
+
+test "Enter on a choice that isn't among the options leaves it as it was" {
+    let values: Map<str, str> = Map.new()
+    values.insert("kind", "old")
+    let s = new("", [Field { key: "kind", label: "Kind", ty: .Choice, required: false, more: false, closed: true, options: ["a", "b"] }], move values)
+    let out: Vec<Action> = []
+    on(mut s, .Begin("kind", ui.key("x"), .Value), mut out)
+    on(mut s, .Save, mut out)
+    assert !(out.any { a => a is .Change(_) })
 }

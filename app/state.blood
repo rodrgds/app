@@ -96,6 +96,8 @@ pub struct State {
     /// The site's files are read, and which note its form shows.
     pub site_ready: bool = false
     pub site_open: str = ""
+    /// Suggestions being gathered for the property that is edited.
+    pub hints: Option<Hints> = .None
     /// The rendered page beside the note, following what is typed.
     pub preview: Option<Preview> = .None
     /// The note being given a new name.
