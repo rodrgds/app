@@ -507,7 +507,7 @@ test "Deleting the completed tasks asks once and is undone as one" {
     }
     h.m.out.clear()
     flush(mut h.m.state, h.m.store, TODAY, mut h.m.out)
-    assert h.m.out.len() == n && h.m.out.all { a => a is .Change(.Delete(id, false)) && id != "a" }
+    assert h.m.out.len() == 1 && h.m.out[0] is .Change(.DeleteCompleted(ids)) && ids.len() == n && !ids.contains("a")
     h.w.close()
 }
 

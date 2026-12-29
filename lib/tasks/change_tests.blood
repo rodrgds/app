@@ -175,6 +175,18 @@ test "changing the repeat pattern clears stale anchors and preserves foreign fie
     }
 }
 
+test "the completed tasks go together, and one that was reopened stays" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("rgo-app-clear")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let root = temp.path()
+        let _ = vault.create(root, INBOX, "- [x] One ^a\n- [ ] Two ^b\n- [x] Three ^c\n- [x] Four ^d\n")?
+        apply(root, "2027-01-03", .DeleteCompleted(["a", "b", "c", "gone"]))?
+        let left = load(root, "2027-01-03")?.tasks
+        assert left.len() == 2 && left.any { t => t.id == "b" } && left.any { t => t.id == "d" }
+    }
+}
+
 test "deleting a parent leaves another family's subtask metadata untouched" {
     provide { std.sys.Host } {
         let temp = std.r#test.TempDir.with_prefix("rgo-app-delete")?

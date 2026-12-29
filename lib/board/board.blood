@@ -158,10 +158,7 @@ pub fn on(mut s: State, store: tasks.Store, today: str, move msg: Msg, mut out: 
             let i = s.pending.find_index { x => x.token == token } ?? return
             let entry = s.pending.remove(i) catch { std.NotFound {} => return }
             if !entry.batch.is_empty() {
-                // One that was reopened meanwhile stays.
-                let gone: Set<str> = Set.new()
-                for id in entry.batch { let _ = gone.insert(id.clone()) }
-                for t in store.tasks { if t.completed && gone.contains(t.id) { out.push(.Change(.Delete(t.id.clone(), false))) } }
+                out.push(.Change(.DeleteCompleted(entry.batch.clone())))
             } else if entry.deletion { out.push(.Change(.Delete(entry.id, false))) }
             else if entry.deferred || !entry.settled { out.push(.Change(.Complete(entry.id))) }
         }

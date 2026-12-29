@@ -24,6 +24,8 @@ pub enum Change {
     ReorderSubtask(str, str, bool)
     /// ID, include subtasks. Otherwise promote direct children.
     Delete(str, bool)
+    /// These, in one go. One that was reopened meanwhile stays.
+    DeleteCompleted(Vec<str>)
     ToggleGoal(Goal)
     RenameGoal { goal: Goal, text: str }
     DeleteGoal(Goal)
@@ -194,6 +196,12 @@ pub fn apply(root: str, today: str, change: Change) needs { std.sys.Fs, std.sys.
         .Move(id, due, ordered, before) => move_day(mut s.store, id, due, ordered, before)?
         .ReorderSubtask(id, target, after) => reorder_child(mut s.store, id, target, after)?
         .Delete(id, children) => remove_task(mut s.store, id, children)?
+        .DeleteCompleted(ids) => {
+            let gone: Set<str> = Set.new()
+            for id in ids { let _ = gone.insert(id.clone()) }
+            let done = s.store.tasks.filter { t => t.completed && gone.contains(t.id) }
+            for t in done { remove_task(mut s.store, t.id, false)? }
+        }
         .ToggleGoal(_) | .AddGoal { .. } | .RenameGoal { .. } | .DeleteGoal(_) => return
     }
     flush(root, mut s)?
