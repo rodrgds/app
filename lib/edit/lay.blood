@@ -33,6 +33,7 @@ struct Laid {
     /// hang from the row's first line: that one has the height, the others have none and are drawn
     /// `lift` higher than where they come in the text.
     tile: Option<ui.Size> = .None
+    picture_w: f32 = 0.0
     lift: f32 = 0.0
     /// Gallery header and first tile of a horizontally scrolling strip.
     gallery: Option<u64> = .None
@@ -212,6 +213,7 @@ fn State.lay_line(mut s: edit.State, i: u64, key: u32, active: bool, edges: Vec<
     o.cells.clear()
     o.segs.clear()
     o.tile = .None
+    o.picture_w = 0.0
     o.gallery = .None
     o.strip = .None
     o.pan = 0.0
@@ -377,8 +379,9 @@ fn State.lay_line(mut s: edit.State, i: u64, key: u32, active: bool, edges: Vec<
         match o.block {
             .Embed => if o.targets.len() > 0 && is_image(o.targets[0]) {
                 if s.image(o.targets[0]) is .Some(im) {
-                    let w = std.num.min(im.w, s.width)
-                    o.h = im.h * (w / im.w) + 16.0
+                    let size = embed_size(s.doc.lines[i].text, s.width, ui.Size { w: im.w, h: im.h })
+                    o.picture_w = size.w
+                    o.h = size.h + 16.0
                 } else {
                     s.want(o.targets[0])
                 }

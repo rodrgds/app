@@ -321,10 +321,10 @@ pub fn draw<M: std.Clone + std.Storable>(s: edit.State, p: look.Palette, mut v: 
             if s.mark_of(i, p) is .Some(m) {
                 v.col_ix(i, look.over(s.left + m.1.x, y - o.lift + m.1.y, m.1.w, m.1.w)) { mut v => look.icon(mut v, "icon", m.0, m.1.w, m.2) }
             }
-            if o.block is .Embed && o.cells.len() == 1 && o.targets.len() > 0 {
+            if o.picture_w > 0.0 {
                 if s.image(o.targets[0]) is .Some(im) && im.id.raw != 0 {
-                    let w = std.num.min(im.w, s.width)
-                    let h = im.h * (w / im.w)
+                    let w = o.picture_w
+                    let h = o.h - 16.0
                     v.col_ix(i, look.over(s.left, y + 8.0, w, h)) { mut v =>
                         v.image("image", ui.Size { w, h }, im.id)
                     }

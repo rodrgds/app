@@ -1,0 +1,25 @@
+namespace edit
+
+test "image sizes in wiki and Markdown embeds set the drawn and reserved space" {
+    provide { look.Metrics.Fixed } {
+        for (src, width, height) in [("![[sea.jpg|200]]", 200.0f32, 150.0f32), ("![[sea.jpg|200x100]]", 200.0, 100.0), ("![Beach|160](sea.jpg)", 160.0, 120.0), ("![300x150](sea.jpg)", 300.0, 150.0), ("![[sea.jpg|1000x500]]", 480.0, 240.0), ("![[sea.jpg|0]]", 400.0, 300.0)] {
+            let s = edit.State.open(src, "")
+            s.put_image(edit.Image { target: "sea.jpg", id: ui.ImageId { raw: 1 }, w: 400.0, h: 300.0 })
+            s.settle(480.0, 600.0)
+            let w = ui.Scene.open<u32>(256, 480.0, 600.0)
+            defer w.close()
+            let shell = ui.FakeShell {}
+            let _ = w.step_with(s, mut shell, ui.OutlineText {}, picture_page)
+            let .Some(r) = w.rect_of(ui.Id.root().child("page").child("editor").index(0).child("image")) else { assert false; return }
+            assert r.w == width && r.h == height
+            assert s.pictures()[0].target == "sea.jpg"
+            assert s.doc.lines[0].laid.h == height + 16.0
+            let out: Vec<edit.Action> = []
+            edit.on(mut s, .Down { x: 10.0, y: r.y + 10.0, clicks: 1, cmd: false, shift: false }, mut out)
+            assert out[0] is .OpenPicture("sea.jpg")
+            out.clear()
+            edit.on(mut s, .Down { x: width + 5.0, y: r.y + 10.0, clicks: 1, cmd: false, shift: false }, mut out)
+            for a in out { assert !(a is .OpenPicture(_)) }
+        }
+    }
+}

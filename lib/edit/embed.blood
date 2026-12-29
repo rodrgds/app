@@ -1,0 +1,19 @@
+namespace edit
+
+/// Obsidian accepts ![[image|width]], ![width](image) and
+/// ![alt|width](image). An optional xheight fixes both dimensions.
+fn embed_size(text: str, room: f32, natural: ui.Size) -> ui.Size {
+    let line: view str = text.trim_view()
+    let last = line.find("]") ?? line.len()
+    let label: view str = line[2..last]
+    let bar = label.find("|") ?? label.len()
+    let start = if bar < label.len() { bar + 1 } else { 0 }
+    let spec: view str = label[start..].trim_view()
+    let x = spec.find("x") ?? spec.len()
+    let w = std.num.parse_u64(spec[..x]) ?? 0
+    let h = if x < spec.len() { std.num.parse_u64(spec[x + 1..]) ?? 0 } else { 0 }
+    let sized = w > 0 && (x == spec.len() || h > 0)
+    let width = std.num.min(room, if sized { w.to_f32() } else { natural.w })
+    let ratio = if sized && h > 0 { h.to_f32() / w.to_f32() } else { natural.h / natural.w }
+    ui.Size { w: width, h: width * ratio }
+}

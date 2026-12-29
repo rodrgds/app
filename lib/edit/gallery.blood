@@ -157,7 +157,12 @@ fn State.tile_at(s: edit.State, line: u64, x: f32) -> u64 {
 
 /// The most room a wanted image can take, in points.
 pub fn State.picture_room(s: edit.State, target: str) -> ui.Size {
+    let w: f32 = 0.0
     for l in s.doc.lines {
+        if l.laid.block is .Embed && !l.laid.targets.is_empty() && l.laid.targets[0] == target {
+            let size = embed_size(l.text, s.width, ui.Size { w: s.width, h: s.width })
+            w = std.num.max(size.w, w)
+        }
         for g in l.laid.segs {
             if g.logo && l.laid.targets[g.target.to_u64()] == target { return ui.Size { w: 32.0, h: 32.0 } }
         }
@@ -165,33 +170,29 @@ pub fn State.picture_room(s: edit.State, target: str) -> ui.Size {
             return ui.Size { w: s.width, h: high * STRETCH }
         }
     }
-    ui.Size { w: s.width, h: 100000.0 }
+    ui.Size { w: if w > 0.0 { w } else { s.width }, h: 100000.0 }
 }
 
-/// The picture drawn on a line, if the point is on it and not on its caption or source.
-fn State.picture_at(mut s: edit.State, i: u64, y: f32) -> Option<str> needs { look.Metrics } {
-    let text_top = s.line_y(i) + s.doc.lines[i].laid.top
-    let l: view edit.Ln = s.doc.lines[i]
-    if l.laid.tile is .Some {
-        if y < text_top && !l.laid.video && !l.laid.targets.is_empty() { return .Some(l.laid.targets[0].clone()) }
-        return .None
-    }
-    if l.laid.block is .Embed && l.laid.cells.len() == 1 && l.laid.targets.len() > 0 && s.image(l.laid.targets[0]) is .Some(im) && im.id.raw != 0 { return .Some(im.target) }
+/// A click beside a sized image should place the caret, not open the viewer.
+fn State.picture_at(mut s: edit.State, i: u64, x: f32, y: f32) -> Option<str> needs { look.Metrics } {
+    if x < 0.0 || x >= s.doc.lines[i].laid.picture_w { return .None }
+    let top = s.line_y(i)
+    let o: view edit.Laid = s.doc.lines[i].laid
+    if y >= top + 8.0 && y < top + o.h - 8.0 && s.image(o.targets[0]) is .Some(im) && im.id.raw != 0 { return .Some(im.target) }
     .None
 }
 
 /// Every picture in the note, in order, with its caption.
 pub fn State.pictures(s: edit.State) -> Vec<edit.Shown> {
     let out: Vec<edit.Shown> = []
+    let parsed = mark.Line {}
     for l in s.doc.lines {
         if tile_of(l.text) is .Some(.Picture { target, .. }) {
             let end = l.text.find("]]") ?? continue
             out.push(edit.Shown { target, caption: l.text[end + 2..].trim() })
-        } else if l.text.trim_view().starts_with("![[") {
-            let inner = l.text.trim()[3..]
-            let end = inner.find("]]") ?? continue
-            let bar = std.num.min(inner.find("|") ?? end, end)
-            if is_image(inner[..bar]) { out.push(edit.Shown { target: inner[..bar].trim(), caption: "" }) }
+        } else if l.text.trim_view().starts_with("![") {
+            let _ = mark.line(l.text, l.state, mut parsed)
+            if parsed.block is .Embed && is_image(parsed.targets[0]) { out.push(edit.Shown { target: parsed.targets[0].clone(), caption: "" }) }
         }
     }
     out
