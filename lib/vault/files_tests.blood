@@ -2,7 +2,7 @@ namespace vault
 
 test "write refuses a same-sized edit and deletion, keeps the file mode and exact text" {
     provide { std.sys.Host } {
-        let t = std.r#test.TempDir.with_prefix("tinta")?
+        let t = std.r#test.TempDir.with_prefix("rgo-app")?
         defer std.r#test.TempDir.close_quiet(move t)
         let root = t.path()
         let path = "$root/n.md"

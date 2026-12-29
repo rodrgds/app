@@ -2,7 +2,7 @@ namespace vault
 
 test "resolve relative, shortest and qualified paths, aliases and canonically equivalent titles" {
     provide { std.sys.Host } {
-        let t = std.r#test.TempDir.with_prefix("tinta")?
+        let t = std.r#test.TempDir.with_prefix("rgo-app")?
         defer std.r#test.TempDir.close_quiet(move t)
         let root = t.path()
         std.sys.Fs.make_dir_all("$root/a/sub")?
@@ -30,7 +30,7 @@ test "resolve relative, shortest and qualified paths, aliases and canonically eq
 
 test "nested lists and table aliases contribute backlinks and rename only the target" {
     provide { std.sys.Host } {
-        let t = std.r#test.TempDir.with_prefix("tinta")?
+        let t = std.r#test.TempDir.with_prefix("rgo-app")?
         defer std.r#test.TempDir.close_quiet(move t)
         let root = t.path()
         let _ = create(root, "Foo.md", "")?

@@ -2,7 +2,7 @@ namespace vault
 
 test "two-pass listing, mixed links and metadata preserve source line numbers and ignore code" {
     provide { std.sys.Host } {
-        let t = std.r#test.TempDir.with_prefix("tinta")?
+        let t = std.r#test.TempDir.with_prefix("rgo-app")?
         defer std.r#test.TempDir.close_quiet(move t)
         let root = t.path()
         std.sys.Fs.create_dir("$root/a")?
@@ -36,7 +36,7 @@ test "two-pass listing, mixed links and metadata preserve source line numbers an
 
 test "reject absolute paths, traversal, symlink files and symlink ancestors" {
     provide { std.sys.Host } {
-        let t = std.r#test.TempDir.with_prefix("tinta")?
+        let t = std.r#test.TempDir.with_prefix("rgo-app")?
         defer std.r#test.TempDir.close_quiet(move t)
         let tmp = t.path()
         let root = "$tmp/notes"
@@ -57,7 +57,7 @@ test "reject absolute paths, traversal, symlink files and symlink ancestors" {
 
 test "bounded parsing resumes after a refresh and publishes aliases when complete" {
     provide { std.sys.Host } {
-        let t = std.r#test.TempDir.with_prefix("tinta-slices")?
+        let t = std.r#test.TempDir.with_prefix("rgo-app-slices")?
         defer std.r#test.TempDir.close_quiet(move t)
         let root = t.path()
         let _ = create(root, "A.md", "#first")?

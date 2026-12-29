@@ -16,7 +16,7 @@ test "daily notes supply the date, title, labels and check state" {
 
 test "merge settings and metadata, honor day ranks and archived projects" {
     provide { std.sys.Host } {
-        let temp = std.r#test.TempDir.with_prefix("tinta-tasks")?
+        let temp = std.r#test.TempDir.with_prefix("rgo-app-tasks")?
         defer std.r#test.TempDir.close_quiet(move temp)
         let root = temp.path()
         for dir in ["daily", "inbox", "_setup", ".obsidian/plugins/belki-today", "quarters"] {
@@ -55,7 +55,7 @@ test "all day events span dates up to the exclusive end and only safe call links
 
 test "BOM and YAML document end delimit tasks and goals on physical lines" {
     provide { std.sys.Host } {
-        let temp = std.r#test.TempDir.with_prefix("tinta-yaml")?
+        let temp = std.r#test.TempDir.with_prefix("rgo-app-yaml")?
         defer std.r#test.TempDir.close_quiet(move temp)
         let root = temp.path()
         let raw = "\u{feff}--- \r\n  ...\r\n- [ ] Hidden\r\n... \r\n- [ ] Visible\r\n"
@@ -69,7 +69,7 @@ test "BOM and YAML document end delimit tasks and goals on physical lines" {
 
 test "legacy labels and their colors match new quick adds" {
     provide { std.sys.Host } {
-        let temp = std.r#test.TempDir.with_prefix("tinta-labels")?
+        let temp = std.r#test.TempDir.with_prefix("rgo-app-labels")?
         defer std.r#test.TempDir.close_quiet(move temp)
         let root = temp.path()
         let day = "2027-01-03"
@@ -85,7 +85,7 @@ test "legacy labels and their colors match new quick adds" {
 
 test "one malformed event cannot hide valid calendar neighbors" {
     provide { std.sys.Host } {
-        let temp = std.r#test.TempDir.with_prefix("tinta-events")?
+        let temp = std.r#test.TempDir.with_prefix("rgo-app-events")?
         defer std.r#test.TempDir.close_quiet(move temp)
         let root = temp.path()
         let _ = vault.create(root, EVENTS, r#"{"version":1,"day":"2027-01-01","events":[

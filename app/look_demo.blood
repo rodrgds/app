@@ -154,7 +154,7 @@ priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
 }
 
 priv fn shell(_s: State, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
-    sh.window(ui.app.MAIN, "Tinta Look", 920.0, 640.0)
+    sh.window(ui.app.MAIN, "rgo-app · Look", 920.0, 640.0)
 }
 
 pub fn main() -> u8 {

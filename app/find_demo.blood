@@ -103,7 +103,7 @@ pub fn main() -> u8 {
         let home = std.sys.Env.var("HOME") ?? "."
         let args = std.os.args()
         let shots = args.len() > 1 && args[0] == "shots"
-        let index = vault.open("$home/.cache/tinta/fixture-vault") catch { _ => return 1 }
+        let index = vault.open("$home/.cache/rgo-app/fixture-vault") catch { _ => return 1 }
         let d = Demo { picker: find.new(), index: move index }
         if !args.is_empty() && args[0] == "bench" {
             benchmark(mut d)

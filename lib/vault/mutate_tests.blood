@@ -2,7 +2,7 @@ namespace vault
 
 test "creation is exclusive, creates parents, numbers names and trashes without destroying collisions" {
     provide { std.sys.Host } {
-        let t = std.r#test.TempDir.with_prefix("tinta")?
+        let t = std.r#test.TempDir.with_prefix("rgo-app")?
         defer std.r#test.TempDir.close_quiet(move t)
         let root = t.path()
         let ver = create(root, "a/b/H.md", "one")?
@@ -29,7 +29,7 @@ test "creation is exclusive, creates parents, numbers names and trashes without 
 
 test "rename rewrites only resolved destination bytes, including moving folders and relative links" {
     provide { std.sys.Host } {
-        let t = std.r#test.TempDir.with_prefix("tinta")?
+        let t = std.r#test.TempDir.with_prefix("rgo-app")?
         defer std.r#test.TempDir.close_quiet(move t)
         let root = t.path()
         let _ = create(root, "old/Foo.md", "---\naliases: [Other]\n---\n[back](../Index.md)")?
@@ -51,7 +51,7 @@ test "rename rewrites only resolved destination bytes, including moving folders 
 
 test "moving the linking note keeps Markdown destinations relative even with one matching filename" {
     provide { std.sys.Host } {
-        let t = std.r#test.TempDir.with_prefix("tinta")?
+        let t = std.r#test.TempDir.with_prefix("rgo-app")?
         defer std.r#test.TempDir.close_quiet(move t)
         let root = t.path()
         let _ = create(root, "docs/n.md", "[pic](pic.png) [[pic.png]] [ref](sub/Other.md)")?

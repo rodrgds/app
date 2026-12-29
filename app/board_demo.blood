@@ -96,7 +96,7 @@ priv fn pose(mut d: Demo, name: str) {
 
 priv fn run() -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError, tasks.Error } {
     let args = std.os.args()
-    let temp = std.r#test.TempDir.with_prefix("tinta-board")?
+    let temp = std.r#test.TempDir.with_prefix("rgo-app-board")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let root = temp.path()
     seed(root)?
@@ -111,7 +111,7 @@ priv fn run() -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.sys.Cloc
     let host: u64 = 0
     let last_image: u32 = 0
     let shots = ["upcoming", "inbox", "projects", "studio", "completed", "inline", "quick", "detail", "picker", "date"]
-    while r.next(mut d, { d, mut sh => sh.window(ui.app.MAIN, "Tinta · Tasks", d.width, 760.0) },
+    while r.next(mut d, { d, mut sh => sh.window(ui.app.MAIN, "rgo-app · Tasks", d.width, 760.0) },
         { _id, d, mut v => board.draw(d.board, d.store, TODAY, look.dark(), mut v) { move msg => move msg } },
         { mut d, move m, mut cmds => handle(mut d, move m, mut cmds) }) {
         let handle = r.window_handle(ui.app.MAIN)

@@ -127,7 +127,7 @@ pub fn main() -> u8 {
         r.set_fonts(look.faces())
         let frames: u64 = 0
         let names = ["dark-fit", "dark-detail", "light-detail", "light-fit"]
-        while r.next(mut d, { _d, mut sh => sh.window(ui.app.MAIN, "Tinta · Canvas", 1160.0, 760.0) },
+        while r.next(mut d, { _d, mut sh => sh.window(ui.app.MAIN, "rgo-app · Canvas", 1160.0, 760.0) },
             { _id, d, mut v => canvas.draw(d.board, if d.light { look.light() } else { look.dark() }, mut v) { move msg => move msg } },
             { mut d, move m, mut cmds => handle(mut d, move m, mut cmds) }) {
             let host = r.window_handle(ui.app.MAIN)

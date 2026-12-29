@@ -2,7 +2,7 @@ namespace tasks
 
 test "creation, edit, move, check, reopen and delete preserve journal text and untouched metadata" {
     provide { std.sys.Host } {
-        let temp = std.r#test.TempDir.with_prefix("tinta-changes")?
+        let temp = std.r#test.TempDir.with_prefix("rgo-app-changes")?
         defer std.r#test.TempDir.close_quiet(move temp)
         let root = temp.path()
         let today = "2026-12-27"
@@ -50,7 +50,7 @@ test "creation, edit, move, check, reopen and delete preserve journal text and u
 
 test "externally completed series reuses its planner slot exactly once" {
     provide { std.sys.Host } {
-        let temp = std.r#test.TempDir.with_prefix("tinta-repeat")?
+        let temp = std.r#test.TempDir.with_prefix("rgo-app-repeat")?
         defer std.r#test.TempDir.close_quiet(move temp)
         let root = temp.path()
         let today = "2026-12-27"
@@ -77,7 +77,7 @@ test "externally completed series reuses its planner slot exactly once" {
 
 test "a stale file rolls back the move and cannot be overwritten by undo" {
     provide { std.sys.Host } {
-        let temp = std.r#test.TempDir.with_prefix("tinta-conflict")?
+        let temp = std.r#test.TempDir.with_prefix("rgo-app-conflict")?
         defer std.r#test.TempDir.close_quiet(move temp)
         let root = temp.path()
         std.sys.write_text("$root/a.md", "old")?
@@ -98,7 +98,7 @@ test "a stale file rolls back the move and cannot be overwritten by undo" {
 
 test "goal toggles preserve CRLF and reject a stale duplicate line" {
     provide { std.sys.Host } {
-        let temp = std.r#test.TempDir.with_prefix("tinta-goals")?
+        let temp = std.r#test.TempDir.with_prefix("rgo-app-goals")?
         defer std.r#test.TempDir.close_quiet(move temp)
         let root = temp.path()
         std.sys.Fs.make_dir_all("$root/quarters")?
@@ -120,7 +120,7 @@ test "goal toggles preserve CRLF and reject a stale duplicate line" {
 
 test "cross-day rank changes reject stale groups and promote surviving subtasks" {
     provide { std.sys.Host } {
-        let temp = std.r#test.TempDir.with_prefix("tinta-order")?
+        let temp = std.r#test.TempDir.with_prefix("rgo-app-order")?
         defer std.r#test.TempDir.close_quiet(move temp)
         let root = temp.path()
         let day = "2027-01-03"
@@ -142,7 +142,7 @@ test "cross-day rank changes reject stale groups and promote surviving subtasks"
 
 test "duplicate block IDs cannot redirect a completion or an ordered move" {
     provide { std.sys.Host } {
-        let temp = std.r#test.TempDir.with_prefix("tinta-ambiguous")?
+        let temp = std.r#test.TempDir.with_prefix("rgo-app-ambiguous")?
         defer std.r#test.TempDir.close_quiet(move temp)
         let root = temp.path()
         let today = "2026-12-27"
@@ -160,7 +160,7 @@ test "duplicate block IDs cannot redirect a completion or an ordered move" {
 
 test "changing the repeat pattern clears stale anchors and preserves foreign fields" {
     provide { std.sys.Host } {
-        let temp = std.r#test.TempDir.with_prefix("tinta-pattern")?
+        let temp = std.r#test.TempDir.with_prefix("rgo-app-pattern")?
         defer std.r#test.TempDir.close_quiet(move temp)
         let root = temp.path()
         let day = "2026-12-27"
@@ -177,7 +177,7 @@ test "changing the repeat pattern clears stale anchors and preserves foreign fie
 
 test "deleting a parent leaves another family's subtask metadata untouched" {
     provide { std.sys.Host } {
-        let temp = std.r#test.TempDir.with_prefix("tinta-delete")?
+        let temp = std.r#test.TempDir.with_prefix("rgo-app-delete")?
         defer std.r#test.TempDir.close_quiet(move temp)
         let root = temp.path()
         let _ = vault.create(root, INBOX, "- [ ] Drop ^a\n- [ ] Keep ^b\n- [ ] Child ^c\n")?
@@ -189,7 +189,7 @@ test "deleting a parent leaves another family's subtask metadata untouched" {
 
 test "adding goals creates a quarter and appends without reformatting its notes" {
     provide { std.sys.Host } {
-        let temp = std.r#test.TempDir.with_prefix("tinta-new-goals")?
+        let temp = std.r#test.TempDir.with_prefix("rgo-app-new-goals")?
         defer std.r#test.TempDir.close_quiet(move temp)
         let root = temp.path()
         let day = "2027-01-03"

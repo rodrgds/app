@@ -174,7 +174,7 @@ priv fn window(mut d: Demo, shots: str) needs { std.sys.Fs, ui.WindowHost, std.s
     let at: u64 = 0
     let frames: u64 = 0
     pose(mut d, pages[0])
-    while r.next(mut d, { _d, mut sh => sh.window(ui.app.MAIN, "Tinta · Site", 840.0, 740.0) },
+    while r.next(mut d, { _d, mut sh => sh.window(ui.app.MAIN, "rgo-app · Site", 840.0, 740.0) },
         { _id, d, mut v => draw(d, mut v) }, { mut d, move m, mut cmds => handle(mut d, move m, mut cmds) }) {
         d.host = r.window_handle(ui.app.MAIN)
         if r.window(ui.app.MAIN) is .Some(info) && (info.w != d.s.width || info.h != d.s.height) {

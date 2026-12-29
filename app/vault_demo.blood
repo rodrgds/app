@@ -3,7 +3,7 @@ namespace app.vault_demo
 pub fn main() fails { vault.Error, std.sys.IoError } {
     provide { std.sys.Host } {
         let home = std.sys.Env.var("HOME") ?? "."
-        let root = std.sys.Env.arg(0) ?? "$home/.cache/tinta/fixture-vault"
+        let root = std.sys.Env.arg(0) ?? "$home/.cache/rgo-app/fixture-vault"
         let start = std.sys.Clock.now()
         let index = vault.list(root)?
         let listed = std.sys.Clock.now()

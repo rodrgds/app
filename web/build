@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-B=${BLOOD_SRC:-$HOME/.cache/tinta/blood-src}
+B=${BLOOD_SRC:-$HOME/.cache/rgo-app/blood-src}
 out=$PWD/build/web
 ws=$out/work
 mkdir -p "$ws" "$out/static"

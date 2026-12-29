@@ -10,7 +10,7 @@ What each view is for is in `docs/views.md`. Read it before touching any UI.
 
 1. Never lose or mangle a note. Writes are atomic and touch only what changed.
 2. Fast: window with content in under 150 ms, keystroke to frame under 8 ms, under 120 MB.
-3. Beautiful. The current Obsidian setup (`~/.cache/tinta/obsidian-reference.png`) is the floor.
+3. Beautiful. The current Obsidian setup (`~/.cache/rgo-app/obsidian-reference.png`) is the floor.
    Same fonts, colors and calm density, with better spacing, alignment and states. No decoration.
 4. Easy to extend. New features arrive often.
 
@@ -51,7 +51,7 @@ pub fn on(mut s: State, .., move msg: Msg, mut out: Vec<Action>)
 other features. Packages depend on `look`, `vault`, `tasks` and `mark`, never on another view or
 on `app`.
 
-The Blood checkout for reading source, READMEs and tests is `~/.cache/tinta/blood-src`.
+The Blood checkout for reading source, READMEs and tests is `~/.cache/rgo-app/blood-src`.
 
 ## Rules
 
@@ -59,7 +59,7 @@ The Blood checkout for reading source, READMEs and tests is `~/.cache/tinta/bloo
   which shows the site's own page in the system's web view.
 - Colors, sizes and icons come from `look`. Icons are Lucide names.
 - Preserve unknown frontmatter, metadata fields, line endings and formatting byte for byte.
-- Never open `~/2ndbrain` from a test or tool. Use `~/.cache/tinta/fixture-vault`, which is
+- Never open `~/2ndbrain` from a test or tool. Use `~/.cache/rgo-app/fixture-vault`, which is
   read-only and private: copy it to a temp folder to write, and never commit its contents.
 - Test behavior that matters, in sibling `*_tests.blood` files. A test in `foo_tests.blood`
   shares namespace `foo`, so its name must not match a function in `foo`.

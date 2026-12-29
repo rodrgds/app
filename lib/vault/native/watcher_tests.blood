@@ -2,7 +2,7 @@ namespace vault.native
 
 test "the vault watcher delivers a relative path from a real filesystem event" {
     provide { std.sys.Host, std.os.Libc } {
-        let t = std.r#test.TempDir.with_prefix("tinta-watch")?
+        let t = std.r#test.TempDir.with_prefix("rgo-app-watch")?
         defer std.r#test.TempDir.close_quiet(move t)
         let root = t.path()
         vault.make_folder(root, "sub")?

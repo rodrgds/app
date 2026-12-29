@@ -8,7 +8,7 @@ Run from the repository root on the Mac. Use Blood 0.0.26 and a matching source 
 
 ```sh
 export PATH=/nix/store/lcf1zmi4wp6449si2lrm458qy8gffwma-blood-0.0.26/bin:$PATH
-export BLOOD_SRC="$HOME/.cache/tinta/blood-src"
+export BLOOD_SRC="$HOME/.cache/rgo-app/blood-src"
 timeout 600 web/build
 timeout 600 web/server/build native
 timeout 600 web/server/build linux

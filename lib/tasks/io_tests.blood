@@ -2,7 +2,7 @@ namespace tasks
 
 test "write preflight distinguishes unreadable and malformed files from conflicts" {
     provide { std.sys.Host } {
-        let temp = std.r#test.TempDir.with_prefix("tinta-errors")?
+        let temp = std.r#test.TempDir.with_prefix("rgo-app-errors")?
         defer std.r#test.TempDir.close_quiet(move temp)
         let root = temp.path()
         std.sys.Fs.write("$root/bad.md", [255])?

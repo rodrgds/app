@@ -2,7 +2,7 @@ namespace vault
 
 test "refresh handles nested creation, repeated paths, same-size edits and folder removal" {
     provide { std.sys.Host } {
-        let t = std.r#test.TempDir.with_prefix("tinta")?
+        let t = std.r#test.TempDir.with_prefix("rgo-app")?
         defer std.r#test.TempDir.close_quiet(move t)
         let root = t.path()
         let v = create(root, "A.md", "#old")?
