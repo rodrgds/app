@@ -762,7 +762,11 @@ fn State.press(mut s: edit.State, key: ui.KeyIn, m: ui.Mods, mut out: Vec<edit.A
         .Enter => if m.cmd { s.toggle_task(s.caret.line) } else { s.enter() }
         .Backspace => s.backspace(m.opt, m.cmd)
         .Delete => {
-            if a == b { s.anchor = s.doc.step(s.caret, true, m.opt) }
+            if a == b && m.cmd {
+                let end = s.doc.lines[a.line].text.len()
+                if a.col == end { return false }
+                s.anchor = edit.Pos { line: a.line, col: end }
+            } else if a == b { s.anchor = s.doc.step(s.caret, true, m.opt) }
             s.insert("")
         }
         .Tab => {

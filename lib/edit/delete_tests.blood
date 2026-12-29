@@ -1,0 +1,11 @@
+namespace edit
+
+test "Cmd Delete removes the rest of the line without joining the next" {
+    provide { look.Metrics.Fixed } {
+        let s = at("Olá Mundo\r\nnext", 0, 4)
+        let _ = keyed(mut s, .Delete, ui.Mods { cmd: true })
+        assert s.doc.text() == "Olá\r\nnext" && s.caret.col == 4
+        let _ = keyed(mut s, .Delete, ui.Mods { cmd: true })
+        assert s.doc.text() == "Olá\r\nnext"
+    }
+}
