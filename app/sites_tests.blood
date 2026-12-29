@@ -1,0 +1,25 @@
+namespace app
+
+test "unpublish stops if the published file changed after it was read" {
+    provide { std.sys.Host, ui.WindowHost, Chooser.Nothing } {
+        let t = std.r#test.TempDir.with_prefix("snapshot")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let s = fixture(t.path())?
+        let path = "site/posts/abc.md"
+        let snapshot = "site/posts/abc.published.json"
+        let source = "---\ntitle: Hello\nslug: abc\npublished: true\n---\nBody"
+        let raw = site.snapshot(source, std.sys.Clock.wall())
+        let _ = vault.create(s.root, path, source)?
+        let _ = vault.create(s.root, snapshot, raw)?
+        s.refresh()
+        s.open_panel(path)
+        let cmds = ui.Cmds.new<Msg>()
+        s.on_site(.Edit(.Ask(.Unpublish)), mut cmds)
+        // The text of the post still matches, but the file itself changed.
+        std.sys.write_text("${s.root}/$snapshot", "$raw\n")?
+        s.on_site(.Edit(.Confirm), mut cmds)
+        assert s.notice == why(.Changed)
+        assert vault.read(s.root, snapshot)?.text == "$raw\n"
+        assert vault.read(s.root, path)?.text == source
+    }
+}

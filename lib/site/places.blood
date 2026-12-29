@@ -20,7 +20,7 @@ pub enum Action {
     Read(str)
     Create { path: str, text: str }
     Write { path: str, text: str }
-    DeleteSnapshot(str)
+    DeleteSnapshot { path: str, expected: vault.Version }
     Copy { from: str, to: str }
     Insert(str)
     Focus(ui.Id)

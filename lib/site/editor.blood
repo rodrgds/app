@@ -17,7 +17,7 @@ pub struct Request {
     pub path: str
     pub operation: Operation
     priv expected: [u8; 32]
-    priv exists: bool
+    priv previous: Option<vault.Version>
 }
 
 @derive(Copy)
@@ -38,6 +38,7 @@ priv struct Editor {
     panel: bool
     error: str = ""
     confirm: Option<Operation> = .None
+    previous: Option<vault.Version> = .None
 }
 
 pub enum Edit {
@@ -74,6 +75,7 @@ pub fn edit(mut s: State, path: str, text: str, in_panel: bool = false) -> u64 {
         if old.digest == ed.digest {
             ed.fields = old.fields
             ed.confirm = old.confirm
+            ed.previous = old.previous
             ed.error = old.error
         }
     }
@@ -132,11 +134,12 @@ priv fn edit_event(mut s: State, move msg: Edit, mut out: Vec<Action>) {
                 ed.error = "Save or cancel the field first"
             } else if op == .Unpublish && entry.snapshot.is_some() || op == primary(entry) && can_publish(entry) {
                 ed.confirm = .Some(op)
+                ed.previous = if entry.snapshot is .Some(old) { .Some(old.file) } else { .None }
             } else { ed.error = "Fix the problems below first" }
         }
         .Confirm => {
             if ed.confirm is .Some(operation) {
-                out.push(.Publish(Request { path: ed.path.clone(), operation, expected: ed.digest, exists: entry.exists }))
+                out.push(.Publish(Request { path: ed.path.clone(), operation, expected: ed.digest, previous: ed.previous }))
                 ed.confirm = .None
             }
         }

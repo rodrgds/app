@@ -34,7 +34,7 @@ test "Publish the guarded buffer and unpublish without changing later body edits
     on(mut s, .Edit(.Confirm), mut out)
     let .Publish(remove) = out[1] else { assert false; return }
     publication(remove, "$text!", now, std.time.utc(now), mut writes)?
-    assert writes[2] is .DeleteSnapshot("site/posts/abc.published.json")
+    assert writes[2] is .DeleteSnapshot { path: "site/posts/abc.published.json", .. }
     let .Write { text: draft, .. } = writes[3] else { assert false; return }
     assert draft == "${source.replace("publish: true\n", "")}!"
 }

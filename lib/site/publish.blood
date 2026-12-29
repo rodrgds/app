@@ -22,8 +22,8 @@ pub fn publication(request: Request, text: str, now: std.time.Timestamp, local: 
     let clean = vault.remove_property(text, "publish") ?? fail .BadHeader
     if request.operation == .Unpublish {
         let draft = vault.remove_property(clean, "published") ?? fail .BadHeader
-        if !request.exists { fail .Changed }
-        out.push(.DeleteSnapshot(move dest))
+        let expected = request.previous ?? fail .Changed
+        out.push(.DeleteSnapshot { path: move dest, expected })
         out.push(.Write { path: path.clone(), text: move draft })
         return
     }
@@ -34,7 +34,7 @@ pub fn publication(request: Request, text: str, now: std.time.Timestamp, local: 
     if !check(path, exact).is_empty() { fail .Invalid }
     let side = snapshot(exact, now)
     out.push(.Write { path: path.clone(), text: move exact })
-    if request.exists { out.push(.Write { path: move dest, text: move side }) }
+    if request.previous.is_some() { out.push(.Write { path: move dest, text: move side }) }
     else { out.push(.Create { path: move dest, text: move side }) }
 }
 

@@ -40,6 +40,10 @@ priv fn value(f: Form, key: str) -> str {
     ""
 }
 
+// The embedded post determines publication status. The complete file guards changes.
+@derive(Copy)
+priv struct Published { post: vault.Version, file: vault.Version }
+
 pub struct Entry {
     pub path: str
     pub kind: Kind
@@ -62,7 +66,7 @@ pub struct Entry {
     priv rank: u64 = 0
     priv depth: u64 = 0
     priv search: str = ""
-    priv snapshot: Option<[u8; 32]> = .None
+    priv snapshot: Option<Published> = .None
     priv exists: bool = false
     priv loaded: bool = false
 }
@@ -168,8 +172,8 @@ priv fn summarize(s: State, i: u64, spec: Schema, f: Form, text: str) -> Entry {
         title: if name == "" { basename(prev.path) } else { move name }, detail: value(f, spec.detail),
         date: value(f, spec.date), group: value(f, spec.group), url: value(f, "url"), loaded: true,
         problems: f.problems.clone(), order: std.num.parse_f64(value(f, "order")) ?? 9007199254740991.0 }
-    if prev.snapshot is .Some(digest) {
-        e.status = if digest == std.hash.blake3(text) { .Published } else { .Changed }
+    if prev.snapshot is .Some(snapshot) {
+        e.status = if snapshot.post == vault.Version.of(text) { .Published } else { .Changed }
     } else if prev.exists {
         warn(mut e, "Snapshot", 0, "Could not read the published snapshot")
     } else if value(f, "publish") == "true" {
@@ -212,9 +216,10 @@ pub fn put(mut s: State, path: str, text: str) {
     if path.ends_with(SUFFIX) {
         let note = "${path[..path.len() - SUFFIX.len()]}.md"
         let i = s.paths.get(note) ?? return
+        s.entries[i].snapshot = .None
         let data = std.json.decode<Snapshot>(text) ?? return
         if data.version != 1 || data.stamp == "" { return }
-        s.entries[i].snapshot = .Some(std.hash.blake3(data.text))
+        s.entries[i].snapshot = .Some(Published { post: vault.Version.of(data.text), file: vault.Version.of(text) })
         let k = s.entries[i].kind
         if k is .CV | .Post { let _ = s.names.insert(basename(note)) }
         else if k == .Use { let _ = s.names.insert("uses/${basename(note)}") }

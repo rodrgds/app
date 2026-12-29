@@ -167,8 +167,8 @@ fn State.do_site(mut s: State, a: site.Action, mut cmds: ui.Cmds<Msg>) -> bool
             s.sync([path.clone()])
         }
         .Write { path, text } => return s.put_text(path, text)
-        .DeleteSnapshot(path) => {
-            vault.trash(s.root, path) catch { e => { s.notice = why(e); return false } }
+        .DeleteSnapshot { path, expected } => {
+            vault.move_file(s.root, path, .None, expected.hex(), std.u64.MAX) catch { e => { s.notice = why(e); return false } }
             s.sync([path.clone()])
         }
         .Copy { from, to } => return s.copy_in(from, to)
