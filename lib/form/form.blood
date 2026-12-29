@@ -1,0 +1,211 @@
+namespace form
+
+@derive(Copy, Eq)
+pub enum Type { Text, Url, Loose, Slug, Day, Month, Choice, Number, Integer, Rating, Switch, Picture, Link, List, Links, Episodes }
+
+pub struct Field {
+    pub key: str
+    pub label: str
+    pub ty: Type
+    pub required: bool
+    pub more: bool
+    pub options: Vec<str> = []
+    pub problem: str = ""
+    pub line: u64 = 0
+}
+
+// Commas inside quoted items belong to the item. The formatter uses the
+// same escaping as vault.set_property for quotes, commas and newlines.
+priv fn parse_list(raw: str, links: bool) -> Option<vault.Value> {
+    let items: Vec<vault.Value> = []
+    let at: u64 = 0
+    while at < raw.len() {
+        let start = at
+        let quoted = false
+        while at < raw.len() {
+            let b = raw.byte(at)
+            if quoted && b == '\\' && at + 1 < raw.len() { at += 2; continue }
+            if b == '"' { quoted = !quoted }
+            if b == ',' && !quoted { break }
+            at += 1
+        }
+        let item = raw[start..at].trim()
+        at += 1
+        if item == "" { continue }
+        if item.starts_with("\"") { item = std.json.decode<str>(item) ?? return .None }
+        if links && !item.starts_with("[[") { item = "[[$item]]" }
+        items.push(.Text(move item))
+    }
+    .Some(.List(move items))
+}
+
+pub fn typed(field: Field, raw: str) -> Option<vault.Value> {
+    let text = raw.trim()
+    if text == "" && !field.required && !(field.ty is .List | .Links | .Episodes) { return .Some(.Null) }
+    match field.ty {
+        .Switch => .Some(.Bool(text == "true"))
+        .Number | .Rating | .Integer => {
+            let x = std.num.parse_f64(text) ?? return .None
+            if !std.f64.is_finite(x) { return .None }
+            .Some(.Num(x))
+        }
+        .List | .Links | .Episodes => parse_list(raw, field.ty == .Links)
+        .Picture | .Link => .Some(.Text(if text.starts_with("[[") { text } else { "[[$text]]" }))
+        .Day | .Month | .Slug | .Choice => .Some(.Text(move text))
+        _ => .Some(.Text(raw.clone()))
+    }
+}
+
+@derive(Copy)
+pub struct Thumbnail { pub id: ui.ImageId, pub w: f32, pub h: f32 }
+
+pub struct State {
+    pub fields: Vec<Field>
+    pub values: Map<str, str>
+    pub today: str = ""
+    pub named: bool = false
+    pub collapsed: bool = false
+    pub more: bool = false
+    pub hero: str = ""
+    pub thumbnails: Map<str, Thumbnail> = Map.new()
+    pub active: str = ""
+    pub error: str = ""
+    priv input: ui.TextField = ui.TextField {}
+    priv mode: Mode = .Value
+    priv suggestions: Vec<str> = []
+    priv expected: [u8; 32]
+}
+
+@derive(Copy, Eq)
+pub enum Mode { Value, Add, Rename, Remove }
+
+pub enum Source { Pick, Paste, File(str), Bytes { name: str, data: Vec<u8> } }
+
+pub enum Msg {
+    Toggle
+    More
+    Begin(str, ui.Id, Mode)
+    Input(ui.FieldChange)
+    Save
+    Set(str, str)
+    Step(str, i64)
+    Cancel
+    Choose(str)
+    Image(str, Source)
+    Jump(u64)
+    OpenUrl(str)
+}
+
+pub enum Action {
+    Focus(ui.Id)
+    Change(Patch)
+    Image(str, Source)
+    Jump(u64)
+    OpenUrl(str)
+}
+
+pub struct Patch {
+    pub key: str
+    pub value: Option<vault.Value>
+    pub rename: str = ""
+    priv expected: [u8; 32]
+}
+
+pub fn new(text: str, move fields: Vec<Field>, move values: Map<str, str>) -> State {
+    State { fields: move fields, values: move values, expected: std.hash.blake3(text) }
+}
+
+pub fn value(s: State, key: str) -> str {
+    if s.values.get_view(key) is .Some(v) { return v.to_owned() }
+    ""
+}
+
+priv fn suggest(mut s: State) {
+    s.suggestions.clear()
+    let i = s.fields.find_index { f => f.key == s.active } ?? return
+    let q = if s.input.selection.anchor != s.input.selection.caret { "" } else { s.input.value.lower() }
+    for option in s.fields[i].options {
+        if q == "" || option.lower().contains(q) { s.suggestions.push(option.clone()) }
+        if s.suggestions.len() == 6 { break }
+    }
+}
+
+priv fn set(mut s: State, key: str, raw: str, mut out: Vec<Action>) {
+    let i = s.fields.find_index { f => f.key == key } ?? return
+    let field: view Field = s.fields[i]
+    let .Some(v) = typed(field, raw) else {
+        s.error = if field.ty is .List | .Episodes | .Links { "Check the quotes in this list" } else { "Enter a number" }
+        return
+    }
+    if field.ty is .Day | .Month && raw != "" {
+        let date = if field.ty == .Month { "$raw-01" } else { raw.clone() }
+        if (try std.time.parse_date(date)).is_err() { s.error = if field.ty == .Month { "Use YYYY-MM" } else { "Use YYYY-MM-DD" }; return }
+    }
+    s.active = ""
+    if raw != value(s, key) { out.push(.Change(Patch { key: key.clone(), value: .Some(move v), expected: s.expected })) }
+}
+
+priv fn step(mut s: State, key: str, days: i64, mut out: Vec<Action>) {
+    let i = s.fields.find_index { f => f.key == key } ?? return
+    let month = s.fields[i].ty == .Month
+    let raw = if s.active == key { s.input.value.clone() } else { value(s, key) }
+    let base = if month { "$raw-01" } else { raw.clone() }
+    let d = std.time.parse_date(base) ?? (std.time.parse_date(s.today) ?? return)
+    let date = if month { std.time.add_months_checked(d, days) } else { std.time.add_days_checked(d, days) }
+    let .Some(next) = date else { return }
+    let text = std.time.format_date(next)
+    if month { text = text[..7].clone() }
+    set(mut s, key, text, mut out)
+}
+
+priv fn save(mut s: State, mut out: Vec<Action>) {
+    let key = s.active.clone()
+    let raw = s.input.value.clone()
+    if s.mode == .Value { set(mut s, key, raw, mut out); return }
+    if s.named { return }
+    let name = raw.trim()
+    if s.mode != .Remove && (name == "" || name.contains("\n") || name.contains("\r") || s.values.contains(name)) {
+        s.error = "Use a new property name"
+        return
+    }
+    let patch = Patch { key: key.clone(), expected: s.expected, value: .None }
+    if s.mode == .Rename { patch.rename = name.clone() }
+    if s.mode == .Add { patch.key = name; patch.value = .Some(.Null) }
+    s.active = ""
+    s.mode = .Value
+    out.push(.Change(move patch))
+}
+
+pub fn on(mut s: State, move msg: Msg, mut out: Vec<Action>) {
+    s.error = ""
+    match move msg {
+        .Toggle => s.collapsed = !s.collapsed
+        .More => s.more = !s.more
+        .Begin(key, id, mode) => {
+            s.mode = mode
+            s.input = ui.TextField {}
+            s.input.set(if mode == .Rename { key.clone() } else { value(s, key) })
+            s.input.select_all()
+            s.active = move key
+            suggest(mut s)
+            if mode != .Remove { out.push(.Focus(id)) }
+        }
+        .Input(change) => { let _ = s.input.apply_change(change); suggest(mut s) }
+        .Cancel => { s.active = ""; s.mode = .Value }
+        .Save => save(mut s, mut out)
+        .Set(key, raw) => set(mut s, key, raw, mut out)
+        .Step(key, days) => step(mut s, key, days, mut out)
+        .Choose(option) => {
+            let key = s.active.clone()
+            let i = s.fields.find_index { f => f.key == key } ?? return
+            if s.fields[i].ty == .Links {
+                let old = value(s, key)
+                let sep = if old == "" { "" } else { ", " }
+                set(mut s, key, "$old$sep[[$option]]", mut out)
+            } else { set(mut s, key, option, mut out) }
+        }
+        .Image(key, source) => out.push(.Image(move key, move source))
+        .Jump(line) => out.push(.Jump(line))
+        .OpenUrl(url) => if url.starts_with("https://") || url.starts_with("http://") { out.push(.OpenUrl(move url)) }
+    }
+}

@@ -1,0 +1,42 @@
+namespace form
+
+priv fn paint(s: State, mut v: ui.View<Msg>) {
+    draw(s, 520.0, look.light(), mut v) { move msg => move msg }
+}
+
+test "Rename keeps a commented block list in place, remove and add are guarded" {
+    let source = "---\r\n# preface\r\ntags: # mine\r\n  - one\r\n  - two\r\nflag: true\r\n---\r\nBody"
+    let s = infer(source, [vault.Prop { name: "tags", value: .List([.Text("one"), .Text("two")]) }, vault.Prop { name: "flag", value: .Bool(true) }])
+    assert s.fields[0].ty == .List && s.fields[1].ty == .Switch
+    let w = ui.Scene.open<Msg>(256, 520.0, 440.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, paint)
+    let out: Vec<Action> = []
+    on(mut s, .Begin("tags", ui.key("test"), .Rename), mut out)
+    s.input.set("topics")
+    on(mut s, .Save, mut out)
+    let .Change(patch) = out[1] else { assert false; return }
+    assert apply(patch, source)? == source.replace("tags:", "topics:")
+    assert (try apply(patch, "$source!")) is .Err(.Changed)
+    on(mut s, .Begin("flag", ui.key("test"), .Remove), mut out)
+    on(mut s, .Save, mut out)
+    let .Change(remove) = out[2] else { assert false; return }
+    assert apply(remove, source)? == source.replace("flag: true\r\n", "")
+    w.close()
+}
+
+test "Typed edits preserve quotes, unknown keys, comments and the body around the value" {
+    let source = "---\nkeep: 'as is'\nx: old # keep\nother: [a, b]\n---\n\nBody\n"
+    for (ty, raw, expected) in [(Type.Day, "2026-03-20", "\"2026-03-20\""), (.Month, "2026-03", "\"2026-03\""),
+        (.Number, "2", "2.0"), (.Integer, "9", "9.0"), (.Rating, "4.5", "4.5"), (.Switch, "true", "true"),
+        (.Link, "Note", "\"[[Note]]\""), (.Picture, "pic.png", "\"[[pic.png]]\""), (.Choice, "Film", "\"Film\""),
+        (.List, "a, \"b, c\"", "[\"a\", \"b, c\"]"), (.Links, "A, B", "[\"[[A]]\", \"[[B]]\"]"),
+        (.Episodes, "1 | Part", "[\"1 | Part\"]"), (.Text, "Hi", "\"Hi\""), (.Loose, "12", "\"12\""),
+        (.Slug, "test-1", "\"test-1\""), (.Url, "https://example.test", "\"https://example.test\"")] {
+        let s = new(source, [Field { key: "x", label: "Field", ty, more: false, required: false }], Map.new())
+        let out: Vec<Action> = []
+        on(mut s, .Set("x", raw.clone()), mut out)
+        let .Change(patch) = out[0] else { assert false; return }
+        assert apply(patch, source)? == source.replace("old", expected)
+    }
+}

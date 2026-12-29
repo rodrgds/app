@@ -1,0 +1,84 @@
+namespace form
+
+@derive(Copy)
+pub enum Error { Changed, BadHeader }
+
+priv fn guess(v: vault.Value) -> Type {
+    match v {
+        .Null => .Text
+        .Bool(_) => .Switch
+        .Num(_) => .Number
+        .List(_) => .List
+        .Text(t) => {
+            if t.starts_with("[[") && t.ends_with("]]") { return .Link }
+            if t.starts_with("https://") || t.starts_with("http://") { return .Url }
+            if t.len() == 10 && (try std.time.parse_date(t)).is_ok() { return .Day }
+            .Text
+        }
+    }
+}
+
+priv fn display(v: vault.Value) -> str {
+    match v {
+        .Null => ""
+        .Bool(b) => if b { "true" } else { "false" }
+        .Num(n) => std.json.encode(n)
+        .Text(t) => t.clone()
+        .List(xs) => {
+            let parts: Vec<str> = []
+            for item in xs {
+                let t = display(item)
+                parts.push(if t == "" || t.trim_view() != t || t.contains(",") || t.contains("\"") || t.contains("\n") { std.json.encode(t) } else { move t })
+            }
+            std.text.join(parts, ", ")
+        }
+    }
+}
+
+/// Pass the parsed note's top-level properties. The host can populate options
+/// on link fields from its own index, without making a copy for every note.
+pub fn infer(text: str, props: [vault.Prop]) -> State {
+    let fields: Vec<Field> = []
+    let values = Map.new<str, str>()
+    for prop in props {
+        fields.push(Field { key: prop.name.clone(), label: prop.name.clone(), ty: guess(prop.value), required: false, more: false })
+        values.insert(prop.name.clone(), display(prop.value))
+    }
+    new(text, move fields, move values)
+}
+
+// Validate both layouts through vault. Only the key changes. Removing the
+// renamed property must yield the exact same bytes as removing the old one.
+priv fn rename(text: str, key: str, name: str) -> str fails { Error } {
+    let without = vault.remove_property(text, key) ?? fail .BadHeader
+    if without == text || (vault.remove_property(text, name) ?? fail .BadHeader) != text { fail .BadHeader }
+    let probe = vault.set_property("", name, .Null) ?? fail .BadHeader
+    let end = probe.rfind(": null") ?? fail .BadHeader
+    let encoded: view str = probe[4..end]
+    let start = (text.find("\n") ?? fail .BadHeader) + 1
+    while start < text.len() {
+        let until = std.text.find_byte_in(text, start, text.len(), '\n')
+        let line: view str = text[start..until]
+        if line.trim_end_view() == "---" { break }
+        if line != "" && !std.text.is_ascii_space(line.byte(0)) && !line.starts_with("#") {
+            for i in 0..line.len() {
+                if line.byte(i) != ':' { continue }
+                let doc = yaml.parse(line[..i + 1]) ?? continue
+                let root = doc.root_id() ?? continue
+                if doc.get(root, key).is_none() { continue }
+                let tail = start + line[..i].trim_end_view().len()
+                let result = "${text[..start]}$encoded${text[tail..]}"
+                if (vault.remove_property(result, name) ?? fail .BadHeader) == without { return result }
+                fail .BadHeader
+            }
+        }
+        start = until + 1
+    }
+    fail .BadHeader
+}
+
+pub fn apply(patch: Patch, text: str) -> str fails { Error } {
+    if std.hash.blake3(text) != patch.expected { fail .Changed }
+    if patch.rename != "" { return rename(text, patch.key, patch.rename)? }
+    vault.edit_property(text, patch.key, patch.value) ?? fail .BadHeader
+}

@@ -1,0 +1,220 @@
+namespace form
+
+priv fn font(ink: ui.Color, pt: f32, face: u8 = ui.FACE_REGULAR) -> ui.Style {
+    ui.Style { color: .Some(ink), font: ui.Font.sized(pt, face), text_trim: .Cap }
+}
+
+priv fn icon(ty: Type) -> str {
+    match ty {
+        .Day | .Month => "calendar"
+        .List | .Links | .Episodes => "list"
+        .Number | .Rating | .Integer => "hash"
+        .Choice => "chevron-down"
+        .Switch => "square-check"
+        .Url | .Link => "link"
+        .Picture => "image"
+        _ => "type"
+    }
+}
+
+priv fn height_of(s: State, f: Field, first: bool) -> f32 {
+    if f.key == s.hero { return 108.0 }
+    if s.named && first { return 46.0 }
+    look.ROW_HEIGHT
+}
+
+pub fn height(s: State, width: f32) -> f32 {
+    let h: f32 = if s.named { 0.0 } else { look.ROW_HEIGHT }
+    if s.collapsed { return h }
+    let more = false
+    for i in 0..s.fields.len() {
+        let f: view Field = s.fields[i]
+        if f.more { more = true; if !s.more { continue } }
+        h += height_of(s, f, i == 0)
+        if f.problem != "" { h += 22.0 }
+    }
+    if !s.named || more { h += look.ROW_HEIGHT }
+    if s.error != "" { h += 22.0 }
+    if s.active != "" && !s.suggestions.is_empty() && s.mode == .Value {
+        h += if width < 440.0 { 64.0 } else { 32.0 }
+    }
+    h
+}
+
+priv fn small(mut v: ui.View<Msg>, key: str, text: str, p: look.Palette, move msg: Msg) {
+    let base = font(p.side_muted, 13.0, ui.FACE_MEDIUM)
+    let style = v.style(ui.Style { hover_bg: .Some(p.active), pad: ui.Insets.xy(6.0, 0.0), radius: look.RADIUS, ..base })
+    v.button_box(key, text, .Hug, .Fixed(28.0), style, move msg)
+}
+
+priv fn input(mut v: ui.View<Msg>, s: State, key: str, ty: Type, p: look.Palette, w: f32) {
+    if s.mode == .Remove {
+        v.text_box("question", "Remove $key?", .Fill, .Fixed(28.0), v.style(font(p.red, look.UI_PT)))
+        small(mut v, "yes", "Remove", p, .Save)
+    } else {
+        let name = if s.mode == .Add || s.mode == .Rename { "Property name" }
+            else if ty == .Day { "YYYY-MM-DD" } else if ty == .Month { "YYYY-MM" } else { key.clone() }
+        v.text_field("input", name, s.input, ui.FieldSpec { h: .Fixed(30.0), style: v.style(look.input_style(p)) }) { move change => .Input(move change) }
+        v.on_key(.Enter, ui.Mods {}, .Save)
+        v.on_key(.Escape, ui.Mods {}, .Cancel)
+        if (ty is .Day | .Month) && w >= 390.0 && s.mode == .Value {
+            look.icon_button(mut v, "back", p, "chevron-left", "Previous", .Step(key.clone(), -1))
+            look.icon_button(mut v, "next", p, "chevron-right", "Next", .Step(key.clone(), 1))
+            if s.today.len() >= 10 {
+                small(mut v, "today", "Today", p, .Set(key.clone(), if ty == .Month { s.today[..7].clone() } else { s.today.clone() }))
+            }
+        }
+        look.icon_button(mut v, "save", p, "check", "Save", .Save)
+    }
+    look.icon_button(mut v, "cancel", p, "x", "Cancel", .Cancel)
+}
+
+priv fn well(mut v: ui.View<Msg>, s: State, key: str, p: look.Palette) {
+    let st = v.style(ui.Style { bg: .Some(p.hover), hover_bg: .Some(p.active), radius: 8.0, clip_children: true })
+    let raw = value(s, key)
+    v.row("well", ui.Box { h: .Fixed(96.0), align: .Center, justify: .Center, gap: 12.0, style: st }) { mut v =>
+        if s.thumbnails.get_view(key) is .Some(pic) && pic.h > 0.0 && pic.w > 0.0 {
+            let k = 86.0 / std.num.max(pic.w, pic.h)
+            v.image("thumb", ui.Size { w: pic.w * k, h: pic.h * k }, pic.id)
+        } else { look.icon(mut v, "icon", "image", 24.0, p.muted) }
+        v.col("actions", ui.Box { w: .Hug, h: .Fill, justify: .Center }) { mut v =>
+            v.text("pick", if raw == "" { "Choose a picture" } else { "Replace picture" }, v.style(font(p.text, look.UI_PT, ui.FACE_MEDIUM)))
+            v.row("actions", ui.Box { w: .Hug, h: .Fixed(30.0), align: .Center }) { mut v =>
+                small(mut v, "paste", "Paste", p, .Image(key.clone(), .Paste))
+                if raw != "" { small(mut v, "clear", "Clear", p, .Set(key.clone(), "")) }
+            }
+        }
+    }
+    v.on_click(.Image(key.clone(), .Pick))
+    v.describe_click_label("Choose a picture")
+}
+
+priv fn chips(mut v: ui.View<Msg>, text: str, p: look.Palette, w: f32) {
+    let clip = v.style(ui.Style { clip_children: true })
+    v.row("chips", ui.Box { h: .Fill, gap: 5.0, align: .Center, style: clip }) { mut v =>
+        let used: f32 = 0.0
+        if parse_list(text, false) is .Some(.List(items)) {
+            for i in 0..items.len() {
+                let .Text(tag) = items[i] else { continue }
+                used += v.measure_text(tag, ui.Font.sized(12.0, ui.FACE_MEDIUM)) + 19.0
+                if used > w - 164.0 && i > 0 { look.chip(mut v, "rest", p, "+${items.len() - i}"); break }
+                look.chip(mut v, "item$i", p, tag)
+            }
+        }
+    }
+}
+
+priv fn control(mut v: ui.View<Msg>, s: State, f: Field, w: f32, title: bool, p: look.Palette) {
+    let target = v.scope_id().child("input")
+    let raw = value(s, f.key)
+    if f.ty == .Switch {
+        let checked = raw == "true"
+        look.note_checkbox(mut v, "flag", p, f.label, checked, .Set(f.key.clone(), if checked { "false" } else { "true" }))
+        v.spacer("rest", .Fill, .Fill)
+        return
+    }
+    if f.ty == .Rating && w >= 300.0 {
+        let score = std.num.parse_f64(raw) ?? 0.0
+        for star in 1..6 {
+            let ink = if star.to_f64() <= score { p.yellow } else { p.faint }
+            look.icon(mut v, "star$star", "star", 18.0, ink)
+            v.on_click(.Set(f.key.clone(), if star.to_f64() == score { "" } else { "$star" }))
+            v.describe_click_label("$star stars")
+        }
+    }
+    let begin = Msg.Begin(f.key.clone(), target, .Value)
+    if (f.ty is .List | .Links | .Episodes) && raw != "" {
+        chips(mut v, raw, p, w)
+        v.on_click(move begin)
+    } else {
+        let text = if raw == "" { if title { f.label.clone() } else { "Add ${f.label.lower()}" } } else { raw.clone() }
+        let base = font(if raw == "" { p.muted } else { p.text }, if title { 28.0 } else { look.UI_PT }, if title { look.SERIF } else { ui.FACE_REGULAR })
+        let st = v.style(ui.Style { hover_bg: .Some(p.hover), radius: look.RADIUS, pad: ui.Insets.xy(4.0, 0.0), ..base })
+        v.text_box("value", text, .Fill, .Fixed(if title { 40.0 } else { 28.0 }), st)
+        v.on_click(move begin)
+    }
+    v.describe_click_label("Edit ${f.label}")
+    if f.ty == .Picture { look.icon_button(mut v, "picture", p, "image", "Choose picture", .Image(f.key.clone(), .Pick)) }
+    if f.ty == .Url && raw != "" { look.icon_button(mut v, "url", p, "arrow-up-right", "Open link", .OpenUrl(raw.clone())) }
+}
+
+priv fn suggestions(mut v: ui.View<Msg>, s: State, p: look.Palette, w: f32) {
+    let rows: u64 = if w < 440.0 { 2 } else { 1 }
+    let n = 6 / rows
+    let clip = v.style(ui.Style { clip_children: true })
+    for row in 0..rows {
+        v.row("options$row", ui.Box { h: .Fixed(32.0), align: .Center, style: clip }) { mut v =>
+            for i in row * n..std.num.min((row + 1) * n, s.suggestions.len()) {
+                let option = s.suggestions[i]
+                small(mut v, "choice$i", option, p, .Choose(option.clone()))
+            }
+        }
+    }
+}
+
+priv fn row(mut v: ui.View<Msg>, s: State, i: u64, p: look.Palette, w: f32) {
+    let f: view Field = s.fields[i]
+    let title = s.named && i == 0
+    let editing = s.active == f.key && s.mode != .Add
+    v.row_ix(i, ui.Box { h: .Fixed(height_of(s, f, i == 0)), gap: 4.0, align: .Center }) { mut v =>
+        let target = v.scope_id().child("input")
+        if f.key == s.hero { well(mut v, s, f.key, p); return }
+        if !title && !(editing && (w < 400.0 || s.mode != .Value)) {
+            if w > 320.0 { look.icon(mut v, "type", icon(f.ty), 14.0, p.muted) }
+            let ink = if f.problem == "" { p.side_muted } else { p.red }
+            let label = std.num.min(110.0, w * 0.28)
+            v.text_box("key", f.label, .Fixed(label), .Fixed(28.0), v.style(font(ink, 13.0)))
+            if !s.named { v.on_click(.Begin(f.key.clone(), target, .Rename)); v.describe_click_label("Rename ${f.label}") }
+        }
+        if editing { input(mut v, s, f.key, f.ty, p, w) }
+        else {
+            control(mut v, s, f, w, title, p)
+            if !s.named { look.icon_button(mut v, "remove", p, "minus", "Remove ${f.label}", .Begin(f.key.clone(), target, .Remove)) }
+        }
+    }
+    if editing && !s.suggestions.is_empty() && s.mode == .Value { suggestions(mut v, s, p, w) }
+    if f.problem != "" {
+        v.text_box("problem$i", f.problem, .Fill, .Fixed(22.0), v.style(font(p.red, 13.0)))
+        v.on_click(.Jump(f.line))
+    }
+}
+
+priv fn fields(mut v: ui.View<Msg>, s: State, p: look.Palette, w: f32) {
+    if !s.named {
+        v.row("heading", ui.Box { h: .Fixed(look.ROW_HEIGHT), align: .Center, gap: 5.0 }) { mut v =>
+            look.icon(mut v, "toggle", if s.collapsed { "chevron-right" } else { "chevron-down" }, 14.0, p.muted)
+            v.text("label", "Properties", v.style(font(p.side_muted, 13.0, ui.FACE_MEDIUM)))
+        }
+        v.on_click(.Toggle)
+    }
+    if s.collapsed { return }
+    let more = false
+    for i in 0..s.fields.len() {
+        if s.fields[i].key == s.hero { row(mut v, s, i, p, w) }
+    }
+    for i in 0..s.fields.len() {
+        if s.fields[i].more { more = true; continue }
+        if s.fields[i].key != s.hero { row(mut v, s, i, p, w) }
+    }
+    if more {
+        v.row("more", ui.Box { h: .Fixed(look.ROW_HEIGHT), align: .Center, gap: 5.0 }) { mut v =>
+            look.icon(mut v, "toggle", if s.more { "chevron-down" } else { "chevron-right" }, 14.0, p.muted)
+            v.text("label", if s.more { "Less" } else { "More" }, v.style(font(p.side_muted, 13.0, ui.FACE_MEDIUM)))
+        }
+        v.on_click(.More)
+        if s.more { for i in 0..s.fields.len() { if s.fields[i].more { row(mut v, s, i, p, w) } } }
+    }
+    if !s.named {
+        v.row("add", ui.Box { h: .Fixed(look.ROW_HEIGHT), align: .Center }) { mut v =>
+            if s.mode == .Add { input(mut v, s, "Name", .Text, p, w) }
+            else { small(mut v, "new", "＋ Add property", p, .Begin("", v.scope_id().child("input"), .Add)) }
+        }
+    }
+    if s.error != "" { v.text_box("error", s.error, .Fill, .Fixed(22.0), v.style(font(p.red, 13.0))) }
+}
+
+pub fn draw<M: std.Clone + std.Storable>(s: State, width: f32, p: look.Palette, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    v.scope("properties", |move msg: Msg| -> M { wrap(move msg) }) { mut v =>
+        v.col("fields", ui.Box { h: .Fixed(height(s, width)) }) { mut v => fields(mut v, s, p, width) }
+    }
+}
