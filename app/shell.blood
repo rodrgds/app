@@ -268,7 +268,6 @@ fn handle(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
                     .Close => {}
                 }
             }
-            if !s.finding() && s.searchable { find.unload(mut s.find); s.searchable = false }
         }
         .WidenPreview => s.widen_preview()
         .OpenLive => if s.preview is .Some(pv) && pv.at != "" { browse(mut s, "${site.SITE_URL}${pv.at}") }

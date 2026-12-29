@@ -19,6 +19,9 @@ pub fn suggest(mut s: State, index: vault.Index, kind: u8, text: str, x: f32, y:
 pub fn dismiss(mut s: State) {
     s.mode = .Closed
     s.pending = false
+    s.rows = []
+    s.preview = []
+    s.docs = Map.new()
 }
 
 priv fn suggestions(mut s: State, index: vault.Index, q: str) {

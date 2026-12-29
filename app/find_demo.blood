@@ -11,7 +11,7 @@ priv struct Demo {
 
 pub enum Msg { Find(find.Msg), Open(find.Mode, str) }
 
-priv fn benchmark(mut d: Demo) needs { std.sys.Clock, std.sys.Stdio } {
+priv fn benchmark(mut d: Demo) needs { std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
     find.search(mut d.picker, d.index)
     let queries = ["a", "de", "the", "no", "not", "note", "note -x", "path:daily", "a de", "\"a b\"", "xyz123"]
     let times: Vec<u64> = []
@@ -105,20 +105,7 @@ pub fn main() -> u8 {
         let shots = args.len() > 1 && args[0] == "shots"
         let index = vault.open("$home/.cache/tinta/fixture-vault") catch { _ => return 1 }
         let d = Demo { picker: find.new(), index: move index }
-        let notes: u64 = 0
-        let bytes: u64 = 0
-        let allocated: u64 = 0
-        for e in d.index.entries {
-            if e.ext != "md" { continue }
-            let doc = vault.read(d.index.root, e.path) catch { _ => return 2 }
-            let before = std.perf.heap_bytes()
-            find.put(mut d.picker, e.path, doc.text)
-            allocated += std.perf.heap_bytes() - before
-            notes += 1
-            bytes += doc.text.len()
-        }
         if !args.is_empty() && args[0] == "bench" {
-            std.sys.Stdio.eprintln("$notes notes, $bytes bytes, $allocated cumulative bytes allocated in put")
             benchmark(mut d)
             return 0
         }

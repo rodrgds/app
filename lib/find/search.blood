@@ -40,16 +40,23 @@ priv fn parse_query(query: str) -> Vec<Term> {
 
 priv struct Document { text: str, folded: Fold }
 
-/// Supply an initial snapshot outside draw and update it on edits. Keep one
-/// original plus a search copy per note, never one offset per character.
-pub fn put(mut s: State, path: str, text: str) {
-    s.docs.insert(path.clone(), Document { text: text.clone(), folded: fold(text) })
-}
-
+/// Only unsaved buffers need an override. Read everything else on demand.
+pub fn put(mut s: State, path: str, text: str) { s.docs.insert(path.clone(), text.clone()) }
 pub fn forget(mut s: State, path: str) { let _ = s.docs.remove(path) }
 
-/// Give the memory of the notes' texts back once the search window is closed.
-pub fn unload(mut s: State) { s.docs = Map.new() }
+priv fn document(s: State, index: vault.Index, path: str) -> Option<Document> needs { std.sys.Fs } {
+    let text = s.docs.get(path) ?? {
+        if index.root.is_empty() { return .None }
+        vault.read_text(index.root, path) ?? return .None
+    }
+    let folded = fold(text)
+    .Some(Document { text: move text, folded: move folded })
+}
+
+/// A changed index can shift entry numbers underneath an unfinished search.
+pub fn changed(mut s: State, index: vault.Index) {
+    if s.mode == .Search { refresh(mut s, index) }
+}
 
 pub fn search(mut s: State, index: vault.Index) {
     s.mode = .Search
@@ -99,7 +106,6 @@ priv fn highlights(f: Fold, terms: [Term], from: u64, to: u64) -> Vec<Span> {
 
 priv struct Excerpt {
     line: u64
-    start: u64
     text: str
     marks: Vec<Span>
 }
@@ -126,7 +132,7 @@ priv fn excerpt(doc: Document, terms: [Term], line: u64, start: u64, end: u64, h
     for span in mut marks { span.start += text.len(); span.end += text.len() }
     text.push(doc.text[original(f, a)..original(f, b)])
     if b < end && f.text.byte(b) != '\r' { text.push("…") }
-    Excerpt { line, start, text: move text, marks: move marks }
+    Excerpt { line, text: move text, marks: move marks }
 }
 
 /// Search at note scope. Terms may be on different lines or in the title.
@@ -171,17 +177,25 @@ priv fn result(e: vault.Entry, doc: Document, terms: [Term]) -> Option<Row> {
     .Some(move row)
 }
 
-priv fn preview(mut s: State) {
+priv fn request_preview(mut s: State) {
+    if s.mode == .Search { s.preview.clear(); s.pending = true }
+}
+
+priv fn preview(mut s: State, index: vault.Index) needs { std.sys.Fs } {
     s.preview.clear()
     if s.mode != .Search || s.selected >= s.rows.len() { return }
     let row = s.rows[s.selected]
-    let .Some(doc) = s.docs.get_view(row.path) else { return }
+    let doc = document(s, index, row.path) ?? return
     let body: view str = doc.folded.text
     let start: u64 = 0
     let line: u64 = 0
     if row.excerpts.get_view(s.pick) is .Some(item) {
-        start = item.start
-        line = item.line
+        // The file may have changed since the result. Never slice new text at an old byte offset.
+        while line < item.line && start < body.len() {
+            start = body.find_byte_in(start, body.len(), '\n') + 1
+            line += 1
+        }
+        if start >= body.len() { return }
     }
     for _i in 0..5 {
         if start == 0 { break }
@@ -200,28 +214,29 @@ priv fn preview(mut s: State) {
 
 /// Run one bounded batch per update while pending. A new query replaces the
 /// cursor and results, so an already scheduled update always sees fresh data.
-pub fn more(mut s: State, index: vault.Index) -> bool {
+pub fn more(mut s: State, index: vault.Index) -> bool needs { std.sys.Fs } {
     if !s.pending || s.mode != .Search { return false }
     let end = std.num.min(index.entries.len(), s.cursor + 64)
-    let keep = if s.pinned && s.selected < s.rows.len() { s.rows[s.selected].path.clone() } else { "" }
+    let sort = s.cursor < end && (s.cursor == 0 || end == index.entries.len())
     for i in s.cursor..end {
         let e = index.entries[i]
         if e.ext != "md" { continue }
-        let .Some(doc) = s.docs.get_view(e.path) else { continue }
+        let doc = document(s, index, e.path) ?? continue
         if move result(e, doc, s.terms) is .Some(row) { s.rows.push(move row) }
     }
     s.cursor = end
     s.pending = end < index.entries.len()
-    s.rows.sort_by(order)
-    if !keep.is_empty() {
-        for i in 0..s.rows.len() {
-            if s.rows[i].path == keep {
-                s.top += i.saturating_sub(s.selected)
+    // Rank the first screen immediately and sort once more when the scan finishes.
+    if sort {
+        let keep = if s.pinned && s.selected < s.rows.len() { s.rows[s.selected].path.clone() } else { "" }
+        s.rows.sort_by(order)
+        if !keep.is_empty() {
+            if (s.rows.find_index { row => row.path == keep }) is .Some(i) {
+                s.top = i.saturating_sub(s.selected.saturating_sub(s.top))
                 s.selected = i
-                break
             }
-        }
+        } else { s.preview.clear() }
     }
-    preview(mut s)
+    if s.preview.is_empty() { preview(mut s, index) }
     s.pending
 }

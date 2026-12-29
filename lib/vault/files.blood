@@ -59,8 +59,13 @@ priv fn load(full: str) -> str needs { std.sys.Fs } fails { Error } {
     std.bytes.Bytes.into_str(move bytes) catch { std.Malformed {} => fail .InvalidUtf8 }
 }
 
+/// For read-only consumers such as previews and search. Use read for an edit.
+pub fn read_text(root: str, path: str) -> str needs { std.sys.Fs } fails { Error } {
+    load(checked(root, path)?)?
+}
+
 pub fn read(root: str, path: str) -> Document needs { std.sys.Fs } fails { Error } {
-    let text = load(checked(root, path)?)?
+    let text = read_text(root, path)?
     let version = Version.of(text)
     Document { text: move text, version }
 }
