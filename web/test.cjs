@@ -158,6 +158,20 @@ async function browser(br) {
   await rendered("External");
   console.log("Browser edit saved and external edit rendered");
   await page.waitForFunction(()=>navigator.serviceWorker.controller!==null,null,{timeout:7000});
+  // An old client with one evicted asset must not accept a replacement
+  // from a newer build, even if the network returns HTTP 200.
+  await ctx.route("**/icon.png",r=>r.request().serviceWorker()
+    ? r.fulfill({contentType:"image/png",headers:{"X-Rgo-Build":"other"},body:"other"})
+    : r.continue());
+  const mixed=await page.evaluate(async()=>{
+    const name=(await caches.keys()).find(k=>k.startsWith("rgo-shell-"));
+    const cache=await caches.open(name);
+    if (!await cache.delete("/icon.png")) throw Error("Icon missing from installed shell");
+    return fetch("/icon.png").then(r=>r.ok,()=>false);
+  });
+  assert.equal(mixed,false);
+  await ctx.unroute("**/icon.png");
+  assert.ok(await page.evaluate(()=>fetch("/icon.png").then(r=>r.ok)));
   const photo=()=>page.evaluate(async()=> {
     const {picture}=await import("/files.js");
     return (await picture("notes/Picture.png")).text();
