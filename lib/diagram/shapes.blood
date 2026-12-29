@@ -46,7 +46,11 @@ fn Drawing.node(mut d: Drawing, n: Node, b: ui.Rect) {
     match n.shape {
         .Group => {
             d.plate(b, if fill is .Panel { .Clear } else { fill }, .Edge, 1.2, 9.0, true)
-            d.write(n.title, ui.Rect.new(x+12.0, y+9.0, b.w-24.0, n.title_size.h), .Quiet, 13.0, ui.FACE_SEMIBOLD, .Left)
+            // Links to a child can cross the header. Knock out just the
+            // title, keeping the rest of the line visible inside the group.
+            let title = ui.Rect.new(x+12.0,y+9.0,n.title_size.w+1.0,n.title_size.h)
+            d.plate(ui.Rect.new(title.x-4.0,title.y-1.0,title.w+8.0,title.h+2.0),if fill is .Panel { .Back } else { fill })
+            d.write(n.title, title, .Quiet, 13.0, ui.FACE_SEMIBOLD, .Left)
             return
         }
         .Initial => { d.plate(b, .Text, .Clear, 0.0, b.h*0.5); return }

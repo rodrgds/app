@@ -121,12 +121,23 @@ test "many incoming and outgoing arrows share each side in neighbour order" {
         for i in 0..120 { s.push("A --> n$i --> B\n") }
         let g = parse_flow(source(s)?)?
         g.measure_nodes()?
-        let p = g.arrange(.Down,false)?
+        let p = g.arrange(.Down,.Regular)?
         for i in 1..120 {
             let from = p.routes[i*2].start
             let to = p.routes[i*2+1].end
             assert from > p.routes[i*2-2].start && to > p.routes[i*2-1].end
             assert from > -0.5 && to < 0.5
         }
+    }
+}
+
+test "a wide interior row can turn before shrinking the whole drawing on a phone" {
+    provide { look.Metrics.Fixed } {
+        let s = "flowchart TD\nsubgraph Studio\ndirection LR\na[Draft] --> b[Review] --> c[Set type] --> d[Proofread] --> e[Print]\nend"
+        let wide = read(s,700.0)
+        let phone = read(s,340.0)
+        assert word_box(wide,"Print").x > word_box(wide,"Draft").x
+        assert !phone.wide && word_box(phone,"Print").y > word_box(phone,"Draft").y
+        assert word_box(phone,"Print").h == word_box(wide,"Print").h
     }
 }

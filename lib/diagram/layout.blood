@@ -306,7 +306,11 @@ priv fn Plan.group(mut plan: Plan, mut group: Group, id: u64, g: Graph, compact:
     }
 }
 
-fn Graph.arrange(g: Graph, dir: Dir, compact: bool) -> Plan fails { Bad } {
+@derive(Copy, Eq)
+enum Spacing { Regular, Compact, Stacked }
+
+fn Graph.arrange(g: Graph, dir: Dir, spacing: Spacing) -> Plan fails { Bad } {
+    let compact = spacing != .Regular
     let groups: Vec<Group> = []
     let local: Vec<u64> = []
     let p = Plan {}
@@ -330,7 +334,8 @@ fn Graph.arrange(g: Graph, dir: Dir, compact: bool) -> Plan fails { Bad } {
         for j in 0..groups[id].children.len() {
             let child = groups[id].children[j]
             if g.nodes[child].shape == .Group {
-                groups[child].dir = g.nodes[child].dir ?? axis
+                let wanted = g.nodes[child].dir ?? axis
+                groups[child].dir = if spacing == .Stacked && horizontal(wanted) { .Down } else { wanted }
                 order.push(child)
             }
         }
@@ -364,15 +369,24 @@ fn Graph.arrange(g: Graph, dir: Dir, compact: bool) -> Plan fails { Bad } {
 }
 
 fn Graph.plan(g: Graph, width: f32) -> Plan fails { Bad } {
-    let best = g.arrange(g.dir, false)?
+    let best = g.arrange(g.dir, .Regular)?
     if best.boxes[0].w + 20.0 <= width { return best }
     let other: Dir = if horizontal(g.dir) { .Down } else { .Right }
     for attempt in 0..3 {
         let axis = if attempt == 0 { g.dir } else { other }
-        let compact = attempt != 1
-        let option = g.arrange(axis, compact)?
+        let option = g.arrange(axis, if attempt != 1 { .Compact } else { .Regular })?
         if option.boxes[0].w < best.boxes[0].w { best = move option }
-        if best.boxes[0].w + 20.0 <= width { break }
+        if best.boxes[0].w + 20.0 <= width { return best }
+    }
+    // Preserve explicit subgraph directions for small adjustments. Switch
+    // to a column before those instructions drive labels below 13 points.
+    if width*14.0 >= (best.boxes[0].w+20.0)*13.0 { return best }
+    for node in g.nodes {
+        if node.dir is .Some(axis) && horizontal(axis) {
+            let option = g.arrange(if g.dir == .Up { .Up } else { .Down },.Stacked)?
+            if option.boxes[0].w < best.boxes[0].w { return option }
+            break
+        }
     }
     best
 }
