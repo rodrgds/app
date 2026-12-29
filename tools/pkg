@@ -28,7 +28,7 @@ if [ "${STAGED:-}" ]; then tree=$(git -C "$root" write-tree); fi
 git -C "$root" archive "$tree" workspace.blood package.lock assets app lib | tar -x -C "$next"
 rsync -a --delete "$root/$dir/" "$next/$dir/"
 for demo in $demos; do
-    [ "$demo" = "$mine" ] || git -C "$root" show "HEAD:$demo" > "$next/$demo" 2>/dev/null || rm -f "$next/$demo"
+    [ "$demo" = "$mine" ] || git -C "$root" show "$tree:$demo" > "$next/$demo" 2>/dev/null || rm -f "$next/$demo"
 done
 for extra in ${WITH:-}; do
     if [ "$extra" = app ]; then from=app; else from="lib/$extra"; fi

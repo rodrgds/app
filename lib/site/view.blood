@@ -111,11 +111,11 @@ priv fn fave(mut v: ui.View<Msg>, s: State, j: u64, p: look.Palette) {
     v.describe_click_label(e.title)
 }
 
-/// Cmd+click and the middle button open an entry in a tab of its own.
+/// Cmd+click and the middle button open an entry in a tab of its own. The right one offers more.
 priv fn apart(mut v: ui.View<Msg>, i: u64) {
     v.on_input_masked(ui.InputMask.of(.Down)) { move ev =>
         match ev.kind {
-            .Down { button, .. } => if button == .Middle || button == .Left && ev.mods.cmd { .Send(.Visit(i, true)) } else { .Pass }
+            .Down { button, .. } => if button == .Middle || button == .Left && ev.mods.cmd { .Send(.Visit(i, true)) } else if button == .Right { .Send(.Menu(i, look.spot(ev))) } else { .Pass }
             _ => .Pass
         }
     }

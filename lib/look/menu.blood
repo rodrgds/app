@@ -9,7 +9,7 @@ pub fn spot(ev: ui.InputEvent) -> Spot { Spot { x: ev.rect.x + ev.x, y: ev.rect.
 
 const MENU_W: f32 = 232.0
 const MENU_PAD: f32 = 5.0
-const MENU_ROW: f32 = 30.0
+pub const MENU_ROW: f32 = 30.0
 const MENU_RULE: f32 = 9.0
 
 /// Draw last in a stack that `at` is measured in. It opens towards the side that has room, within

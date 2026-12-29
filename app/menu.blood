@@ -5,54 +5,127 @@ pub enum Subject {
     Tab(u64)
     /// Every open tab, when they don't all fit.
     Tabs
-    /// A note, by its path.
+    /// A note, by its path. A day may not have one yet.
     Note(str)
+    /// A place in the sidebar.
+    Place(str)
+    /// The text of the open note, and what the pointer was on.
+    Text { under: edit.Under, picked: bool }
     /// The checkbox on a line of the open note.
     Box(u64)
 }
 
 pub struct Menu { of: Subject, at: look.Spot }
 
-fn context_menu(s: State, m: Menu, p: look.Palette, mut v: ui.View<Msg>) {
-    let up = look.on_raised(p)
-    match m.of {
+enum Item {
+    Row { key: str, icon: str, label: str, keys: str, msg: Msg, danger: bool }
+    Rule
+}
+
+fn row(key: str, icon: str, label: str, keys: str, move msg: Msg, danger: bool = false) -> Item {
+    .Row { key: key.clone(), icon: icon.clone(), label: label.clone(), keys: keys.clone(), msg: move msg, danger }
+}
+
+fn command(ch: u32, shift: bool = false) -> Msg { .Edit(.Key { key: .Char { ch }, mods: ui.Mods { cmd: true, shift } }) }
+
+/// What a menu offers, from top to bottom. An empty one isn't shown.
+fn State.items(s: State, of: Subject) -> Vec<Item> {
+    match of {
         .Tab(i) => {
-            if i >= s.tabs.len() { return }
-            let path = if s.tabs[i].page is .Note(q) { q.clone() } else { "" }
-            let note = !path.is_empty()
-            let more = s.tabs.len() > 1
-            look.menu(mut v, "menu", up, m.at, 1 + (if more { 2 } else { 0 }) + (if note { 2 } else { 0 }), if note { 1 } else { 0 }, .CloseMenu, .None) { mut v =>
-                look.menu_row(mut v, "close", up, "x", "Close", "⌘W", .CloseTab(i))
-                if more {
-                    look.menu_row(mut v, "others", up, "minus", "Close others", "", .CloseTabs(i, true))
-                    look.menu_row(mut v, "after", up, "arrow-right", "Close to the right", "", .CloseTabs(i, false))
-                }
-                if note {
-                    look.menu_rule(mut v, "rule", up)
-                    look.menu_row(mut v, "rename", up, "pencil", "Rename", if i == s.at { "⌘R" } else { "" }, .RenameNote(path.clone()))
-                    look.menu_row(mut v, "trash", up, "trash-2", "Move to trash", "", .Trash(path.clone()), true)
-                }
+            if i >= s.tabs.len() { return [] }
+            let all = [row("close", "x", "Close", "⌘W", .CloseTab(i))]
+            if s.tabs.len() > 1 {
+                all.push(row("others", "minus", "Close others", "", .CloseTabs(i, true)))
+                all.push(row("after", "arrow-right", "Close to the right", "", .CloseTabs(i, false)))
             }
+            if s.tabs[i].page is .Note(path) {
+                all.push(.Rule)
+                if renames(path) { all.push(row("rename", "pencil", "Rename", if i == s.at { "⌘R" } else { "" }, .RenameNote(path.clone()))) }
+                all.push(row("trash", "trash-2", "Move to trash", "", .Trash(path.clone()), true))
+            }
+            all
         }
         .Note(path) => {
-            let .Some(e) = vault.lookup(s.index, path) else { return }
-            let text = e.ext == "md" && s.grid.kind is .Notes
-            let pinned = e.props.any { q => q.name == "pinned" && q.value is .Bool(true) }
-            look.menu(mut v, "menu", up, m.at, if text { 6 } else { 4 }, 1, .CloseMenu, .None) { mut v =>
-                look.menu_row(mut v, "open", up, "file-text", "Open", "", .OpenPath(path.clone()))
-                look.menu_row(mut v, "tab", up, "plus", "Open in new tab", "", .OpenTab(path.clone()))
-                if text { look.menu_row(mut v, "pin", up, "pin", if pinned { "Unpin" } else { "Pin" }, "", .Grid(.Pin(path.clone()))) }
-                if text { look.menu_row(mut v, "color", up, "palette", "Color", "", .Grid(.Colors(path.clone()))) }
-                look.menu_row(mut v, "rename", up, "pencil", "Rename", "", .RenameNote(path.clone()))
-                look.menu_rule(mut v, "rule", up)
-                look.menu_row(mut v, "trash", up, "trash-2", "Move to trash", "", .Trash(path.clone()), true)
+            let .Some(e) = vault.lookup(s.index, path) else {
+                return if path.starts_with("daily/") { [row("create", "square-pen", "Write this day", "", .Create(path.clone()))] } else { [] }
             }
+            let all: Vec<Item> = []
+            let here = if s.current() is .Some(i) { s.notes[i].path == path } else { false }
+            if !here {
+                all.push(row("open", "file-text", "Open", "", .OpenPath(path.clone())))
+                all.push(row("tab", "plus", "Open in new tab", "", .OpenTab(path.clone())))
+            }
+            if !here && e.ext == "md" && s.place() == "notes" {
+                let pinned = e.props.any { q => q.name == "pinned" && q.value is .Bool(true) }
+                all.push(row("pin", "pin", if pinned { "Unpin" } else { "Pin" }, "", .Grid(.Pin(path.clone()))))
+                all.push(row("color", "palette", "Color", "", .Grid(.Colors(path.clone()))))
+            }
+            all.push(row("copy", "link", "Copy link", "", .Act(.Copy("[[${name_of(path)}]]"))))
+            if renames(path) { all.push(row("rename", "pencil", "Rename", if here { "⌘R" } else { "" }, .RenameNote(path.clone()))) }
+            all.push(.Rule)
+            all.push(row("trash", "trash-2", "Move to trash", "", .Trash(path.clone()), true))
+            all
         }
-        .Box(line) => look.menu(mut v, "menu", up, m.at, edit.kinds().len(), 0, .CloseMenu, .None) { mut v =>
-            for k in edit.kinds() { look.menu_row(mut v, k.name, up, k.icon, k.name, if k.letter == " " { "" } else { "[${k.letter}]" }, .SetBox(line, k.letter.clone())) }
+        .Place(id) => [
+            row("open", icon_of(.View(id.clone())), "Open", "", .OpenPath(id.clone()))
+            row("tab", "plus", "Open in new tab", "", .OpenTab(id.clone()))
+        ]
+        .Text { under, picked } => match under {
+            .Link(target) => [
+                row("open", "file-text", "Open", "", .Act(.OpenLink { target: target.clone(), new_tab: false }))
+                row("tab", "plus", "Open in new tab", "", .Act(.OpenLink { target: target.clone(), new_tab: true }))
+                row("copy", "link", "Copy link", "", .Act(.Copy("[[$target]]")))
+            ]
+            .Url(url) => [
+                row("open", "external-link", "Open link", "", .Act(.OpenUrl(url.clone())))
+                row("copy", "copy", "Copy address", "", .Act(.Copy(url.clone())))
+            ]
+            .Tag(tag) => [
+                row("open", "search", "Search for #$tag", "", .Act(.OpenTag(tag.clone())))
+                row("copy", "copy", "Copy tag", "", .Act(.Copy("#$tag")))
+            ]
+            .Picture(target) => [row("open", "maximize-2", "Open picture", "", .Act(.OpenPicture(target.clone())))]
+            .Title | .Text => [
+                row("cut", "scissors", if picked { "Cut" } else { "Cut line" }, "⌘X", command('x'))
+                row("copy", "copy", if picked { "Copy" } else { "Copy line" }, "⌘C", command('c'))
+                row("paste", "clipboard-paste", "Paste", "⌘V", .Act(.Paste))
+                Item.Rule
+                row("bold", "bold", "Bold", "⌘B", command('b'))
+                row("italic", "italic", "Italic", "⌘I", command('i'))
+                row("link", "link", "Link", "⌘K", command('k'))
+                row("todo", "square-check", "To-do", "⌘L", command('l'))
+                row("heading", "heading", "Heading", "", .Tool(3))
+                Item.Rule
+                row("all", "square-dashed", "Select all", "⌘A", command('a'))
+            ]
         }
-        .Tabs => look.menu(mut v, "menu", up, m.at, s.tabs.len(), 0, .CloseMenu, .None) { mut v =>
-            for i in 0..s.tabs.len() { look.menu_row(mut v, "tab$i", up, if i == s.at { "check" } else { icon_of(s.tabs[i].page) }, s.title(s.tabs[i].page), "", .PickTab(i)) }
+        .Box(line) => {
+            let all: Vec<Item> = []
+            for k in edit.kinds() { all.push(row(k.name, k.icon, k.name, if k.letter == " " { "" } else { "[${k.letter}]" }, .SetBox(line, k.letter.clone()))) }
+            all
+        }
+        .Tabs => {
+            let all: Vec<Item> = []
+            for i in 0..s.tabs.len() { all.push(row("tab$i", if i == s.at { "check" } else { icon_of(s.tabs[i].page) }, s.title(s.tabs[i].page), "", .PickTab(i))) }
+            all
+        }
+    }
+}
+
+/// The name of an entry of the website is its address, so it changes in the entry's own form.
+fn renames(path: str) -> bool { !path.starts_with("site/") }
+
+fn context_menu(s: State, m: Menu, p: look.Palette, mut v: ui.View<Msg>) {
+    let up = look.on_raised(p)
+    let all = s.items(m.of)
+    if all.is_empty() { return }
+    let rules = all.filter { x => x is .Rule }.len()
+    look.menu(mut v, "menu", up, m.at, all.len() - rules, rules, .CloseMenu, .None) { mut v =>
+        for i in 0..all.len() {
+            match all[i] {
+                .Row { key, icon, label, keys, msg, danger } => look.menu_row(mut v, key, up, icon, label, keys, msg.clone(), danger)
+                .Rule => look.menu_rule(mut v, "rule$i", up)
+            }
         }
     }
 }

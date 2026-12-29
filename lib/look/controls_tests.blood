@@ -70,3 +70,11 @@ test "a narrow modal preserves its gutters and Escape closes it" {
     w.input_with(mut s, .Key { key: .Escape }, draw_sample, handle_sample)
     assert !s.open
 }
+
+test "shortcuts name the keys a keyboard has" {
+    let mac = look.dark()
+    let other = look.Palette { ctrl: true, ..look.dark() }
+    assert look.keys(mac, "⇧⌘P") == "⇧⌘P"
+    assert look.keys(other, "⇧⌘P") == "Ctrl+Shift+P" && look.keys(other, "⌥⌘←") == "Ctrl+Alt+←"
+    assert look.keys(other, "⌘↵  New tab") == "Ctrl+↵  New tab" && look.keys(other, "↵  Open") == "↵  Open"
+}

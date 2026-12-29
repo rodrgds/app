@@ -38,6 +38,8 @@ pub struct Palette {
     pub purple: ui.Color
     /// On a phone, where the modal on screen is.
     pub sheet: Sheet = Sheet {}
+    /// The keyboard has Ctrl where a Mac has Command.
+    pub ctrl: bool = false
 }
 
 pub fn dark() -> look.Palette {

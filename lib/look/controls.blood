@@ -113,9 +113,15 @@ pub fn chip<M>(mut v: ui.View<M>, key: str, p: Palette, label: str, tint: Option
     }
 }
 
+/// Shortcuts are written the way a Mac shows them, and turned into words for other keyboards.
+pub fn keys(p: Palette, mac: str) -> str {
+    if !p.ctrl { return mac.clone() }
+    mac.replace("⇧⌘", "Ctrl+Shift+").replace("⌥⌘", "Ctrl+Alt+").replace("⌘", "Ctrl+").replace("⇧", "Shift+")
+}
+
 pub fn shortcut<M>(mut v: ui.View<M>, key: str, p: Palette, keys: str) {
     let st = v.style(ui.Style { color: .Some(p.muted), font: ui.Font.sized(12.0, ui.FACE_REGULAR) })
-    v.text(key, keys, st)
+    v.text(key, look.keys(p, keys), st)
 }
 
 pub fn divider<M>(mut v: ui.View<M>, key: str, p: Palette) {

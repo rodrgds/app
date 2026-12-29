@@ -114,9 +114,9 @@ pub fn on(mut s: State, store: tasks.Store, today: str, move msg: Msg, mut out: 
         .Clear => clear(mut s, store, today, mut out)
         .Command(command) => command_task(mut s, store, today, command, mut out)
         .Drag(i, ev) => drag_task(mut s, store, today, i, ev, mut out)
-        .Open(root, id) => open_detail(mut s, store, root, id, mut out)
+        .Open(root, id) => { s.more = ""; open_detail(mut s, store, root, id, mut out) }
         .Edit(edit) => edit_task(mut s, store, today, edit, mut out)
-        .Date(date) => change_date(mut s, store, today, date, mut out)
+        .Date(date) => { s.more = ""; change_date(mut s, store, today, date, mut out) }
         .Add(root, modal, due) => {
             let project = if s.page is .Project(name) { name.clone() } else { "" }
             let q = Quick { root, modal, due: due.clone(), project }
@@ -146,7 +146,7 @@ pub fn on(mut s: State, store: tasks.Store, today: str, move msg: Msg, mut out: 
         }
         .Scroll(offset) => s.offset = offset
         .Link(path) => out.push(.OpenNote(path.clone()))
-        .Toggle(id) => toggle(mut s, store, today, id, mut out)
+        .Toggle(id) => { s.more = ""; toggle(mut s, store, today, id, mut out) }
         .Settle(token) => {
             let i = s.pending.find_index { x => x.token == token } ?? return
             if s.pending[i].settled { return }

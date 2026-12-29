@@ -27,6 +27,7 @@ pub fn open_surface(width: f32, height: f32, reduced: bool) -> u64 {
         model.watching = true
         model.focused = true
         model.dark = value(3) != "light"
+        model.ctrl = value(12) == "ctrl"
         model.side.collapsed = width < ROOMY
         model.side.buttons = 0.0
         insets(mut model)
@@ -71,6 +72,7 @@ fn update_browser(mut m: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cm
         if msg is .Form(.Image(key, source)) && source is .Paste | .Pick { PageHost.choose(key, false, source is .Paste); return move cmds }
         if msg is .Site(.Edit(.Form(.Image(key, source)))) && source is .Paste | .Pick { PageHost.choose(key, true, source is .Paste); return move cmds }
     }
+    if msg is .Act(.Paste) { on(mut m, .CloseMenu, mut cmds); PageHost.paste(); return move cmds }
     if msg is .Keep(mine) && m.current() is .Some(i) {
         let _ = PageHost.queue(if mine { 5 } else { 6 }, m.notes[i].path, "")
     }

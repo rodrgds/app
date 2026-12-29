@@ -24,6 +24,22 @@ pub fn suggest(mut s: State, index: vault.Index, kind: u8, text: str, x: f32, y:
     if s.rows.is_empty() { dismiss(mut s) }
 }
 
+/// One thing to pick from a list the app has already narrowed down.
+pub struct Offer { pub id: u64, pub title: str, pub icon: str, pub detail: str }
+
+/// Suggest these, in this order. Picking one gives its `id` back.
+pub fn offers(mut s: State, move list: Vec<Offer>) {
+    if list.is_empty() { dismiss(mut s); return }
+    set_headings(mut s, "", [])
+    s.mode = .Suggest
+    s.kind = '/'
+    s.pinned = false
+    s.selected = 0
+    s.pick = 0
+    s.slid = 0.0
+    s.rows = list.map { o => Row { title: o.title.clone(), detail: o.detail.clone(), icon: o.icon.clone(), command: o.id } }
+}
+
 /// The editor's viewport can change while the software keyboard opens.
 pub fn position(mut s: State, caret: ui.Rect, area: ui.Rect) {
     s.x = caret.x

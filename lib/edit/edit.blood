@@ -98,10 +98,12 @@ pub enum Action {
     OpenPicture(str)
     /// A checkbox asks what it should say.
     ChooseBox { line: u64, at: look.Spot }
+    /// A right click on the text, or on what is `under` it.
+    Context { under: edit.Under, picked: bool, at: look.Spot }
     /// The title was clicked, to give the note another name.
     Title
     Changed
-    /// Text after `[[` or `#` before the caret, for suggestions. `.None` closes them.
+    /// Text after `[[`, `#` or `/` before the caret, for suggestions. `.None` closes them.
     Suggest(Option<edit.Query>)
 }
 
@@ -590,6 +592,7 @@ fn State.query(mut s: edit.State) -> Option<edit.Query> {
     let n = s.caret.col
     let state = s.doc.lines[line].state
     if state is .Fence { .. } | .Frontmatter { return .None }
+    if slash_at(t, n) is .Some(from) && s.takes_commands(line) { return .Some(edit.Query { kind: '/', text: t[from..n].clone(), from: edit.Pos { line, col: from } }) }
     let i = n
     while i > 0 && t.byte(i - 1) != ']' && t.byte(i - 1) != '[' { i -= 1 }
     let link = i >= 2 && t.byte(i - 1) == '[' && t.byte(i - 2) == '['
@@ -641,7 +644,7 @@ pub fn on(mut s: edit.State, move msg: edit.Msg, mut out: Vec<edit.Action>) need
         .Hover(g, link) => { s.suggesting = check; s.hovered = g; s.pointed = link; return }
         .Right { x, y, at } => {
             s.suggesting = check
-            if s.box_at(x, y) is .Some(line) { out.push(.ChooseBox { line, at }) }
+            s.context(x, y, at, mut out)
             return
         }
         .Middle { x, y } => {
@@ -662,7 +665,7 @@ pub fn on(mut s: edit.State, move msg: edit.Msg, mut out: Vec<edit.Action>) need
                     return
                 }
                 .Layout => { s.flip_gallery(line); moved = false }
-                .Insert | .Add => { s.add_tile(line, action == .Insert); check = true }
+                .Add => { s.add_tile(line); check = true }
             }
         }
         .Cancel => { s.drag = .None; return }
@@ -758,7 +761,7 @@ pub fn on(mut s: edit.State, move msg: edit.Msg, mut out: Vec<edit.Action>) need
         }
         .Text(t) => {
             s.composing = ""
-            check = check || t.contains("[") || t.contains("#")
+            check = check || t.contains("[") || t.contains("#") || t.contains("/")
             s.type_text(t)
             if t == " " { s.doc.seal() }
         }

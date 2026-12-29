@@ -367,7 +367,6 @@ pub fn draw<M: std.Clone + std.Storable>(s: edit.State, p: look.Palette, mut v: 
                 top += o.h
                 line += 1
             }
-            s.insert_tool(p, mut v)
         }
     }
     let left = s.left

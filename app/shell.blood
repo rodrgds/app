@@ -44,6 +44,9 @@ pub enum Msg {
     LetGo
     DragTab(u64, ui.DragEvent)
     OpenMenu(Subject, look.Spot)
+    /// What the editor asks for, picked from its menu.
+    Act(edit.Action)
+    Create(str)
     CloseMenu
     Autosave(u64)
     Blink
@@ -183,15 +186,19 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
     // Doing something else keeps the name typed so far.
     if s.naming is .Some(n) && n.here && (msg is .Edit(.Down { .. }) || msg is .PickTab(_) || msg is .Side(_) || msg is .Run(_)) { handle(mut s, .Rename, mut cmds) }
     if msg is .Edit(.Down { .. }) || msg is .PickTab(_) || msg is .CloseTab(_) || msg is .Side(_) || msg is .Run(_) || msg is .AddTask { s.leave_form(mut cmds) }
+    let menu = s.menu is .Some
     // Whatever is picked from a menu closes it. Clocks, saves and letting go of the button don't.
-    if s.menu is .Some && !(msg is .Edit(.Up | .Cancel | .Blur | .Hover(_, _)) || msg is .Blink | .Look | .Autosave(_) | .Settle | .Keep(_) | .Peek | .LetGo) { s.menu = .None }
+    if s.menu is .Some && !(msg is .Edit(.Up | .Cancel | .Blur | .Hover(_, _)) || msg is .Days(.Point(_, _) | .Leave) || msg is .Blink | .Look | .Autosave(_) | .Settle | .Keep(_) | .Peek | .LetGo) { s.menu = .None }
     let picked = msg is .PickTab(_) | .Run(.NewTab)
+    let closing = s.menu is .None && menu
     let naming = s.naming is .Some
     let seeking = s.seek is .Some
     let capturing = s.capturing()
     let covered = s.cover()
     handle(mut s, move msg, mut cmds)
     s.leave_preview()
+    // The note goes on where the menu came from.
+    if closing && s.current() is .Some && s.viewer is .None { s.refocus = true }
     // The list of tabs has done its work.
     if picked && s.hand.panel is .Tabs { s.leave_sheet() }
     s.meet_sheet()
@@ -267,6 +274,7 @@ fn handle(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
             grid.on(mut s.grid, move m, mut out)
             for a in out { s.on_grid(a, mut cmds) }
         }
+        .Days(.Menu(x, y, at)) => if s.days.day_at(x, y) is .Some(d) { s.menu = .Some(Menu { of: .Note("daily/$d.md"), at }) }
         .Days(m) => if s.days.on(move m) is .Some(d) { s.open_or_create("daily/$d.md") }
         .Quarters(m) => {
             let out: Vec<year.QuarterAction> = []
@@ -301,6 +309,7 @@ fn handle(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
                         provide { look.Metrics.Host(s.host) } { s.notes[i].e.reveal() }
                         changed(mut s, mut cmds)
                     }
+                    .Pick(command) => if s.current() is .Some(i) { s.slash(i, command, mut cmds) }
                     .Close => {}
                 }
             }
@@ -338,6 +347,8 @@ fn handle(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
         }
         .OpenMenu(of, at) => s.menu = .Some(Menu { of, at })
         .CloseMenu => {}
+        .Act(a) => if s.current() is .Some(i) { editor(mut s, i, a, mut cmds) } else if a is .Copy(text) { let _ = ui.engine.host_clipboard_write(s.host, text) }
+        .Create(path) => s.open_or_create(path)
         .Autosave(n) => if n == s.edits { let _ = s.save_all(); s.fit() }
         .Blink => if s.blink_ticks < BLINK_TICKS && s.current() is .Some(i) {
             s.blink_ticks += 1
@@ -380,6 +391,7 @@ fn editor(mut s: State, i: u64, a: edit.Action, mut cmds: ui.Cmds<Msg>)
         }
         .Changed => changed(mut s, mut cmds)
         .ChooseBox { line, at } => s.menu = .Some(Menu { of: .Box(line), at })
+        .Context { under, picked, at } => s.menu = .Some(Menu { of: if under is .Title { .Note(s.notes[i].path.clone()) } else { .Text { under: under.clone(), picked } }, at })
         .OpenLink { target, new_tab } => s.follow(target, new_tab)
         .OpenUrl(url) => browse(mut s, url)
         .Title => run(mut s, .Rename)
@@ -391,10 +403,14 @@ fn editor(mut s: State, i: u64, a: edit.Action, mut cmds: ui.Cmds<Msg>)
 }
 
 /// Paste a picture into the text: into the site's assets for a site note, else into attachments.
-fn paste_picture(mut s: State, i: u64, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, ui.WindowHost, Chooser } {
+fn paste_picture(mut s: State, i: u64, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, ui.WindowHost, Chooser } { insert_picture(mut s, i, true, mut cmds) }
+
+/// The browser asks for a file itself when there is nothing to paste.
+fn insert_picture(mut s: State, i: u64, paste: bool, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, ui.WindowHost, Chooser } {
     let path = s.notes[i].path.clone()
-    if site.kind(path) is .Some { let _ = s.do_site(.PickPicture { path, key: "", source: .Paste }, mut cmds); return }
-    let from = Chooser.pasted() ?? return
+    let pasted = paste || std.os.target() is .Wasm
+    if site.kind(path) is .Some { let _ = s.do_site(.PickPicture { path, key: "", source: if pasted { .Paste } else { .Pick } }, mut cmds); return }
+    let from = (if pasted { Chooser.pasted() } else { Chooser.picture() }) ?? return
     let name = s.bring(from, "attachments") ?? return
     if s.find_note(path) is .Some(i) { s.notes[i].e.insert("![[$name]]"); changed(mut s, mut cmds); s.fit() }
 }
@@ -420,6 +436,7 @@ fn sidebar(mut s: State, a: side.Action, mut cmds: ui.Cmds<Msg>) needs { std.sys
         .OpenDaily(d) => s.open_or_create("daily/$d.md")
         .OpenQuarter(d) => s.open_or_create("quarters/${d.year}-Q${(d.month - 1) / 3 + 1}.md")
         .Focus(id) => cmds.focus(id)
+        .Menu(path, at) => s.menu = .Some(Menu { of: if path.contains("/") { .Note(path.clone()) } else { .Place(path.clone()) }, at })
     }
 }
 

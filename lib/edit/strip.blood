@@ -64,7 +64,7 @@ fn State.open_tile(s: edit.State, line: u64, mut out: Vec<edit.Action>) {
 }
 
 @derive(Copy, Eq)
-pub enum GalleryCommand { Layout, Add, Insert, Previous, Next }
+pub enum GalleryCommand { Layout, Add, Previous, Next }
 
 /// Replace only the marker. In particular keep indentation, spacing, the
 /// optional label and its punctuation, and the original line ending.
@@ -81,19 +81,13 @@ fn State.flip_gallery(mut s: edit.State, first: u64) {
     s.doc.seal()
 }
 
-fn State.add_tile(mut s: edit.State, line: u64, fresh: bool) {
-    let at = line
-    if fresh {
-        if !s.doc.lines[line].text.is_empty() || line < s.body { return }
-    } else {
-        let .Some(g) = s.gallery_at(line) else { return }
-        at = g.1
-    }
+fn State.add_tile(mut s: edit.State, line: u64) {
+    let .Some(g) = s.gallery_at(line) else { return }
+    let at = g.1
     let start = edit.Pos { line: at, col: s.doc.lines[at].text.len() }
     let eol = if s.doc.eol == .CrLf { "\r\n" } else { "\n" }
-    let prefix = if fresh { "> [!gallery]" } else { "" }
     s.doc.seal()
-    s.caret = s.doc.replace(start, start, "$prefix$eol> ![[]]", s.caret)
+    s.caret = s.doc.replace(start, start, "$eol> ![[]]", s.caret)
     s.caret.col -= 2
     s.anchor = s.caret
     s.focused = true

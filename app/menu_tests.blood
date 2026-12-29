@@ -1,0 +1,69 @@
+namespace app
+
+fn labels(s: State) -> str {
+    let out = ""
+    if s.menu is .Some(m) {
+        for x in s.items(m.of) { if x is .Row { label, .. } { if !out.is_empty() { out.push(", ") }; out.push(label) } else { out.push(" |") } }
+    }
+    out
+}
+
+test "a right click offers what fits the thing under it" {
+    provide { std.sys.Host, ui.WindowHost, Chooser.Nothing } {
+        let t = std.r#test.TempDir.with_prefix("rgo-app")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let r = rig(fixture(t.path())?)
+        let at = look.Spot { x: 300.0, y: 200.0 }
+        for (of, want) in [
+            (Subject.Place("notes"), "Open, Open in new tab")
+            (.Note("daily/2031-02-03.md"), "Write this day")
+            (.Note("notes/Gone.md"), "")
+            (.Note("notes/B.md"), "Open, Open in new tab, Copy link, Rename |, Move to trash")
+            (.Text { under: .Url("https://example.com"), picked: false }, "Open link, Copy address")
+            (.Text { under: .Link("B"), picked: false }, "Open, Open in new tab, Copy link")
+            (.Text { under: .Text, picked: true }, "Cut, Copy, Paste |, Bold, Italic, Link, To-do, Heading |, Select all")
+        ] {
+            r.s.menu = .Some(Menu { of: of.clone(), at })
+            assert labels(r.s) == want
+        }
+        let cmds = ui.Cmds.new<Msg>()
+        on(mut r.s, .OpenPath("notes/B.md"), mut cmds)
+        // The open note has nothing to open, and its title is where it gets another name.
+        on(mut r.s, .OpenMenu(.Note("notes/B.md"), at), mut cmds)
+        assert labels(r.s) == "Copy link, Rename |, Move to trash"
+        on(mut r.s, .Act(.OpenLink { target: "Fresh", new_tab: true }), mut cmds)
+        assert r.s.menu.is_none() && r.s.tabs.len() == 2 && r.s.tabs[r.s.at].page == Page.Note("notes/Fresh.md")
+        // The pointer leaves the calendar for the menu that opened over it.
+        on(mut r.s, .OpenMenu(.Note("daily/2031-02-03.md"), at), mut cmds)
+        on(mut r.s, .Days(.Leave), mut cmds)
+        assert labels(r.s) == "Write this day"
+        on(mut r.s, .Create("daily/2031-02-03.md"), mut cmds)
+        assert vault.lookup(r.s.index, "daily/2031-02-03.md") is .Some
+    }
+}
+
+test "a slash command is picked like a suggestion, and a link goes on to ask which note" {
+    provide { std.sys.Host, ui.WindowHost, Chooser.Nothing } {
+        let t = std.r#test.TempDir.with_prefix("rgo-app")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let r = rig(fixture(t.path())?)
+        key(mut r, 'n')
+        provide { look.Metrics.Fixed } { r.s.notes[0].e.settle(600.0, 600.0) }
+        send(mut r, .Commit { text: "/" })
+        assert r.s.find.mode is .Suggest
+        send(mut r, .Commit { text: "todo" })
+        send(mut r, .Key { key: .Enter })
+        assert r.s.find.mode is .Closed
+        send(mut r, .Commit { text: "/link" })
+        send(mut r, .Key { key: .Enter })
+        assert r.s.find.mode is .Suggest
+        send(mut r, .Commit { text: "B" })
+        send(mut r, .Key { key: .Enter })
+        send(mut r, .Commit { text: " /tod" })
+        send(mut r, .Key { key: .Down })
+        send(mut r, .Key { key: .Enter })
+        assert r.s.notes[0].e.doc.text() == "- [ ] [[B]] [[${r.s.side.calendar.today}]]"
+        send(mut r, .Commit { text: " and/or" })
+        assert r.s.find.mode is .Closed
+    }
+}

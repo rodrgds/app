@@ -105,6 +105,12 @@ priv fn names() -> Vec<str> {
         "trophy"
         "trending-up"
         "trending-down"
+        "scissors"
+        "clipboard-paste"
+        "square-dashed"
+        "sunrise"
+        "calendar-arrow-up"
+        "calendar-x"
     ]
 }
 

@@ -354,7 +354,7 @@ pub fn draw<M: std.Clone + std.Storable>(s: State, store: tasks.Store, today: st
             }
             if !s.pending.is_empty() { toast(mut v, s, p) }
             let up = look.on_raised(p)
-            if s.more != "" { more_actions(mut v, s, up) }
+            if s.more != "" { more_actions(root, mut v, s, store, up) }
             if s.menu != .None { page_menu(mut v, s, up) }
             if s.picker is .Some(pick) {
                 date_picker(mut v, pick, today, s.inset_y, up)

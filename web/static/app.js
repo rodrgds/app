@@ -61,7 +61,9 @@ async function choose(p,n,site,paste) {
     const picker=document.createElement("input");
     picker.type="file";
     picker.accept="image/*";
-    picker.onchange=()=>importPhoto(picker.files[0],key,target,sourcePage);
+    host.picking=true;
+    picker.oncancel=()=>{ host.picking=false; };
+    picker.onchange=()=>{ host.picking=false; importPhoto(picker.files[0],key,target,sourcePage); };
     picker.click();
     return;
   }
@@ -72,6 +74,23 @@ async function choose(p,n,site,paste) {
     }
   } catch { /* Clipboard permissions vary by browser. */ }
   document.querySelector("output").textContent="Can’t read a picture. Choose a file instead.";
+}
+const mac = /Mac|iP/.test(navigator.platform);
+// Paste from a menu. Only the page can read the clipboard, and some browsers don't let it.
+async function paste() {
+  try {
+    if (navigator.clipboard.read) for (const item of await navigator.clipboard.read()) {
+      const type=item.types.find(t=>t.startsWith("image/"));
+      if (type && !item.types.includes("text/plain")) return importPhoto(await item.getType(type));
+    }
+    host.clipboard=await navigator.clipboard.readText();
+  } catch { hint((mac ? "⌘V" : "Ctrl+V")+" pastes here"); return; }
+  if (host.clipboard) send(EV.key,1,118);
+}
+function hint(text) {
+  const output=document.querySelector("output");
+  output.textContent=text;
+  setTimeout(()=>{ if (output.textContent===text) output.textContent=""; },4000);
 }
 function measure(_,p,n,size,face,positions,count,out) {
   font(face,size);
@@ -265,7 +284,7 @@ function cover(on) {
 }
 function status(p,n,dark,typing,more,blocked,unsaved,covered) {
   if (covered!==!!watcher) cover(covered);
-  host.more = more; host.typing = typing; host.blocked = blocked; host.unsaved = unsaved;
+  host.covered = covered; host.more = more; host.typing = typing; host.blocked = blocked; host.unsaved = unsaved;
   if (unsaved) saving ||= setTimeout(save,SAVE_MS);
   const next = read(p,n);
   if (page !== next) {
@@ -279,6 +298,36 @@ function status(p,n,dark,typing,more,blocked,unsaved,covered) {
     document.documentElement.classList.toggle("light",!dark);
     theme.content = dark ? "#100f0f" : "#fffcf0";
   }
+}
+// A new version downloads in the background. The page moves to it by reloading, which keeps the tabs,
+// the places in them and unsent edits. It waits until the window is hidden or nobody has touched it for
+// a while, and never closes anything that is open over the page.
+const LOOK_MS = 5*60e3, QUIET_MS = 30e3;
+async function updates() {
+  if (!("serviceWorker" in navigator)) return;
+  const workers=navigator.serviceWorker;
+  let started=!!workers.controller, waiting=0, used=-Infinity, looked=performance.now();
+  function move_on() {
+    const busy=host.unsaved || host.blocked || host.covered || host.picking || !document.body.dataset.ready;
+    if (!busy && (document.hidden || performance.now()-used>QUIET_MS)) { clearInterval(waiting); location.reload(); }
+  }
+  for (const kind of ["pointerdown","keydown","wheel","input"]) addEventListener(kind,()=>{ used=performance.now(); },{capture:true,passive:true});
+  workers.addEventListener("controllerchange",()=>{
+    // The first worker brings nothing new.
+    if (!started) { started=true; return; }
+    waiting ||= setInterval(move_on,1000);
+    move_on();
+  });
+  const registration=await workers.register("/sw.js",{updateViaCache:"none"});
+  function look() {
+    if (document.hidden || !navigator.onLine || performance.now()-looked<LOOK_MS/5) return;
+    looked=performance.now();
+    registration.update().catch(()=>{});
+  }
+  setInterval(look,LOOK_MS);
+  document.addEventListener("visibilitychange",()=>{ look(); if (waiting) move_on(); });
+  addEventListener("focus",look);
+  addEventListener("online",look);
 }
 // Every draft gets a short-lived URL at an opaque origin. The frame may
 // request only image IDs in the site's own media manifest.
@@ -408,9 +457,10 @@ async function main() {
     rgo_now:()=>BigInt(Math.floor(performance.now()*1e6)),
     rgo_take:(p,n)=>take(vault,p,n),
     rgo_info:(p,n,k)=>vault.info(read(p,n),k),
-    rgo_field:(k,p,n)=>write(p,n,k>=5 && k<=7 ? host.picked?.[k-5] || "" : k===8 ? host.at : k===9 ? location.search : k===11 ? sessionStorage.getItem("session") ?? localStorage.getItem("session") ?? "" : k===4 ? host.text : k===2 ? current() : k===3 ? color() : vault.field(k)),
+    rgo_field:(k,p,n)=>write(p,n,k>=5 && k<=7 ? host.picked?.[k-5] || "" : k===8 ? host.at : k===9 ? location.search : k===11 ? sessionStorage.getItem("session") ?? localStorage.getItem("session") ?? "" : k===12 ? (mac ? "" : "ctrl") : k===4 ? host.text : k===2 ? current() : k===3 ? color() : vault.field(k)),
     rgo_queue:(op,p,n,q,m)=>vault.enqueue(op,read(p,n),read(q,m)),
     rgo_link:(p,n)=>{ const url=read(p,n); if(!/^(https?:\/\/|mailto:)/.test(url)) return false; window.open(url,"_blank","noopener,noreferrer"); return true; },
+    rgo_paste:()=>{ paste(); },
     rgo_status:status,
     blood_ui_field_offsets:measure,
     blood_ui_clipboard_write:(_,p,n)=>{ host.clipboard=read(p,n); navigator.clipboard?.writeText(host.clipboard).catch(()=>{}); return 1n; },
@@ -459,7 +509,7 @@ async function main() {
   addEventListener("blur",save);
   addEventListener("pagehide",()=>send(100));
   document.addEventListener("visibilitychange",()=>{ if (document.hidden) send(100); });
-  if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js",{updateViaCache:"none"});
+  updates().catch(console.error);
 }
 main().catch(error=>{
   document.querySelector("output").textContent="Couldn’t open notes. Check your connection and reload.";

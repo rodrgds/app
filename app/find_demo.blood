@@ -91,7 +91,7 @@ priv fn update(mut d: Demo, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                     .Run(i) => d.notice = d.commands[i].title.clone()
                     .Create(name) => d.notice = "Create $name (preview only)"
                     .Accept(text) => d.notice = text.clone()
-                    .Close => {}
+                    .Pick(_) | .Close => {}
                 }
             }
         }

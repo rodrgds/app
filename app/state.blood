@@ -129,6 +129,8 @@ pub struct State {
     pub hand: Hand = Hand {}
     /// The system asks for less motion.
     pub reduced: bool = false
+    /// Shortcuts are held with Ctrl here, not Command.
+    pub ctrl: bool = false
 }
 
 pub const BAR: f32 = 38.0
@@ -136,7 +138,7 @@ pub const BAR: f32 = 38.0
 pub const MIN_HEIGHT: f32 = 700.0
 const SAVE_MS: i64 = 500
 
-pub fn State.palette(s: State) -> look.Palette { look.Palette { sheet: s.sheet(), ..if s.dark { look.dark() } else { look.light() } } }
+pub fn State.palette(s: State) -> look.Palette { look.Palette { sheet: s.sheet(), ctrl: s.ctrl, ..if s.dark { look.dark() } else { look.light() } } }
 
 /// The room right of the sidebar.
 fn State.room(s: State) -> f32 { if s.side.collapsed || s.phone() { s.w } else { s.w - s.side.width } }

@@ -102,7 +102,7 @@ pub fn Days.draw<M: std.Clone + std.Storable>(s: Days, p: look.Palette, mut v: u
             match ev.kind {
                 .Move => .Send(.Point(ev.x, ev.y))
                 .Leave => .Send(.Leave)
-                .Down { button, .. } => if button is .Left { .Send(.Click(ev.x, ev.y)) } else { .Pass }
+                .Down { button, .. } => if button is .Left { .Send(.Click(ev.x, ev.y)) } else if button is .Right { .Send(.Menu(ev.x, ev.y, look.spot(ev))) } else { .Pass }
                 .Wheel { dy, .. } => .Send(.Wheel(-dy))
                 _ => .Pass
             }

@@ -21,6 +21,7 @@ priv fn place(s: State, item: Place, i: u64, last: u64, p: look.Palette, mut v: 
         v.text("label", item.label, v.style(text_style(p.text, if p.sheet.on { 16.0 } else { look.UI_PT }, if active { ui.FACE_MEDIUM } else { ui.FACE_REGULAR })))
     }
     v.on_click(.Open(item.id.clone()))
+    v.on_input_masked(ui.InputMask.of(.Down)) { move ev => if ev.kind is .Down { button: .Right, .. } { .Send(.Menu(item.id.clone(), look.spot(ev))) } else { .Pass } }
     v.describe(if active { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, item.label)
     if i > 0 { v.on_key(.Up, ui.Mods {}, .Focus(list.index(i - 1))) }
     if i < last { v.on_key(.Down, ui.Mods {}, .Focus(list.index(i + 1))) }

@@ -1,7 +1,7 @@
 namespace board
 
 @derive(Copy)
-pub enum Command { Today, Unschedule, Inbox, Delete }
+pub enum Command { Today, Tomorrow, NextWeek, Unschedule, Priority(u64), Inbox, Delete }
 
 priv fn delete_task(mut s: State, store: tasks.Store, today: str, id: str, mut out: Vec<Action>) {
     if (s.pending.any { x => x.id == id }) { return }
@@ -51,21 +51,52 @@ priv fn command_task(mut s: State, store: tasks.Store, today: str, command: Comm
     if id == "" { return }
     let patch = match command {
         .Today => tasks.Patch { due: .Some(today.clone()) }
+        .Tomorrow => tasks.Patch { due: .Some(tasks.natural_date("tomorrow", today)) }
+        // Monday, as Todoist has it.
+        .NextWeek => tasks.Patch { due: .Some(tasks.natural_date("next monday", today)) }
         .Unschedule => tasks.Patch { due: .Some("") }
+        .Priority(n) => tasks.Patch { priority: .Some("P$n") }
         .Inbox => tasks.Patch { project: .Some("") }
         .Delete => { delete_task(mut s, store, today, id, mut out); return }
     }
     out.push(.Change(.Edit(id, move patch)))
 }
 
-priv fn more_actions(mut v: ui.View<Msg>, s: State, p: look.Palette) {
+priv fn more_actions(root: ui.Id, mut v: ui.View<Msg>, s: State, store: tasks.Store, p: look.Palette) {
+    let i = store.tasks.find_index { t => t.id == s.more } ?? return
+    let t = store.tasks[i]
     let at = look.Spot { x: s.more_at.x - s.inset_x, y: s.more_at.y - s.inset_y }
-    look.menu(mut v, "more", p, at, 4, 1, .Dismiss, .Some(ui.Size { w: v.width() - s.inset_x, h: v.height() - s.inset_y })) { mut v =>
-        look.menu_row(mut v, "today", p, "calendar", "Schedule for today", "T", .Command(.Today))
-        look.menu_row(mut v, "clear", p, "x", "Remove date", "", .Command(.Unschedule))
+    look.menu(mut v, "more", p, at, 10, 3, .Dismiss, .Some(ui.Size { w: v.width() - s.inset_x, h: v.height() - s.inset_y })) { mut v =>
+        look.menu_row(mut v, "edit", p, "pencil", "Edit", "E", .Open(root, t.id.clone()))
+        look.menu_row(mut v, "done", p, if t.completed { "undo-2" } else { "circle-check" }, if t.completed { "Not done yet" } else { "Complete" }, "X", .Toggle(t.id.clone()))
+        look.menu_rule(mut v, "dates", p)
+        look.menu_row(mut v, "today", p, "calendar", "Today", "T", .Command(.Today))
+        look.menu_row(mut v, "tomorrow", p, "sunrise", "Tomorrow", "", .Command(.Tomorrow))
+        look.menu_row(mut v, "week", p, "calendar-arrow-up", "Next Monday", "", .Command(.NextWeek))
+        look.menu_row(mut v, "pick", p, "calendar-days", "Pick a date…", "S", .Date(.Schedule(root, t.id.clone())))
+        look.menu_row(mut v, "clear", p, "calendar-x", "No date", "", .Command(.Unschedule))
+        look.menu_rule(mut v, "facts", p)
+        priorities(mut v, t.priority, p)
         look.menu_row(mut v, "inbox", p, "inbox", "Move to Inbox", "", .Command(.Inbox))
         look.menu_rule(mut v, "rule", p)
         look.menu_row(mut v, "delete", p, "trash-2", "Delete task", "⌫", .Command(.Delete), true)
+    }
+}
+
+/// The four priorities as flags on one row of the menu.
+priv fn priorities(mut v: ui.View<Msg>, current: str, p: look.Palette) {
+    let height = if p.sheet.on { look.TOUCH } else { look.MENU_ROW }
+    v.row("priority", ui.Box { h: .Fixed(height), align: .Center, gap: 2.0 }) { mut v =>
+        for n in 1..5 {
+            let on = current == "P$n"
+            let st = v.style(ui.Style { bg: .Some(if on { p.active } else { ui.Color.clear() }), hover_bg: .Some(p.active), radius: look.RADIUS })
+            v.row_ix(n, ui.Box { w: .Fill, h: .Fixed(height - 4.0), align: .Center, justify: .Center, gap: 5.0, style: st }) { mut v =>
+                look.icon(mut v, "flag", "flag", 14.0, look.priority_color(p, "P$n"))
+                v.text("name", "P$n", v.style(font(if on { p.text } else { p.side_muted }, 13.0)))
+            }
+            v.on_click(.Command(.Priority(n)))
+            v.describe_click_label("Priority $n")
+        }
     }
 }
 

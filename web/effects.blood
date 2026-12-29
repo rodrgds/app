@@ -2,6 +2,8 @@ namespace app
 
 shareable extern service PageHost {
     fn choose(key: [u8], site: bool, paste: bool) = "rgo_choose"
+    /// Read the clipboard, then press Cmd+V.
+    fn paste() = "rgo_paste"
     fn inset(n: u32) -> f32 = "rgo_inset"
     fn session(text: [u8]) = "rgo_session"
     fn draft(body: [u8]) = "rgo_draft"

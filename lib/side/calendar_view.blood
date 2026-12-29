@@ -85,8 +85,9 @@ priv fn day_cell(c: Calendar, date: std.time.Date, col: u64, grid: ui.Id, p: loo
     }
     v.on_click(.Daily(date))
     v.describe_click_label(std.time.format_date(date))
-    v.on_input_masked(ui.InputMask.of(.Key)) { move ev =>
+    v.on_input_masked(ui.InputMask.of(.Key).with(.Down)) { move ev =>
         match ev.kind {
+            .Down { button: .Right, .. } => .Send(.Menu("daily/$date.md", look.spot(ev)))
             .Key { key, .. } if ev.mods == ui.Mods {} => {
                 let step: i64 = match key { .Left => -1, .Right => 1, .Up => -7, .Down => 7, _ => 0 }
                 if step == 0 { .Pass } else { .Send(.FocusDay(grid, std.time.add_days(date, step))) }

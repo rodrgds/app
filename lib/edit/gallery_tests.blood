@@ -57,13 +57,11 @@ test "the gallery switch changes only its marker and undoes as one edit" {
     }
 }
 
-test "inserting and extending a gallery asks for images and preserves surrounding lines" {
+test "extending a gallery asks for images and preserves surrounding lines" {
     provide { look.Metrics.Fixed } {
-        let s = at("top\r\n\r\ntail", 1, 0)
+        let s = at("top\r\n> [!gallery]\r\n> ![[]]\r\ntail", 2, 5)
         let out: Vec<edit.Action> = []
-        edit.on(mut s, .Gallery(1, .Insert), mut out)
-        assert s.doc.text() == "top\r\n> [!gallery]\r\n> ![[]]\r\ntail"
-        let .Some(q) = s.query() else { assert false; return }
+        let .Some(q) = s.ask() else { assert false; return }
         assert q.kind == 'P'
         edit.on(mut s, .Focus, mut out)
         edit.on(mut s, .Text("pic"), mut out)

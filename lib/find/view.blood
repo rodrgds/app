@@ -71,10 +71,11 @@ priv fn row_view(s: State, i: u64, width: f32, p: look.Palette, mut v: ui.View<M
         let icon = if s.mode == .Suggest && s.kind == '#' { "hash" } else if !row.icon.is_empty() { row.icon.clone() } else { icon_of(row.path) }
         look.icon(mut v, "icon", icon, look.ICON_PT, if selected { p.accent } else { p.side_muted })
         let font = ui.Font.sized(12.0, ui.FACE_REGULAR)
-        let room = if row.detail.is_empty() { 0.0 } else { std.num.min(width * 0.34, v.measure_text(row.detail, font) + 4.0) }
+        let detail = if s.mode == .Palette { look.keys(p, row.detail) } else { row.detail.clone() }
+        let room = if detail.is_empty() { 0.0 } else { std.num.min(width * 0.34, v.measure_text(detail, font) + 4.0) }
         marked(mut v, "title", row.title, row.marks, p.text, look.UI_PT, p, width - room - 68.0)
-        if !row.detail.is_empty() {
-            marked(mut v, "detail", row.detail, row.detail_marks, p.side_muted, 12.0, p, room, .Fixed(room))
+        if !detail.is_empty() {
+            marked(mut v, "detail", detail, row.detail_marks, p.side_muted, 12.0, p, room, .Fixed(room))
         }
     }
     look.suggestion_hit(mut v, row.title, selected, .Click(i, 0), .Hover(i, 0))

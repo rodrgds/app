@@ -4,7 +4,11 @@ namespace app
 /// preferring its open buffer so unsaved headings work too.
 fn State.complete(mut s: State, i: u64, q: edit.Query) needs { std.sys.Fs } {
     s.completing = q.from
-    if q.kind != '#' && (try q.text.find("#")) is .Ok(hash) {
+    if q.kind == '/' {
+        let list: Vec<find.Offer> = []
+        for (id, c) in edit.commands(q.text) { list.push(find.Offer { id, title: c.name.clone(), icon: c.icon.clone(), detail: c.mark.clone() }) }
+        find.offers(mut s.find, move list)
+    } else if q.kind != '#' && (try q.text.find("#")) is .Ok(hash) {
         let path = if hash == 0 { s.notes[i].path.clone() } else {
             vault.resolve(s.index, s.notes[i].path, q.text[..hash]) ?? ""
         }
@@ -29,4 +33,16 @@ fn State.place_suggestions(mut s: State, i: u64) {
     let y = s.bar() + (if s.notice.is_empty() { 0.0 } else { 40.0 }) + (if s.notes[i].conflict { 40.0 } else { 0.0 })
     let area = ui.Rect { x, y, w: s.page_width(), h: s.h - s.foot() - y }
     find.position(mut s.find, ui.Rect { x: x + at.x, y: y + at.y, ..at }, area)
+}
+
+/// Carry out a `/` command where it was typed.
+fn State.slash(mut s: State, i: u64, command: u64, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, ui.WindowHost, Chooser } {
+    let asked = s.notes[i].e.slash(s.completing, command)
+    if asked is .Today { s.notes[i].e.insert("[[${s.side.calendar.today}]]") }
+    cmds.focus(s.page_id().child("note").child("editor"))
+    provide { look.Metrics.Host(s.host) } { s.notes[i].e.reveal() }
+    changed(mut s, mut cmds)
+    if asked is .Picture { insert_picture(mut s, i, false, mut cmds) }
+    // A link or a gallery goes on to ask which note or picture.
+    else if s.notes[i].e.ask() is .Some(q) { s.complete(i, q) }
 }

@@ -1,0 +1,154 @@
+/// What typing `/` at the start of a word offers. To add a command, add a row to `slashes`.
+namespace edit
+
+enum Does {
+    Heading(u64)
+    List(str)
+    Quote
+    /// On lines of its own, with the caret between the two parts.
+    Block(str, str)
+    /// Where the `/` was, with the caret between the two parts.
+    Inline(str, str)
+    /// The app does these, once the `/` is gone.
+    Picture
+    Today
+}
+
+pub struct Slash {
+    pub name: str
+    pub icon: str
+    /// What it writes, shown beside the name.
+    pub mark: str
+    /// Other words that find it.
+    words: str
+    act: edit.Does
+}
+
+fn one(name: str, icon: str, mark: str, words: str, move act: edit.Does) -> edit.Slash {
+    edit.Slash { name: name.clone(), icon: icon.clone(), mark: mark.clone(), words: words.clone(), act: move act }
+}
+
+fn slashes() -> Vec<edit.Slash> {
+    [
+        one("To-do", "square-check", "- [ ]", "task checkbox tarefa", .List("- [ ] "))
+        one("Heading 1", "heading", "#", "h1 title titulo título", .Heading(1))
+        one("Heading 2", "heading", "##", "h2 title titulo título", .Heading(2))
+        one("Heading 3", "heading", "###", "h3 title titulo título", .Heading(3))
+        one("Bullet list", "list", "-", "ul lista", .List("- "))
+        one("Numbered list", "list-ordered", "1.", "ol lista", .List("1. "))
+        one("Picture", "image", "![[ ]]", "image photo imagem foto", .Picture)
+        one("Gallery", "layout-grid", "[!gallery]", "pictures photos galeria fotos", .Block("> [!gallery]\n> ![[", "]]"))
+        one("Link to a note", "link", "[[ ]]", "note nota ligacao ligação", .Inline("[[", "]]"))
+        one("Link to today", "calendar", "[[ ]]", "today daily date hoje data", .Today)
+        one("Quote", "quote", ">", "citacao citação", .Quote)
+        one("Callout", "info", "[!note]", "note tip warning nota aviso", .Block("> [!note] ", "\n> "))
+        one("Code block", "terminal", "```", "codigo código", .Block("```", "\n\n```"))
+        one("Diagram", "target", "mermaid", "mermaid flowchart diagrama", .Block("```mermaid\nflowchart LR\n    A[Start] --> B[End]", "\n```"))
+        one("Table", "table-2", "| |", "tabela", .Block("| ", " |  |\n| --- | --- |\n|  |  |"))
+        one("Divider", "minus", "---", "line rule linha separador", .Block("---\n", ""))
+    ]
+}
+
+fn bare(t: str) -> str { std.text.lower(t).replace(" ", "").replace("-", "") }
+
+/// The commands for what was typed after the `/`, with their numbers. Those named so come first.
+pub fn commands(typed: str) -> Vec<(u64, edit.Slash)> {
+    let q = bare(typed)
+    let first: Vec<(u64, edit.Slash)> = []
+    let rest: Vec<(u64, edit.Slash)> = []
+    let i: u64 = 0
+    for c in move slashes() {
+        if bare(c.name).starts_with(q) { first.push((i, move c)) }
+        else if (c.name.split(" ").any { w => bare(w).starts_with(q) }) || (c.words.split(" ").any { w => w.starts_with(q) }) { rest.push((i, move c)) }
+        i += 1
+    }
+    for c in move rest { first.push(move c) }
+    first
+}
+
+/// Where the word after a `/` starts, if the caret at `n` is in one. The `/` in `and/or`, a path or
+/// an address is only a slash.
+fn slash_at(t: str, n: u64) -> Option<u64> {
+    let i = n
+    while i > 0 && (std.text.is_ascii_alnum(t.byte(i - 1)) || t.byte(i - 1) == '-' || t.byte(i - 1) >= 128) { i -= 1 }
+    if i == 0 || t.byte(i - 1) != '/' || (i > 1 && !std.text.is_ascii_space(t.byte(i - 2))) { return .None }
+    .Some(i)
+}
+
+fn State.takes_commands(mut s: edit.State, line: u64) -> bool {
+    let state = s.doc.lines[line].state
+    if line < s.body || !allows_media(state) || table_line(s.doc.lines[line].text) { return false }
+    let _ = mark.line(s.doc.lines[line].text, state, mut s.doc.scratch)
+    !(s.doc.scratch.block is .Code | .Fence | .Frontmatter)
+}
+
+/// What to suggest at the caret, when something other than typing put it there.
+pub fn State.ask(mut s: edit.State) -> Option<edit.Query> {
+    let q = s.query()
+    s.suggesting = q is .Some
+    q
+}
+
+/// Do command `i` in place of the `/` before `from` and what was typed after it. Returns what is
+/// left for the app to do.
+pub fn State.slash(mut s: edit.State, from: edit.Pos, i: u64) -> edit.Asked {
+    let all = slashes()
+    if i >= all.len() || from.line != s.caret.line || from.col == 0 || from.col > s.caret.col { return .Nothing }
+    let n = from.line
+    let text = s.doc.lines[n].text.clone()
+    let open = edit.Pos { line: n, col: from.col - 1 }
+    let head: view str = text[..open.col]
+    let rest = "$head${text[s.caret.col..]}"
+    let blank = rest.trim_view().is_empty()
+    s.doc.seal()
+    s.suggesting = false
+    let asked: edit.Asked = .Nothing
+    match all[i].act {
+        .Heading(level) => {
+            let hashes: u64 = 0
+            while hashes < rest.len() && rest.byte(hashes) == '#' { hashes += 1 }
+            let body = if hashes > 0 && hashes < rest.len() && rest.byte(hashes) == ' ' { rest[hashes + 1..].clone() } else { rest.clone() }
+            let lead = "${"###"[..level]} "
+            let col = lead.len() + open.col.saturating_sub(rest.len() - body.len())
+            s.put(n, 0, text.len(), "$lead$body", col)
+        }
+        .Quote => if is_quote(rest) { s.put(n, open.col, s.caret.col, "", open.col) } else { s.put(n, 0, text.len(), "> $rest", open.col + 2) }
+        .List(marker) => {
+            s.put(n, open.col, s.caret.col, "", open.col)
+            if item(rest).1 != marker { s.toggle_list(marker) }
+        }
+        .Inline(before, after) => s.put(n, open.col, s.caret.col, "$before$after", open.col + before.len())
+        .Block(before, after) => {
+            if !blank { s.put(n, open.col, s.caret.col, "", open.col) }
+            // Text right above would make a heading of a rule, and text right below would join a quote.
+            let above = if !blank { "\n" } else { "" }
+            if before.starts_with("---") && (!blank || (n > s.body && !s.doc.lines[n - 1].text.trim_view().is_empty())) { above.push("\n") }
+            let below = if n + 1 < s.doc.lines.len() && !s.doc.lines[n + 1].text.trim_view().is_empty() && !before.ends_with("\n") { "\n" } else { "" }
+            let a = edit.Pos { line: n, col: if blank { 0 } else { s.doc.lines[n].text.len() } }
+            let b = edit.Pos { line: n, col: s.doc.lines[n].text.len() }
+            let lead = "$above$before"
+            let whole = "$lead$after$below"
+            let _ = s.doc.replace(a, b, if s.doc.eol == .CrLf { whole.replace("\n", "\r\n") } else { whole }, s.caret)
+            let rows = lead.split("\n")
+            let last = rows[rows.len() - 1].len()
+            s.caret = edit.Pos { line: n + rows.len() - 1, col: if rows.len() == 1 { a.col + last } else { last } }
+        }
+        .Picture => { s.put(n, open.col, s.caret.col, "", open.col); asked = .Picture }
+        .Today => { s.put(n, open.col, s.caret.col, "", open.col); asked = .Today }
+    }
+    s.anchor = s.caret
+    s.goal = .None
+    s.blink = true
+    s.interacted = true
+    s.doc.seal()
+    asked
+}
+
+@derive(Eq)
+pub enum Asked { Nothing, Picture, Today }
+
+fn State.put(mut s: edit.State, line: u64, from: u64, to: u64, text: str, col: u64) {
+    let _ = s.doc.replace(edit.Pos { line, col: from }, edit.Pos { line, col: to }, text, s.caret)
+    s.caret = edit.Pos { line, col }
+    s.anchor = s.caret
+}

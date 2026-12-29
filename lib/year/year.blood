@@ -47,6 +47,8 @@ pub enum DayMsg {
     Point(f32, f32)
     Leave
     Click(f32, f32)
+    /// The app shows the menu, for the day `day_at` finds.
+    Menu(f32, f32, look.Spot)
     Wheel(f32)
     Key(ui.KeyIn)
     Today
@@ -166,6 +168,8 @@ pub fn Days.show(mut s: Days, d: std.time.Date) {
     s.clamp()
 }
 
+pub fn Days.day_at(s: Days, x: f32, y: f32) -> Option<std.time.Date> { s.hit(x, y) }
+
 fn Days.hit(s: Days, x: f32, y: f32) -> Option<std.time.Date> {
     if y < YEAR_HEAD || x < s.left || s.tops.is_empty() { return .None }
     let row = s.row_at(y + s.off)
@@ -187,6 +191,7 @@ pub fn Days.on(mut s: Days, move msg: DayMsg) -> Option<std.time.Date> {
     match move msg {
         .Point(x, y) => s.at = s.hit(x, y)
         .Leave => s.at = .None
+        .Menu(_, _, _) => {}
         .Click(x, y) => return s.hit(x, y)
         .Wheel(dy) => { s.off -= dy; s.at = .None; s.clamp() }
         .Scroll(to) => { s.off = to; s.clamp() }

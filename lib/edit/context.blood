@@ -1,0 +1,30 @@
+/// What a right click in a note is on.
+namespace edit
+
+pub enum Under {
+    Text
+    /// Another note or file, by its link.
+    Link(str)
+    Url(str)
+    Tag(str)
+    Picture(str)
+    Title
+}
+
+fn State.context(mut s: edit.State, x: f32, y: f32, at: look.Spot, mut out: Vec<edit.Action>) needs { look.Metrics } {
+    out.push(.Suggest(.None))
+    if s.top == 0 && y < -s.off - (s.head ?? 0.0) - 14.0 && !s.title.is_empty() { out.push(.Context { under: .Title, picked: false, at }); return }
+    if s.box_at(x, y) is .Some(line) { out.push(.ChooseBox { line, at }); return }
+    let p = s.hit(x, y)
+    let (a, b) = s.selection()
+    let picked = a != b && !(p < a) && !(b < p)
+    let under: edit.Under = if s.picture_at(p.line, x, y) is .Some(target) { .Picture(target) }
+        else if s.link_under(x, y) is .Some(l) && s.link_at(l) is .Some(hit) {
+            let (flags, target) = move hit
+            if (flags & mark.TAG) != 0 { .Tag(target) } else if target.contains("://") || target.starts_with("mailto:") { .Url(target) } else { .Link(target) }
+        } else { .Text }
+    // What the menu does happens where the click was, unless it was on the selection. A link stays as
+    // it looks: with the caret in it, it would open up into its Markdown.
+    if !picked && under is .Text { s.move_to(p, false); s.interacted = true; s.settle(s.width, s.height) }
+    out.push(.Context { under: move under, picked, at })
+}

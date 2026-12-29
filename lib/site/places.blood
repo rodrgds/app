@@ -10,6 +10,7 @@ pub struct Picture { pub path: str, pub size: ui.Size }
 
 pub enum Action {
     Open { path: str, new_tab: bool }
+    Menu { path: str, at: look.Spot }
     /// Open a note that was just made, with its name being typed.
     Start(str)
     /// Give a note another file name, without folder or extension.
@@ -48,6 +49,8 @@ pub enum Msg {
     Choose(bool)
     /// Open an entry, in a new tab when asked.
     Visit(u64, bool)
+    /// A right click on an entry.
+    Menu(u64, look.Spot)
     Scroll(f32)
 }
 
@@ -318,6 +321,7 @@ pub fn on(mut s: State, move msg: Msg, mut out: Vec<Action>) {
             if (s.order.find_index { x => x == i }) is .Some(at) { s.cursor = at }
             visit(s, i, new_tab, mut out)
         }
+        .Menu(i, at) => if i < s.entries.len() { out.push(.Menu { path: s.entries[i].path.clone(), at }) }
         .Scroll(offset) => s.offset = std.num.clamp(offset, 0.0, limit(s))
     }
 }

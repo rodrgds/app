@@ -26,6 +26,8 @@ pub fn new(move groups: Vec<Group>, today: std.time.Date) -> State {
 pub enum Msg {
     Drag(ui.DragEvent)
     Open(str)
+    /// A right click on a place, or on the note of a day.
+    Menu(str, look.Spot)
     ToggleMonth
     Previous
     Today
@@ -43,6 +45,7 @@ pub enum Action {
     OpenDaily(std.time.Date)
     OpenQuarter(std.time.Date)
     Focus(ui.Id)
+    Menu(str, look.Spot)
 }
 
 pub const MIN_WIDTH: f32 = 230.0
@@ -57,6 +60,7 @@ pub fn on(mut s: State, move msg: Msg, mut out: Vec<Action>) {
         }
         .Open(id) => out.push(.Open(move id))
         .Focus(id) => out.push(.Focus(id))
+        .Menu(path, at) => out.push(.Menu(move path, at))
         .ToggleMonth => s.calendar.expanded = !s.calendar.expanded
         .Previous => page(mut s.calendar, -1)
         .Today => s.calendar.anchor = s.calendar.today
