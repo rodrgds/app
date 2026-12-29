@@ -136,7 +136,8 @@ fn belongs(kind: Kind, e: vault.Entry) -> bool {
     let person = e.tags.contains("person")
     match kind {
         .People => person
-        .Notes => !person && (e.folder == "notes" || e.folder.starts_with("notes/") || e.folder == "inbox")
+        // Tasks without a day are kept in a file of their own, and shown under Tasks.
+        .Notes => !person && e.path != "inbox/Tasks.md" && (e.folder == "notes" || e.folder.starts_with("notes/") || e.folder == "inbox")
     }
 }
 

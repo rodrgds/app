@@ -14,6 +14,7 @@ fn sample() -> vault.Index {
         entry("notes/Old.md", 1)
         entry("notes/New.md", 5)
         entry("inbox/Pinned.md", 2, [vault.Prop { name: "pinned", value: .Bool(true) }])
+        entry("inbox/Tasks.md", 7)
         entry("notes/Ana Sá.md", 9, [], ["person"])
         entry("daily/2026-12-29.md", 9)
     ] }
