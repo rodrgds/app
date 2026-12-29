@@ -34,6 +34,9 @@ struct Laid {
     /// `lift` higher than where they come in the text.
     tile: Option<ui.Size> = .None
     lift: f32 = 0.0
+    /// The diagram drawn on this line, or 0, and how far below its top what belongs to it starts.
+    figure: u64 = 0
+    figure_top: f32 = 0.0
 }
 
 const LIST_STEP: f32 = 26.0
@@ -169,6 +172,7 @@ fn State.lay(mut s: edit.State, i: u64) needs { look.Metrics } {
     s.kept_from = std.num.min(s.kept_from, i)
     s.kept_to = std.num.max(s.kept_to, i + 1)
     if s.gallery_at(i) is .Some(g) { s.lay_gallery(g.0, g.1); return }
+    if s.figure_at(i) is .Some(f) { s.lay_figure(f.0, f.1); return }
     let active = s.focused && i >= std.num.min(s.anchor.line, s.caret.line) && i <= std.num.max(s.anchor.line, s.caret.line)
     let key = (s.width.to_u64() * 2 + (if active { 1 } else { 0 }) + (if i < s.body { 1000000 } else { 2 })).to_u32()
     // Every row of a table depends on the widths of all the others.
@@ -195,6 +199,7 @@ fn State.lay_line(mut s: edit.State, i: u64, key: u32, active: bool, edges: Vec<
     o.segs.clear()
     o.tile = .None
     o.lift = 0.0
+    o.figure = 0
     o.block = s.doc.scratch.block
     o.depth = s.doc.scratch.depth
     o.marker = s.doc.scratch.marker_start

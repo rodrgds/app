@@ -369,8 +369,8 @@ fn State.decide(mut s: State) {
     if dy > 0.0 && !aside && s.mobile.keyboard <= 0.0 && s.at_top() { s.hand.hold = .Pull; s.hand.grip = s.hand.y; s.hand.fab.to = 0.0 }
 }
 
-/// A canvas moves in every direction, so only its edge belongs to the drawer.
-fn State.sideways(s: State) -> bool { s.hand.x0 >= EDGE_W && s.current() is .Some(i) && s.notes[i].board is .Some }
+/// A canvas and a wide diagram move sideways themselves, so only the edge belongs to the drawer there.
+fn State.sideways(s: State) -> bool { s.hand.x0 >= EDGE_W && s.current() is .Some(i) && (s.notes[i].board is .Some || s.notes[i].e.slides(s.hand.y0 - s.bar())) }
 
 fn State.at_top(s: State) -> bool {
     if s.current() is .Some(i) { return s.notes[i].board is .None && s.notes[i].e.at_top() }

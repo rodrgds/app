@@ -51,14 +51,19 @@ fn State.paint_line<M>(s: edit.State, i: u64, x0: f32, below: f32, p: look.Palet
             fill(mut v, cx - 21.0, cy - 21.0, 42.0, 42.0, p.bg, 21.0)
         }
     }
+    if s.figure_of(o.figure) is .Some(k) && !s.figures[k].error.is_empty() {
+        write(mut v, s.figures[k].error, x0, y0 + o.figure_top + 2.0, s.width, FIGURE_NOTE, p.red, 13.0, ui.FACE_REGULAR)
+    }
     // Surfaces behind the text.
     match o.block {
         .Fence | .Code => {
             let open = i == 0 || !(s.doc.lines[i - 1].laid.block is .Code || s.doc.lines[i - 1].laid.block is .Fence)
             let shut = i + 1 == s.doc.lines.len() || !(s.doc.lines[i + 1].laid.block is .Code || s.doc.lines[i + 1].laid.block is .Fence)
-            fill(mut v, x0, y0, s.width, o.h, p.raised, if open || shut { 6.0 } else { 0.0 })
-            if open && !shut { fill(mut v, x0, y0 + 8.0, s.width, o.h - 8.0, p.raised, 0.0) }
-            if shut && !open { fill(mut v, x0, y0, s.width, o.h - 8.0, p.raised, 0.0) }
+            // What a diagram block draws comes below the box.
+            let h = if o.figure != 0 { o.figure_top } else { o.h }
+            fill(mut v, x0, y0, s.width, h, p.raised, if open || shut { 6.0 } else { 0.0 })
+            if open && !shut { fill(mut v, x0, y0 + 8.0, s.width, h - 8.0, p.raised, 0.0) }
+            if shut && !open { fill(mut v, x0, y0, s.width, h - 8.0, p.raised, 0.0) }
             if o.block is .Fence && o.cells.len() == 1 && !o.kind.is_empty() {
                 let _ = v.paint_text(o.kind, ui.PaintText { at: rect(x0, y0 + 6.0, s.width - 14.0, 18.0), color: p.muted, font: ui.Font { align: .Right, ..ui.Font.sized(11.5, look.MONO) } })
             }
@@ -304,6 +309,7 @@ pub fn draw<M: std.Clone + std.Storable>(s: edit.State, p: look.Palette, mut v: 
                     }
                 }
             }
+            if o.figure != 0 { s.paint_figure(i, y, p, mut v) }
             if o.tile is .Some(r) && tile_of(s.doc.lines[i].text) is .Some(.Picture { target, .. }) && s.image(target) is .Some(im) && im.id.raw != 0 {
                 v.col_ix(i, look.over(s.left + o.left, y - o.lift, r.w, r.h)) { mut v =>
                     let round = v.style(ui.Style { radius: 6.0, clip_children: true })
@@ -320,7 +326,7 @@ pub fn draw<M: std.Clone + std.Storable>(s: edit.State, p: look.Palette, mut v: 
             .Down { button, clicks } => if button is .Left { .Send(wrap(.Down { x: ev.x - left, y: ev.y, clicks, shift: ev.mods.shift, cmd: ev.mods.cmd })) } else { .Pass }
             .Move => if s.dragging() { .Send(wrap(.Drag { x: ev.x - left, y: ev.y })) } else { .Pass }
             .Up { .. } | .Cancel => .Send(wrap(.Up))
-            .Wheel { dy, .. } => .Send(wrap(.Wheel { dy: -dy }))
+            .Wheel { dx, dy, .. } => .Send(wrap(.Wheel { dy: -dy, dx: -dx, y: ev.y }))
             .Text { text } => .Send(wrap(.Text(text.clone())))
             .Composing { text, .. } => .Send(wrap(.Compose(text.clone())))
             .Key { key, .. } => if claims(key, ev.mods) { .Send(wrap(.Key { key, mods: ev.mods })) } else { .Pass }

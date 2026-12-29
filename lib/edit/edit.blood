@@ -36,6 +36,9 @@ pub struct State {
     /// Column edges of the last table laid out, by its first line, revision and width.
     table: edit.Table = edit.Table {}
     edges: Vec<f32> = []
+    /// Diagrams near the screen, and the id the last one got.
+    figures: Vec<edit.Figure> = []
+    last_figure: u64 = 0
     /// Image targets that layout met without a texture.
     pub wanted: Vec<str> = []
     pub composing: str = ""
@@ -62,7 +65,8 @@ pub enum Msg {
     Down { x: f32, y: f32, clicks: u32, shift: bool, cmd: bool }
     Drag { x: f32, y: f32 }
     Up
-    Wheel { dy: f32 }
+    /// `dx` moves a wide diagram under `y` sideways.
+    Wheel { dy: f32, dx: f32 = 0.0, y: f32 = 0.0 }
     Key { key: ui.KeyIn, mods: ui.Mods }
     Text(str)
     Compose(str)
@@ -550,7 +554,7 @@ pub fn on(mut s: edit.State, move msg: edit.Msg, mut out: Vec<edit.Action>) need
     let rev = s.doc.rev
     let moved = true
     match move msg {
-        .Wheel { dy } => { s.off -= dy; s.settle(s.width, s.height); return }
+        .Wheel { dy, dx, y } => { if dx != 0.0 { s.slide(y, -dx) }; s.off -= dy; s.settle(s.width, s.height); return }
         .Focus => { s.focused = true; s.blink = true; moved = false }
         .Blur => { s.focused = false; s.composing = ""; moved = false }
         .Up => { s.drag = .None; return }
@@ -558,6 +562,14 @@ pub fn on(mut s: edit.State, move msg: edit.Msg, mut out: Vec<edit.Action>) need
             s.focused = true
             if s.top == 0 && y < -s.off - (s.head ?? 0.0) - 14.0 && !s.title.is_empty() { out.push(.Title); return }
             let p = s.hit(x, y)
+            if s.folded(p.line) && !shift {
+                // Straight to what it says, with the text open.
+                s.lay(p.line + 1)
+                s.move_to(edit.Pos { line: p.line + 1, col: s.doc.lines[p.line + 1].text.len() }, false)
+                s.settle(s.width, s.height)
+                out.push(.Suggest(.None))
+                return
+            }
             let lx = x - s.doc.lines[p.line].laid.left
             if s.doc.lines[p.line].laid.block is .Task { .. } && lx < -2.0 && lx > -LIST_STEP - 4.0 {
                 s.toggle_task(p.line)

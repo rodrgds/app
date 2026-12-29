@@ -1,0 +1,145 @@
+/// Diagrams: a ```mermaid block shown as what it describes. With the caret inside, the text shows with
+/// the diagram under it, so it changes while you type. Text that can't be read yet stays text and
+/// says why, over the last version that could.
+namespace edit
+
+const FIGURE_PAD: f32 = 12.0
+const FIGURE_NOTE: f32 = 22.0
+/// Longer blocks stay text.
+const FIGURE_LINES: u64 = 1500
+const FIGURES: u64 = 24
+
+struct Figure {
+    id: u64
+    text: str
+    width: f32
+    drawing: diagram.Drawing
+    /// Why the text of now can't be drawn.
+    error: str = ""
+    /// How far a diagram wider than the page is pushed to the left.
+    slide: f32 = 0.0
+}
+
+fn fenced(s: edit.State, i: u64) -> bool { s.doc.lines[i].state is .Fence { .. } }
+
+fn opens_figure(t: str) -> bool {
+    let l = t.trim()
+    if !(l.starts_with("```") || l.starts_with("~~~")) { return false }
+    let at: u64 = 0
+    while at < l.len() && l.byte(at) == l.byte(0) { at += 1 }
+    l[at..].trim() == "mermaid"
+}
+
+/// First and last line of the closed diagram block a line belongs to.
+fn State.figure_at(s: edit.State, i: u64) -> Option<(u64, u64)> {
+    let first = i
+    while fenced(s, first) {
+        if first == 0 || i - first > FIGURE_LINES { return .None }
+        first -= 1
+    }
+    if !opens_figure(s.doc.lines[first].text) { return .None }
+    let last = first + 1
+    while last < s.doc.lines.len() && fenced(s, last) {
+        if last - first > FIGURE_LINES { return .None }
+        last += 1
+    }
+    // The line after the closing fence is no longer in it. An open block runs to the end of the note.
+    if last == s.doc.lines.len() {
+        let end = s.doc.lines[last - 1].text.trim()
+        if last - 1 == first || !(end.starts_with("```") || end.starts_with("~~~")) { return .None }
+    }
+    if last - 1 == first { .None } else { .Some((first, last - 1)) }
+}
+
+/// The figure of a block, read again only when its text or the width changed. `id` is the one the
+/// block had before, or 0.
+fn State.figure(mut s: edit.State, first: u64, last: u64, id: u64) -> u64 needs { look.Metrics } {
+    let text = ""
+    for i in first + 1..last { text.push(s.doc.lines[i].text); text.push("\n") }
+    let found: Option<u64> = .None
+    for k in 0..s.figures.len() { if s.figures[k].id == id || (found is .None && s.figures[k].text == text) { found = .Some(k) } }
+    if found is .Some(k) {
+        if s.figures[k].text == text && s.figures[k].width == s.width { return k }
+        let now = diagram.read(text, s.width)
+        s.figures[k].error = now.error.clone()
+        if now.error.is_empty() || s.figures[k].width != s.width { s.figures[k].drawing = move now; s.figures[k].slide = 0.0 }
+        s.figures[k].text = move text
+        s.figures[k].width = s.width
+        return k
+    }
+    // Only the ones around the screen are worth keeping. A line whose figure is gone asks again.
+    if s.figures.len() >= FIGURES { s.figures.clear() }
+    s.last_figure += 1
+    let now = diagram.read(text, s.width)
+    s.figures.push(edit.Figure { id: s.last_figure, text: move text, width: s.width, error: now.error.clone(), drawing: move now })
+    s.figures.len() - 1
+}
+
+fn State.lay_figure(mut s: edit.State, first: u64, last: u64) needs { look.Metrics } {
+    let inside = s.focused && ((s.caret.line >= first && s.caret.line <= last) || (s.anchor.line >= first && s.anchor.line <= last))
+    let key = (s.width.to_u32().wrapping_mul(31).wrapping_add((last - first).to_u32()).wrapping_mul(2) + (if inside { 1u32 } else { 0u32 })) | 0x4000_0000
+    let stale = false
+    for i in first..=last { if s.doc.lines[i].laid.key != key { stale = true } }
+    let id = std.num.max(s.doc.lines[first].laid.figure, s.doc.lines[last].laid.figure)
+    if !stale && s.figure_of(id) is .Some { return }
+    let k = s.figure(first, last, id)
+    let size = s.figures[k].drawing.size
+    let shown = s.figures[k].drawing.error.is_empty() && size.h > 0.0
+    let source = inside || !s.figures[k].error.is_empty()
+    for i in first..=last {
+        s.lay_line(i, key, source && inside, [], .None)
+        if source { continue }
+        // The first line has the room of the whole block, and the text of none shows.
+        let n = s.doc.lines[i].text.len().to_u32()
+        s.doc.lines[i].laid.block = .Paragraph
+        s.doc.lines[i].laid.segs.clear()
+        s.doc.lines[i].laid.cells.clear()
+        s.doc.lines[i].laid.cells.push(edit.Cell { at: n, row: 0, x: 0.0, w: 0.0 })
+        s.doc.lines[i].laid.rows = 1
+        s.doc.lines[i].laid.h = 0.0
+    }
+    let at = if source { last } else { first }
+    let top = if source { s.doc.lines[last].laid.h } else { 0.0 }
+    s.doc.lines[at].laid.figure = s.figures[k].id
+    s.doc.lines[at].laid.figure_top = top
+    s.doc.lines[at].laid.h = top + (if s.figures[k].error.is_empty() { 0.0 } else { FIGURE_NOTE }) + (if shown { size.h + 2.0 * FIGURE_PAD } else { 0.0 })
+}
+
+fn State.figure_of(s: edit.State, id: u64) -> Option<u64> {
+    if id == 0 { return .None }
+    for k in 0..s.figures.len() { if s.figures[k].id == id { return .Some(k) } }
+    .None
+}
+
+/// Whether a folded diagram is on this line, which a click opens for writing.
+fn State.folded(s: edit.State, i: u64) -> bool { s.doc.lines[i].laid.figure != 0 && s.doc.lines[i].laid.figure_top == 0.0 }
+
+/// Under a finger or pointer there is a diagram wider than the page, which moves sideways.
+pub fn State.slides(s: edit.State, y: f32) -> bool { s.wide_at(y) is .Some }
+
+fn State.wide_at(s: edit.State, y: f32) -> Option<u64> {
+    let top = -s.off
+    let i = s.top
+    while i < s.doc.lines.len() && top < s.height && s.doc.lines[i].laid.key != 0 {
+        if y >= top && y < top + s.doc.lines[i].laid.h { 
+            let k = s.figure_of(s.doc.lines[i].laid.figure) ?? return .None
+            return if s.figures[k].drawing.size.w > s.width { .Some(k) } else { .None }
+        }
+        top += s.doc.lines[i].laid.h
+        i += 1
+    }
+    .None
+}
+
+fn State.slide(mut s: edit.State, y: f32, dx: f32) {
+    if s.wide_at(y) is .Some(k) { s.figures[k].slide = std.num.clamp(s.figures[k].slide + dx, 0.0, s.figures[k].drawing.size.w - s.width) }
+}
+
+fn State.paint_figure<M>(s: edit.State, i: u64, y: f32, p: look.Palette, mut v: ui.View<M>) {
+    let .Some(k) = s.figure_of(s.doc.lines[i].laid.figure) else { return }
+    let f: view edit.Figure = s.figures[k]
+    let size = f.drawing.size
+    let note = if f.error.is_empty() { 0.0 } else { FIGURE_NOTE }
+    let x = s.left + std.num.max((s.width - size.w) / 2.0, 0.0) - f.slide
+    v.stack_ix(i, ui.Box { w: .Fill, h: .Fill }) { mut v => diagram.draw(f.drawing, rect(x, y + s.doc.lines[i].laid.figure_top + note + FIGURE_PAD, size.w, size.h), p, mut v) }
+}

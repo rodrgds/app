@@ -353,3 +353,48 @@ test "a picture scrolled half away sits half above the view" {
 fn picture_page(s: edit.State, mut v: ui.View<u32>) {
     v.stack("page", ui.Box { w: .Fill, h: .Fill }) { mut v => edit.draw(s, look.dark(), mut v) { move _ => 0u32 } }
 }
+
+test "a diagram folds its text away until the caret goes in, and shows why it can't be read" {
+    provide { look.Metrics.Fixed } {
+        let s = edit.State.open("before\n```mermaid\nflowchart LR\n  a --> b\n```\nafter", "")
+        s.focused = true
+        s.settle(600.0, 800.0)
+        let folded = s.line_y(5) - s.line_y(1)
+        assert s.figures.len() == 1 && s.figures[0].error.is_empty()
+        assert folded == s.figures[0].drawing.size.h + 24.0
+        // A click on the drawing opens the text, with the drawing below it.
+        let out: Vec<edit.Action> = []
+        edit.on(mut s, .Down { x: 40.0, y: s.line_y(1) + 20.0, clicks: 1, shift: false, cmd: false }, mut out)
+        edit.on(mut s, .Up, mut out)
+        assert s.caret == edit.Pos { line: 2, col: 12 }
+        assert s.line_y(5) - s.line_y(1) > folded + 60.0
+        let wide = s.figures[0].drawing.size.w
+        s.caret = edit.Pos { line: 3, col: 9 }
+        s.anchor = s.caret
+        typed(mut s, " --> c")
+        assert s.figures.len() == 1 && s.figures[0].drawing.size.w > wide
+        // Half an arrow is no diagram. The last good one stays, so nothing jumps.
+        let good = s.figures[0].drawing.size
+        typed(mut s, " --")
+        assert !s.figures[0].error.is_empty() && s.figures[0].drawing.size == good
+        // Out of it, broken text doesn't hide behind an old drawing.
+        s.caret = edit.Pos { line: 0, col: 0 }
+        s.anchor = s.caret
+        s.settle(600.0, 800.0)
+        assert s.line_y(4) > s.line_y(2)
+        assert s.doc.text() == "before\n```mermaid\nflowchart LR\n  a --> b --> c --\n```\nafter"
+        // Lines added above move it without reading it again.
+        let _ = keyed(mut s, .Enter, ui.Mods {})
+        assert s.figures.len() == 1
+    }
+}
+
+test "an open or ordinary code block is no diagram" {
+    provide { look.Metrics.Fixed } {
+        for t in ["```mermaid\nflowchart LR\n a --> b", "```rust\na\n```", "```mermaid", "text mermaid\n```\n```"] {
+            let s = edit.State.open(t, "")
+            s.settle(600.0, 800.0)
+            assert s.figures.is_empty()
+        }
+    }
+}
