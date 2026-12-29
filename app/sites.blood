@@ -304,7 +304,11 @@ fn State.do_site(mut s: State, a: site.Action, mut cmds: ui.Cmds<Msg>) -> bool
         .Insert(text) => if s.current() is .Some(i) { s.notes[i].e.insert(text); changed(mut s, mut cmds) }
         .Property(patch) => {
             let before = s.text_of(patch.path) ?? return false
-            let text = site.apply(patch, before) catch { _ => { s.notice = "This note changed. Try again."; s.reopen(patch.path); return false } }
+            let text = site.apply(patch, before) catch { e => {
+                s.notice = if e == .BadHeader { "These properties can't be changed safely" } else { "This note changed. Try again." }
+                s.reopen(patch.path)
+                return false
+            } }
             if !s.put_text(patch.path, text, vault.Version.of(before)) { return false }
             s.reopen(patch.path)
         }

@@ -36,6 +36,8 @@ pub struct Doc {
     /// Goes up with every change to the text.
     pub rev: u64 = 0
     eol: edit.Eol = .Lf
+    /// The last line is only there to write on. It isn't in the text until something is.
+    spare: bool = false
     undo: Vec<edit.Step> = []
     undo_bytes: u64 = 0
     redo: Vec<edit.Step> = []
@@ -73,18 +75,20 @@ fn push_eol(mut o: str, e: edit.Eol) {
 /// The exact text, byte for byte.
 pub fn Doc.text(d: edit.Doc) -> str {
     let o = ""
-    for l in d.lines {
-        o.push(l.text)
-        push_eol(mut o, l.eol)
+    let count = if d.spare { d.lines.len() - 1 } else { d.lines.len() }
+    for i in 0..count {
+        o.push(d.lines[i].text)
+        if !d.spare || i + 1 < count { push_eol(mut o, d.lines[i].eol) }
     }
     o
 }
 
-/// Add an empty last line. It only reaches the file with a real edit.
+/// Add an empty last line to write on.
 fn Doc.open_end(mut d: edit.Doc) {
     let n = d.lines.len()
     d.lines[n - 1].eol = d.eol
     d.lines.push(edit.Ln { text: "" })
+    d.spare = true
     d.restate(n, n + 1)
 }
 
@@ -131,6 +135,7 @@ fn Doc.restate(mut d: edit.Doc, from: u64, through: u64) {
 
 /// Swap `a..b` for `text` and return the end of what was inserted.
 fn Doc.swap(mut d: edit.Doc, a: edit.Pos, b: edit.Pos, text: str) -> edit.Pos {
+    if b.line + 1 == d.lines.len() && (a != b || text != "") { d.spare = false }
     let tail_len = d.lines[b.line].text.len()
     let tail = d.lines[b.line].text[b.col..tail_len].clone()
     // Typing in a line keeps the buffers of its layout.

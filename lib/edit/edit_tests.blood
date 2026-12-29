@@ -273,7 +273,7 @@ test "hidden properties can't be reached or removed by typing" {
             assert s.head_y() == .Some(PAD_TOP + TITLE_H)
             assert s.line_y(3) == PAD_TOP + TITLE_H + 40.0
             press_all(mut s, [.Up, .Left, .Backspace])
-            assert s.doc.text().trim() == src.trim()
+            assert s.doc.text() == src
             let out: Vec<edit.Action> = []
             edit.on(mut s, .Key { key: .Char { ch: 'a' }, mods: ui.Mods { cmd: true } }, mut out)
             typed(mut s, "new")

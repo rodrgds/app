@@ -74,3 +74,37 @@ test "Posts lists its entries after a post was opened first, and after one was p
         assert site.count(s.site) == 3
     }
 }
+
+/// What drawing the open note does before the first key.
+priv fn lay_out(mut s: State) needs { std.sys.Fs, ui.WindowHost } {
+    let i = s.current() ?? return
+    s.load_head(i)
+    s.notes[i].e.set_head(.Some(40.0))
+    provide { look.Metrics.Fixed } { s.notes[i].e.settle(600.0, 400.0) }
+}
+
+test "a note with nothing under its properties takes one property after another" {
+    provide { std.sys.Host, ui.WindowHost, Chooser.Nothing } {
+        let t = std.r#test.TempDir.with_prefix("bare")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let s = fixture(t.path())?
+        let post = "site/posts/I like boats.md"
+        let note = "notes/Bare.md"
+        let _ = vault.create(s.root, post, "---\npublishedAt: \"2026-12-29\"\n---")?
+        let _ = vault.create(s.root, note, "---\nstatus: open\n---")?
+        s.refresh()
+        let cmds = ui.Cmds.new<Msg>()
+        s.show(.Note(post.clone()), false)
+        lay_out(mut s)
+        s.on_site(.Edit(.Form(.Set("slug", "boats"))), mut cmds)
+        lay_out(mut s)
+        s.on_site(.Edit(.Form(.Set("description", "Why"))), mut cmds)
+        assert s.notice == ""
+        assert vault.read(s.root, post)?.text == "---\npublishedAt: \"2026-12-29\"\nslug: boats\ndescription: Why\n---"
+        s.show(.Note(note.clone()), false)
+        lay_out(mut s)
+        s.on_form(s.current() ?? 0, .Set("status", "done"), mut cmds)
+        assert s.notice == ""
+        assert vault.read(s.root, note)?.text == "---\nstatus: done\n---"
+    }
+}

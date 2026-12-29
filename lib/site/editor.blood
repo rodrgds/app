@@ -22,7 +22,7 @@ pub struct Request {
     priv previous: Option<vault.Version>
 }
 
-@derive(Copy)
+@derive(Copy, Eq)
 pub enum Error { Changed, BadHeader, Invalid, BadMedia, NotPicture, InvalidDate }
 
 pub fn apply(patch: Patch, text: str) -> str fails { Error } {
