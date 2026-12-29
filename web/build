@@ -36,7 +36,7 @@ cd "$ws"
 blood pkg lock
 export BLOOD_CC=${BLOOD_CC:-/nix/store/qi3a6l96mgcxfnh7rgkpqk0bbjg8jgm7-clang-21.1.8/bin/clang}
 export BLOOD_WASM_LD=${BLOOD_WASM_LD:-/nix/store/3kb21ph38y9adpidyan9h37x4mqwh3mv-lld-21.1.8/bin/wasm-ld}
-blood --db "$out/db" --all-errors build app --emit cdylib --target wasm32 --opt z -o "$out/static/app.wasm"
+blood --db "$out/db" --all-errors build app --emit cdylib --target wasm32 --opt z --lto full -o "$out/static/app.wasm"
 
 cd "$out/../.."
 python3 web/stage.py "$B"

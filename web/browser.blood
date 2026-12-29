@@ -97,6 +97,7 @@ fn redraw(mut s: Browser, kind: u32, a: i32, b: i32)
         s.model.sync(paths)
         s.surface.win.invalidate()
     }
+    if kind == 110 { s.model.dark = value(3) != "light"; s.surface.win.invalidate() }
     if kind == 102 { s.model.show(page_for(value(2)), false); s.surface.win.invalidate() }
     if kind == 103 { s.model.picture_size(a.to_u32(), b.to_u32()); s.surface.win.invalidate() }
     if s.model.find.pending { let _ = find.more(mut s.model.find, s.model.index); s.surface.win.invalidate() }
@@ -138,10 +139,10 @@ pub fn step_surface(handle: u64, now_ns: u64, kind: u32, mods: u32, a: i32, b: i
             if kind == 104 {
                 s.surface.win.input_with(mut s.model, .Commit { text: value(4) }, draw, { mut m, move msg, move cmds => update_browser(mut m, move msg, move cmds) })
             }
+            let h = s.surface.step_with(mut s.model, now_ns, if kind >= 100 { ui.engine.EV_TICK } else { kind }, mods, a, b, draw, { mut m, move msg, move cmds => update_browser(mut m, move msg, move cmds) })
             let moving = animate(mut s.model, now_ns.to_f64() / 1000000.0)
             if moving { s.surface.win.invalidate() }
-            let collapsed = s.model.side.collapsed
-            let h = s.surface.step_with(mut s.model, now_ns, if kind >= 100 { ui.engine.EV_TICK } else { kind }, mods, a, b, draw, { mut m, move msg, move cmds => update_browser(mut m, move msg, move cmds) })
+            if kind == 100 { s.model.flush_tasks() }
             if rev != s.model.edits || kind == 100 {
                 let _ = s.model.save_all()
                 if s.model.current() is .Some(i) && s.model.notes[i].conflict {
@@ -151,11 +152,11 @@ pub fn step_surface(handle: u64, now_ns: u64, kind: u32, mods: u32, a: i32, b: i
             let more = s.model.next_picture()
             if more { s.surface.win.invalidate() }
             let path = match s.model.tabs[s.model.at].page { .Note(p) | .View(p) => p.clone(), _ => "" }
-            let typing = s.model.current() is .Some(i) && s.model.notes[i].board is .None && !s.model.finding()
+            let typing = s.model.typing()
             if s.model.preview_box() is .Some(box) {
                 PageHost.preview(true, box.x, box.y, box.w, box.h)
             } else { PageHost.preview(s.model.preview is .Some, 0.0, 0.0, 0.0, 0.0) }
-            PageHost.status(path, s.model.dark, typing, more || moving || collapsed != s.model.side.collapsed || s.model.find.pending, s.model.notes.any { n => n.conflict })
+            PageHost.status(path, s.model.dark, typing, more || moving || s.model.find.pending, s.model.notes.any { n => n.conflict })
             webui.write_header(h, mut header)
         }
         if picked is .Some(path) { let _ = try std.sys.Fs.remove(path) }

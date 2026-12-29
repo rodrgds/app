@@ -1,5 +1,5 @@
 import {openWindow} from "./window.js";
-import {renderer, FACES} from "./render.js";
+import {renderer, FACES, clip, readClipSlot, decodeHalf} from "./render.js";
 import {files, picture, post} from "./files.js";
 import {input} from "./input.js";
 
@@ -33,7 +33,7 @@ async function importPhoto(file,key="",target=0,sourcePage=page) {
   try { send(106,0,target); } finally { host.picked=null; }
 }
 async function choose(p,n,site,paste) {
-  const key=read(p,n), target=site?2:1, sourcePage=page;
+  const key=read(p,n), target=key ? (site?2:1) : 0, sourcePage=page;
   if (!paste) {
     const picker=document.createElement("input");
     picker.type="file";
@@ -91,16 +91,21 @@ function images(ctx,frame,overlay) {
   const data = new DataView(frame.images.buffer,frame.images.byteOffset);
   for (let i=0;i<frame.imageCount;i++) {
     const p = i*64, image = textures.get(data.getUint32(p+56,true));
-    if (!image || !!(data.getUint32(p+60,true)&4) !== overlay) continue;
+    const flags=data.getUint32(p+60,true);
+    if (!image || !!(flags&4) !== overlay) continue;
     const [x,y,w,h,cx,cy,cw,ch,u,v,r,b] = new Float32Array(data.buffer,data.byteOffset+p,12);
     ctx.save();
-    if (cx || cy || cw || ch) { ctx.beginPath(); ctx.rect(cx,cy,cw,ch); ctx.clip(); }
+    if (flags&32) {
+      const slot=readClipSlot(frame.clips,frame.clipCount,flags>>>16);
+      clip(ctx,slot.rect,slot.radii);
+    } else clip(ctx,[cx,cy,cw,ch]);
+    ctx.globalAlpha=decodeHalf(data.getUint16(p+54,true));
     ctx.drawImage(image,u*image.width,v*image.height,(r-u)*image.width,(b-v)*image.height,x,y,w,h);
     ctx.restore();
   }
 }
 
-let ui, draw, width, height, scale, frame, raf, timer, themeName, page, lastTime;
+let ui, draw, width, height, scale, frame, raf, timer, themeName, page;
 function send(kind=1,mods=0,a=0,b=0) {
   frame = ui.step(performance.now(),kind,mods,Math.round(a),Math.round(b));
   if (!raf) raf = requestAnimationFrame(paint);
@@ -138,10 +143,10 @@ function status(p,n,dark,typing,more,blocked) {
   }
   const name = dark ? "dark" : "light";
   if (name !== themeName) {
+    if (themeName && name!==color()) localStorage.setItem("theme", name);
     themeName = name;
     document.documentElement.classList.toggle("light",!dark);
     theme.content = dark ? "#100f0f" : "#fffcf0";
-    localStorage.setItem("theme", name);
   }
 }
 // Every draft gets a short-lived URL at an opaque origin. The frame may
@@ -246,10 +251,14 @@ async function main() {
   else send();
   vault.start(send);
   input(canvas,send,host,()=>frame);
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change",()=>{
+    if (!localStorage.getItem("theme")) send(110);
+  });
   addEventListener("resize",resize);
   visualViewport?.addEventListener("resize",resize);
   addEventListener("popstate",navigate);
   addEventListener("pagehide",()=>send(100));
+  document.addEventListener("visibilitychange",()=>{ if (document.hidden) send(100); });
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js",{updateViaCache:"none"});
 }
 main().catch(error=>{

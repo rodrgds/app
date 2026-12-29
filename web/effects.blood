@@ -92,7 +92,11 @@ layer Outbox: std.sys.Fs needs { std.sys.Fs, PageHost } {
 
 layer WebChooser: Chooser needs { PageHost } {
     fn picture() -> Option<str> { incoming() }
-    fn pasted() -> Option<str> { incoming() }
+    fn pasted() -> Option<str> {
+        let path = incoming()
+        if path is .None { PageHost.choose("", false, false) }
+        path
+    }
 }
 
 fn incoming() -> Option<str> needs { PageHost } {

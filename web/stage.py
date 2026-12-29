@@ -48,7 +48,7 @@ render = render[:start] + """    ctx.setTransform(scale, 0, 0, scale, 0, 0)
     }
   }
 """ + render[end:]
-(out / "render.js").write_text(render)
+(out / "render.js").write_text(render + "\nexport {clip, readClipSlot}\n")
 
 shutil.copyfile(here.parent / "assets/fonts/GeistSerif-Regular.ttf", out / "serif.ttf")
 for name, size in [("icon", 512), ("maskable", 512), ("apple-touch-icon", 180), ("icon-192", 192)]:

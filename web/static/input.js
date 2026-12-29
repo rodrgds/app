@@ -95,7 +95,12 @@ export function input(canvas,send,host,frame) {
     pointers.delete(e.pointerId);
     clearTimeout(s.timer);
     release();
-    if (touch(e,s,cancel?4:3)) return;
+    if (touch(e,s,cancel?4:3)) {
+      // Process deferred sheet and toolbar actions while the gesture is
+      // still eligible to open the software keyboard or a file chooser.
+      if (!cancel) { send(); focus(); }
+      return;
+    }
     if (cancel) { send(EV.blur); return; }
     if (s.drag) {
       if (e.timeStamp-s.at<80 && !reduced.matches) coast(s);
