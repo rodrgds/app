@@ -27,12 +27,17 @@ struct Step {
     group: u64
 }
 
+/// Enough for a long day of writing in one note.
+const UNDO_BYTES: u64 = 2000000
+const UNDO_STEPS: u64 = 4000
+
 pub struct Doc {
     pub lines: Vec<edit.Ln>
     /// Goes up with every change to the text.
     pub rev: u64 = 0
     eol: edit.Eol = .Lf
     undo: Vec<edit.Step> = []
+    undo_bytes: u64 = 0
     redo: Vec<edit.Step> = []
     group: u64 = 1
     scratch: mark.Line = mark.Line {}
@@ -188,8 +193,19 @@ pub fn Doc.replace(mut d: edit.Doc, a: edit.Pos, b: edit.Pos, text: str, caret: 
         d.undo[n - 1].after = end
         return end
     }
+    d.undo_bytes += removed.len() + text.len()
     d.undo.push(edit.Step { at: a, removed: move removed, inserted: text.clone(), before: caret, after: end, group: d.group })
+    if d.undo_bytes > UNDO_BYTES || d.undo.len() > UNDO_STEPS { d.forget() }
     end
+}
+
+/// Drop the older half of the undo history. The newest group always stays whole.
+fn Doc.forget(mut d: edit.Doc) {
+    let last = d.undo[d.undo.len() - 1].group
+    let cut = d.undo[d.undo.len() / 2].group
+    d.undo.retain { x => x.group > cut || x.group == last }
+    d.undo_bytes = 0
+    for x in d.undo { d.undo_bytes += x.removed.len() + x.inserted.len() }
 }
 
 /// Start a new undo group.
@@ -262,6 +278,11 @@ pub fn Doc.word_at(d: edit.Doc, p: edit.Pos) -> (edit.Pos, edit.Pos) {
     let b = p.col
     while a > 0 && word_byte(d.lines[p.line].text.byte(a - 1)) { a -= 1 }
     while b < n && word_byte(d.lines[p.line].text.byte(b)) { b += 1 }
+    // Quotes and dashes outside ASCII cling to words byte by byte. Leave them out.
+    for mark in ["“", "”", "‘", "’", "«", "»", "…", "–", "—"] {
+        if b - a > mark.len() && d.lines[p.line].text[a..b].starts_with(mark) { a += mark.len() }
+        if b - a > mark.len() && d.lines[p.line].text[a..b].ends_with(mark) { b -= mark.len() }
+    }
     if a == b && b < n { b = std.text.next_grapheme(d.lines[p.line].text, b) }
     (edit.Pos { line: p.line, col: a }, edit.Pos { line: p.line, col: b })
 }

@@ -18,6 +18,13 @@ pub struct State {
     /// Shown above the text, scrolling with it.
     pub title: str = ""
     pub images: Vec<edit.Image> = []
+    failed: Set<str> = Set.new()
+    /// Lines that may hold a layout. Those far off the screen are dropped.
+    kept_from: u64 = 0
+    kept_to: u64 = 0
+    /// Column edges of the last table laid out, by its first line, revision and width.
+    table: edit.Table = edit.Table {}
+    edges: Vec<f32> = []
     /// Image targets that layout met without a texture.
     pub wanted: Vec<str> = []
     pub composing: str = ""
@@ -76,6 +83,36 @@ pub fn State.open(text: str, title: str) -> edit.State {
     s
 }
 
+/// Give the editor a picture it wanted.
+pub fn State.put_image(mut s: edit.State, move image: edit.Image) {
+    if (s.images.find_index { im => im.target == image.target }) is .Some(i) { s.images[i] = move image; return }
+    s.images.push(move image)
+    s.relayout()
+}
+
+/// Never ask for this picture again: it can't be found or read.
+pub fn State.give_up(mut s: edit.State, target: str) { let _ = s.failed.insert(target.clone()) }
+
+/// Let go of the pictures that are not on or near the screen, and return their textures. Their size
+/// is remembered, so nothing moves, and they are wanted again when they come back.
+pub fn State.evict(mut s: edit.State) -> Vec<ui.ImageId> {
+    let near: Set<str> = Set.new()
+    for i in s.top.saturating_sub(12)..std.num.min(s.top + 60, s.doc.lines.len()) {
+        for t in s.doc.lines[i].laid.targets { let _ = near.insert(t.clone()) }
+    }
+    let gone: Vec<ui.ImageId> = []
+    for im in mut s.images {
+        if im.id.raw != 0 && !near.contains(im.target) { gone.push(im.id); im.id = ui.ImageId { raw: 0 } }
+    }
+    gone
+}
+
+fn State.want(mut s: edit.State, target: str) {
+    if s.failed.contains(target) || s.wanted.contains(target) { return }
+    if s.image(target) is .Some(im) && im.id.raw != 0 { return }
+    s.wanted.push(target.clone())
+}
+
 fn State.image(s: edit.State, target: str) -> Option<edit.Image> {
     for im in s.images { if im.target == target { return .Some(im.clone()) } }
     .None
@@ -114,8 +151,18 @@ pub fn State.settle(mut s: edit.State, width: f32, height: f32) needs { look.Met
     while i < s.doc.lines.len() && y < height {
         s.lay(i)
         y += s.doc.lines[i].laid.h
+        if s.doc.lines[i].laid.targets.len() > 0 && is_image(s.doc.lines[i].laid.targets[0]) {
+            let target = s.doc.lines[i].laid.targets[0].clone()
+            if s.image(target) is .Some { s.want(target) }
+        }
         i += 1
     }
+    let low = s.top.saturating_sub(200)
+    let high = std.num.min(i + 200, s.doc.lines.len())
+    for k in s.kept_from..std.num.min(low, s.doc.lines.len()) { s.doc.lines[k].laid = edit.Laid {} }
+    for k in high..std.num.min(s.kept_to, s.doc.lines.len()) { s.doc.lines[k].laid = edit.Laid {} }
+    s.kept_from = low
+    s.kept_to = high
 }
 
 fn head_h(s: edit.State) -> f32 { PAD_TOP + (if s.title.is_empty() { 0.0 } else { TITLE_H }) }
@@ -249,9 +296,20 @@ pub fn State.accept(mut s: edit.State, from: edit.Pos, text: str) {
 
 /// Take a new version from disk. The caret and scroll stay where they were.
 pub fn State.reload(mut s: edit.State, text: str) {
-    let end = s.doc.end()
+    // Only what differs is replaced, so undo stays small and the caret's surroundings stay put.
+    let old = s.doc.text()
+    let most = std.num.min(old.len(), text.len())
+    let same: u64 = 0
+    while same < most && old.byte(same) == text.byte(same) { same += 1 }
+    while !old.is_char_boundary(same) || !text.is_char_boundary(same) || (same > 0 && old.byte(same - 1) == '\r') { same -= 1 }
+    let tail: u64 = 0
+    while tail < most - same && old.byte(old.len() - 1 - tail) == text.byte(text.len() - 1 - tail) { tail += 1 }
+    while !old.is_char_boundary(old.len() - tail) || !text.is_char_boundary(text.len() - tail) || (tail > 0 && old.byte(old.len() - tail) == '\n') { tail -= 1 }
+    if same + tail == old.len() && old.len() == text.len() { return }
+    let from = after_text(edit.Pos {}, old[..same])
+    let to = after_text(edit.Pos {}, old[..old.len() - tail])
     s.doc.seal()
-    let _ = s.doc.replace(edit.Pos {}, end, text, s.caret)
+    let _ = s.doc.replace(from, to, text[same..text.len() - tail].clone(), s.caret)
     s.doc.seal()
     s.caret = s.doc.clamp(s.caret)
     s.anchor = s.caret
@@ -269,7 +327,8 @@ fn State.wrap(mut s: edit.State, m: str) {
     s.doc.seal()
     let k = m.len()
     let n = s.doc.lines[a.line].text.len()
-    let out = a.col >= k && b.col + k <= n && s.doc.lines[a.line].text[a.col - k..a.col] == m && s.doc.lines[a.line].text[b.col..b.col + k] == m
+    let line = s.doc.lines[a.line].text.clone()
+    let out = a.col >= k && b.col + k <= n && line.is_char_boundary(a.col - k) && line.is_char_boundary(b.col + k) && s.doc.lines[a.line].text[a.col - k..a.col] == m && s.doc.lines[a.line].text[b.col..b.col + k] == m
     if out {
         let _ = s.doc.replace(edit.Pos { line: a.line, col: a.col - k }, edit.Pos { line: b.line, col: b.col + k }, inner, s.caret)
         s.anchor = edit.Pos { line: a.line, col: a.col - k }
@@ -369,6 +428,8 @@ fn State.indent(mut s: edit.State, out: bool) {
     s.doc.seal()
 }
 
+fn tag_byte(c: u8) -> bool { word_byte(c) || c == '/' || c == '-' }
+
 /// The unfinished `[[` or `#` before the caret.
 fn State.query(s: edit.State) -> Option<edit.Query> {
     if s.anchor != s.caret { return .None }
@@ -384,7 +445,7 @@ fn State.query(s: edit.State) -> Option<edit.Query> {
         i -= 1
     }
     i = s.caret.col
-    while i > 0 && word_byte(s.doc.lines[line].text.byte(i - 1)) { i -= 1 }
+    while i > 0 && tag_byte(s.doc.lines[line].text.byte(i - 1)) { i -= 1 }
     if i > 0 && i < s.caret.col && s.doc.lines[line].text.byte(i - 1) == '#' && (i == 1 || s.doc.lines[line].text.byte(i - 2) == ' ') {
         return .Some(edit.Query { kind: '#', text: s.doc.lines[line].text[i..s.caret.col].clone(), from: edit.Pos { line, col: i } })
     }
@@ -429,7 +490,7 @@ pub fn on(mut s: edit.State, move msg: edit.Msg, mut out: Vec<edit.Action>) need
                 for t in s.doc.lines[p.line].laid.targets { follow(mark.URL, t.clone(), false, mut out); return }
             }
             // A plain click follows a link unless the caret is already on its line.
-            if clicks == 1 && !shift && s.link_at(p) is .Some(hit) && (cmd || p.line != s.caret.line || (hit.0 & mark.URL) == 0) {
+            if clicks == 1 && !shift && s.link_at(p) is .Some(hit) && (cmd || p.line != s.caret.line) {
                 let (flags, target) = move hit
                 follow(flags, move target, cmd, mut out)
                 return

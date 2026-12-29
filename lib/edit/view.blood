@@ -212,14 +212,14 @@ pub fn draw<M: std.Clone + std.Storable>(s: edit.State, p: look.Palette, mut v: 
         while i < s.doc.lines.len() && y - s.doc.lines[i].laid.lift < s.height {
             let o: view edit.Laid = s.doc.lines[i].laid
             if o.block is .Embed && o.cells.len() == 1 && o.targets.len() > 0 {
-                if s.image(o.targets[0]) is .Some(im) {
+                if s.image(o.targets[0]) is .Some(im) && im.id.raw != 0 {
                     let w = std.num.min(im.w, s.width)
                     v.col_ix(i, ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: s.left, top: y + 8.0, right: 0.0, bottom: 0.0 } }) { mut v =>
                         v.image("image", ui.Size { w, h: im.h * (w / im.w) }, im.id)
                     }
                 }
             }
-            if o.tile is .Some(r) && tile_of(s.doc.lines[i].text) is .Some(.Picture { target, .. }) && s.image(target) is .Some(im) {
+            if o.tile is .Some(r) && tile_of(s.doc.lines[i].text) is .Some(.Picture { target, .. }) && s.image(target) is .Some(im) && im.id.raw != 0 {
                 v.col_ix(i, ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: s.left + o.left, top: y - o.lift, right: 0.0, bottom: 0.0 } }) { mut v =>
                     let round = v.style(ui.Style { radius: 6.0, clip_children: true })
                     v.col("frame", ui.Box { w: .Fixed(r.w), h: .Fixed(r.h), style: round }) { mut v => v.image("image", r, im.id) }

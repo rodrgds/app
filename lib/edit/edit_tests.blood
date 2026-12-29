@@ -216,3 +216,42 @@ test "a gallery fills the column, and its captions are edited in place" {
         assert out.len() == 1 && out[0] is .OpenUrl(url) && url == "https://example.com"
     }
 }
+
+test "bold and italic next to accents and curly quotes" {
+    provide { look.Metrics.Fixed } {
+        let s = at("é bom dia", 0, 5)
+        let _ = keyed(mut s, .Char { ch: 'b' }, ui.Mods { cmd: true })
+        assert s.doc.text() == "é **bom** dia"
+        let q = at("“olá”", 0, 5)
+        let _ = keyed(mut q, .Char { ch: 'i' }, ui.Mods { cmd: true })
+        assert q.doc.text() == "“*olá*”"
+    }
+}
+
+test "a new version from disk changes only what differs and undoes" {
+    provide { look.Metrics.Fixed } {
+        for (old, fresh) in [("ação\nb\nc", "acção\nb\nc"), ("a\r\nb\r\n", "a\r\nx\r\nb\r\n"), ("a\nb", "a\r\nb"), ("aaa", "aa"), ("", "é"), ("one\ntwo", "")] {
+            let s = at(old, 0, 0)
+            s.reload(fresh)
+            assert s.doc.text() == fresh
+            let _ = keyed(mut s, .Char { ch: 'z' }, ui.Mods { cmd: true })
+            assert s.doc.text() == old
+        }
+    }
+}
+
+test "a click places the caret inside a link on the current line, and opens it from another" {
+    provide { look.Metrics.Fixed } {
+        let s = edit.State.open("[[Page]] x\nother", "")
+        s.rewind()
+        s.settle(600.0, 400.0)
+        let out: Vec<edit.Action> = []
+        edit.on(mut s, .Down { x: 5.0, y: PAD_TOP + 8.0, clicks: 1, shift: false, cmd: false }, mut out)
+        assert !(out.map { a => a is .OpenLink { .. } }).contains(true)
+        edit.on(mut s, .Up, mut out)
+        press_all(mut s, [.Down])
+        assert s.caret.line == 1
+        edit.on(mut s, .Down { x: 5.0, y: PAD_TOP + 8.0, clicks: 1, shift: false, cmd: false }, mut out)
+        assert (out.map { a => a is .OpenLink { .. } }).contains(true)
+    }
+}
