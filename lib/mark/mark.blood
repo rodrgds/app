@@ -169,7 +169,8 @@ fn block(t: str, n: u64, state: mark.State, mut out: mark.Line) -> mark.State {
             return state
         }
         .Frontmatter => {
-            if t[..last] == "---" || t[..last] == "..." {
+            let rule = t.trim_end_view()
+            if rule == "---" || rule == "..." {
                 out.block = .FrontmatterRule
                 out.paint(0, n, SYNTAX)
                 return .Body
@@ -179,10 +180,13 @@ fn block(t: str, n: u64, state: mark.State, mut out: mark.Line) -> mark.State {
         }
         _ => {}
     }
-    if state is .Start && (t[..last] == "---" || t[..last] == "\u{feff}---") {
-        out.block = .FrontmatterRule
-        out.paint(0, n, SYNTAX)
-        return .Frontmatter
+    if state is .Start {
+        let rule = t.trim_end_view()
+        if rule == "---" || rule == "\u{feff}---" {
+            out.block = .FrontmatterRule
+            out.paint(0, n, SYNTAX)
+            return .Frontmatter
+        }
     }
     if last == 0 {
         out.block = .Blank

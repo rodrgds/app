@@ -88,7 +88,7 @@ test "state carries across lines" {
     assert s == .Frontmatter
     s = mark.line("  ...", s, mut l)
     assert s == .Frontmatter
-    s = mark.line("... ", s, mut l)
+    s = mark.line("... \t\r", s, mut l)
     assert s == .Body && l.block == .FrontmatterRule
 }
 
