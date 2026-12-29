@@ -85,13 +85,6 @@ fn tab(s: State, i: u64, w: f32, p: look.Palette, mut v: ui.View<Msg>) {
     })
     v.row_ix(i, ui.Box { w: if sole { .Hug } else { .Fixed(w) }, h: .Fixed(TAB_H), gap: 4.0, pad: ui.Insets { left: 10.0, right: 4.0 }, align: .Center, style: st }) { mut v =>
         v.on_click(.PickTab(i))
-        v.on_input_masked(ui.InputMask.of(.Down)) { move ev =>
-            match ev.kind {
-                .Down { button: .Middle, .. } => if sole { .Pass } else { .Send(.CloseTab(i)) }
-                .Down { button: .Right, .. } => .Send(.OpenMenu(.Tab(i), look.spot(ev)))
-                _ => .Pass
-            }
-        }
         if !sole { v.on_drag { ev => .Some(.DragTab(i, ev)) } }
         let ink = v.style(ui.Style { color: .Some(if on && !sole { p.text } else { p.muted }), font: ui.Font.sized(13.0, ui.FACE_REGULAR), text_trim: .Cap })
         v.text_box("label", title(s.tabs[i].page), if sole { .Hug } else { .Fill }, .Fixed(TAB_H), ink)
@@ -102,6 +95,14 @@ fn tab(s: State, i: u64, w: f32, p: look.Palette, mut v: ui.View<Msg>) {
             }
             v.on_click(.CloseTab(i))
             v.describe_label("Close tab")
+        }
+    }
+    // Belongs to the element closed last, so it comes after the tab's body.
+    v.on_input_masked(ui.InputMask.of(.Down)) { move ev =>
+        match ev.kind {
+            .Down { button: .Middle, .. } => if sole { .Pass } else { .Send(.CloseTab(i)) }
+            .Down { button: .Right, .. } => .Send(.OpenMenu(.Tab(i), look.spot(ev)))
+            _ => .Pass
         }
     }
 }
