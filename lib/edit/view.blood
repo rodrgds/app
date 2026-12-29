@@ -293,18 +293,19 @@ pub fn draw<M: std.Clone + std.Storable>(s: edit.State, p: look.Palette, mut v: 
         while i < s.doc.lines.len() && y - s.doc.lines[i].laid.lift < s.height {
             let o: view edit.Laid = s.doc.lines[i].laid
             if s.mark_of(i, p) is .Some(m) {
-                v.col_ix(i, ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: s.left + m.1.x, top: y - o.lift + m.1.y, right: 0.0, bottom: 0.0 } }) { mut v => look.icon(mut v, "icon", m.0, m.1.w, m.2) }
+                v.col_ix(i, look.over(s.left + m.1.x, y - o.lift + m.1.y, m.1.w, m.1.w)) { mut v => look.icon(mut v, "icon", m.0, m.1.w, m.2) }
             }
             if o.block is .Embed && o.cells.len() == 1 && o.targets.len() > 0 {
                 if s.image(o.targets[0]) is .Some(im) && im.id.raw != 0 {
                     let w = std.num.min(im.w, s.width)
-                    v.col_ix(i, ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: s.left, top: y + 8.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-                        v.image("image", ui.Size { w, h: im.h * (w / im.w) }, im.id)
+                    let h = im.h * (w / im.w)
+                    v.col_ix(i, look.over(s.left, y + 8.0, w, h)) { mut v =>
+                        v.image("image", ui.Size { w, h }, im.id)
                     }
                 }
             }
             if o.tile is .Some(r) && tile_of(s.doc.lines[i].text) is .Some(.Picture { target, .. }) && s.image(target) is .Some(im) && im.id.raw != 0 {
-                v.col_ix(i, ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: s.left + o.left, top: y - o.lift, right: 0.0, bottom: 0.0 } }) { mut v =>
+                v.col_ix(i, look.over(s.left + o.left, y - o.lift, r.w, r.h)) { mut v =>
                     let round = v.style(ui.Style { radius: 6.0, clip_children: true })
                     v.col("frame", ui.Box { w: .Fixed(r.w), h: .Fixed(r.h), style: round }) { mut v => v.image("image", r, im.id) }
                 }

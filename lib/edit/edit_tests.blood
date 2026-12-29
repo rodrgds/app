@@ -328,3 +328,28 @@ test "finding text walks the matches, whatever their case, and follows edits" {
         assert s.seek_count() == (0, 0)
     }
 }
+
+test "a picture scrolled half away sits half above the view" {
+    provide { look.Metrics.Fixed } {
+        let s = edit.State.open("![[a.jpg]]\n\n${"line\n".repeat(60)}", "")
+        s.images.push(edit.Image { target: "a.jpg", id: ui.ImageId { raw: 1 }, w: 400.0, h: 300.0 })
+        s.caret = edit.Pos { line: 5, col: 0 }
+        s.anchor = s.caret
+        s.settle(600.0, 500.0)
+        let w = ui.Scene.open<u32>(256, 600.0, 500.0)
+        defer w.close()
+        let sh = ui.FakeShell {}
+        for off in [0.0f32, 100.0, 250.0] {
+            s.off = off
+            s.settle(600.0, 500.0)
+            w.invalidate()
+            let _ = w.step_with(s, mut sh, ui.OutlineText {}, picture_page)
+            let .Some(r) = w.rect_of(ui.Id.root().child("page").child("editor").index(0).child("image")) else { assert false; return }
+            assert r == ui.Rect.new(s.left, 8.0 - off, 400.0, 300.0)
+        }
+    }
+}
+
+fn picture_page(s: edit.State, mut v: ui.View<u32>) {
+    v.stack("page", ui.Box { w: .Fill, h: .Fill }) { mut v => edit.draw(s, look.dark(), mut v) { move _ => 0u32 } }
+}

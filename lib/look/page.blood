@@ -15,6 +15,12 @@ pub fn page_room(width: f32) -> f32 {
 /// Left edge of the content, centered when the page is wider than it.
 pub fn page_left(width: f32) -> f32 { std.f32.floor((width - page_room(width)) / 2.0) }
 
+/// A box whose one child, `w` by `h`, lands at `x`, `y`, also when that is left of or above the parent.
+/// Negative padding counts as zero, so padding alone would leave the child stuck at the edge.
+pub fn over(x: f32, y: f32, w: f32, h: f32) -> ui.Box {
+    ui.Box { w: .Fixed(std.num.max(x + w, 0.0)), h: .Fixed(std.num.max(y + h, 0.0)), align: .End, justify: .End }
+}
+
 /// The title and what stands beside it, scrolled up by `off`. Put it in a stack over the page.
 /// `tools` starts right after the title, so a spacer sends the rest to the right edge.
 pub fn page_head<M>(mut v: ui.View<M>, p: Palette, title: str, width: f32, off: f32, tools: |mut ui.View<M>| -> ()) {

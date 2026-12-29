@@ -15,6 +15,13 @@ fn phone_rig(move s: State) -> Phone {
 
 fn Phone.finger(mut f: Phone, kind: u32, x: f32, y: f32, after: f64) -> bool { f.now += after; touch(mut f.r.s, 1, kind, x, y, f.now) }
 
+/// Where something is on the screen right now.
+fn Phone.spot(mut f: Phone, id: ui.Id) -> ui.Rect {
+    f.r.w.invalidate()
+    let _ = f.r.w.step_with(f.r.s, mut f.r.sh, ui.OutlineText {}, paint)
+    if f.r.w.rect_of(id) is .Some(r) { r } else { ui.Rect.new(-9999.0, 0.0, 0.0, 0.0) }
+}
+
 /// Let everything come to rest, doing what the browser host does between frames.
 fn Phone.rest(mut f: Phone) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, ui.WindowHost, Chooser } {
     for _ in 0..200 {
@@ -60,6 +67,27 @@ test "the drawer moves exactly as far as the finger, and a slow short pull lets 
     }
 }
 
+test "the drawer comes in from the left edge with the finger, and leaves the same way" {
+    provide { std.sys.Host, ui.WindowHost, Chooser.Nothing } {
+        let t = std.r#test.TempDir.with_prefix("rgo-app")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let f = phone_rig(fixture(t.path())?)
+        let places = ui.Id.root().child("window").child("drawer").child("places")
+        let _ = f.finger(1, 100.0, 400.0, 0.0)
+        for (x, shown) in [(112.0f32, 0.0f32), (162.0, 50.0), (300.0, 188.0), (222.0, 110.0)] {
+            let _ = f.finger(2, x, 400.0, 16.0)
+            if shown > 0.0 { assert f.spot(places) == ui.Rect.new(shown - 320.0, 0.0, 320.0, 844.0) }
+        }
+        // Let go, it slides the rest of the way instead of jumping there.
+        let _ = f.finger(3, 222.0, 400.0, 200.0)
+        let _ = animate(mut f.r.s, f.now)
+        f.now += 16.0
+        let _ = animate(mut f.r.s, f.now)
+        let r = f.spot(places)
+        assert r.x < -210.0 && r.x > -320.0
+    }
+}
+
 test "a slow small pull gives a sheet back, a flick closes it" {
     provide { std.sys.Host, ui.WindowHost, Chooser.Nothing } {
         let t = std.r#test.TempDir.with_prefix("rgo-app")?
@@ -86,11 +114,11 @@ test "sliding from the round button to New note opens one that takes typing" {
         let t = std.r#test.TempDir.with_prefix("rgo-app")?
         defer std.r#test.TempDir.close_quiet(move t)
         let f = phone_rig(fixture(t.path())?)
-        assert f.finger(1, 44.0, 766.0, 0.0)
+        assert f.finger(1, 346.0, 766.0, 0.0)
         // The menu ends at 810 and has six rows of 52, so the second one is around 576.
-        for y in [740.0f32, 660.0, 576.0] { assert f.finger(2, 60.0, y, 16.0) }
+        for y in [740.0f32, 660.0, 576.0] { assert f.finger(2, 330.0, y, 16.0) }
         assert f.r.s.hand.panel == Panel.Menu && f.r.s.hand.pick == .Some(1)
-        assert f.finger(3, 60.0, 576.0, 16.0)
+        assert f.finger(3, 330.0, 576.0, 16.0)
         f.rest()
         assert f.r.s.tabs[f.r.s.at].page == Page.Note("inbox/Untitled.md")
         assert f.r.s.hand.panel == Panel.None && f.r.s.typing()

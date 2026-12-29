@@ -246,7 +246,7 @@ fn State.fab_shown(s: State) -> bool { s.phone() && s.mobile.keyboard <= 0.0 && 
 
 fn State.fab_box(s: State) -> ui.Rect {
     let lift = std.num.max(s.mobile.bottom, 8.0) + FAB_GAP
-    ui.Rect { x: FAB_GAP, y: s.h - lift - FAB + s.hand.fab.x * (FAB + lift), w: FAB, h: FAB }
+    ui.Rect { x: s.w - s.mobile.right - FAB_GAP - FAB, y: s.h - lift - FAB + s.hand.fab.x * (FAB + lift), w: FAB, h: FAB }
 }
 
 /// The menu item under a point.

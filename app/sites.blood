@@ -96,7 +96,7 @@ const HEAD_GAP: f32 = 18.0
 fn head(s: State, n: Note, p: look.Palette, mut v: ui.View<Msg>) {
     let .Some(y) = n.e.head_y() else { return }
     let height = n.e.head_height() - HEAD_GAP
-    v.col("head", ui.Box { w: .Fixed(n.e.left + n.e.width), h: .Fixed(std.num.max(y + height, 0.0)), pad: ui.Insets { left: n.e.left, top: y } }) { mut v =>
+    v.col("head", look.over(n.e.left, y, n.e.width, height)) { mut v =>
         v.col("fields", ui.Box { w: .Fixed(n.e.width), h: .Fixed(height) }) { mut v =>
             if n.form is .Some(f) { form.draw(f, n.e.width, p, mut v) { move m => Msg.Form(move m) } } else {
                 site.header(s.site, n.e.width, p, mut v) { move m => Msg.Site(move m) }

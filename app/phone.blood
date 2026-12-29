@@ -83,7 +83,7 @@ fn edge(x: f32, mut v: ui.View<Msg>) {
     let middle = ui.Color.from_rgb(0x000000, 0.06)
     let dark = ui.Color.from_rgb(0x000000, 0.2)
     let half: f32 = 12.0
-    v.row("edge", ui.Box { w: .Fixed(x), h: .Fill, pad: ui.Insets { left: x - 2.0 * half } }) { mut v =>
+    v.row("edge", ui.Box { w: .Fixed(x), h: .Fill, justify: .End }) { mut v =>
         let far = v.style(ui.Style { overlay: true, blocks_input: false, gradient: .Some(ui.Gradient { from: clear, to: middle }) })
         let near = v.style(ui.Style { overlay: true, blocks_input: false, gradient: .Some(ui.Gradient { from: middle, to: dark }) })
         v.rect("far", ui.Box { w: .Fixed(half), h: .Fill, style: far })
@@ -99,7 +99,7 @@ fn phone(s: State, p: look.Palette, mut v: ui.View<Msg>) {
         if s.hand.under is .Some(under) {
             // The page behind moves a third as far, so it seems to lie deeper.
             let x = (back - s.w) / 3.0
-            v.row("under", ui.Box { w: .Fixed(s.w), h: .Fill, pad: ui.Insets { left: x } }) { mut v =>
+            v.row("under", look.over(x, 0.0, s.w, s.h)) { mut v =>
                 v.col("page", ui.Box { w: .Fixed(s.w), h: .Fill }) { mut v => header(s, under, p, mut v); body(s, under, p, mut v) }
             }
         }
@@ -129,7 +129,7 @@ fn phone(s: State, p: look.Palette, mut v: ui.View<Msg>) {
     if drawer > 0.0 {
         let w = s.drawer_width()
         shade(mut v, "aside", drawer, 0.45 * drawer / w, .Some(.Run(.ToggleSidebar)))
-        v.row("drawer", ui.Box { w: .Fixed(drawer), h: .Fill, pad: ui.Insets { left: drawer - w } }) { mut v =>
+        v.row("drawer", look.over(drawer - w, 0.0, w, s.h)) { mut v =>
             let st = v.style(ui.Style { bg: .Some(p.bg), overlay: true, clip_children: true })
             v.col("places", ui.Box { w: .Fixed(w), h: .Fill, pad: ui.Insets { top: s.mobile.top, bottom: s.mobile.bottom }, style: st }) { mut v =>
                 side.draw(s.side, p, mut v) { move m => Msg.Side(move m) }
@@ -213,8 +213,10 @@ fn open_tabs(s: State, p: look.Palette, mut v: ui.View<Msg>) {
                 let x = if i == s.hand.row_at { s.hand.row.x } else { 0.0 }
                 let st = v.style(ui.Style { bg: .Some(if x < 0.0 { p.red } else { ui.Color.clear() }), clip_children: true })
                 v.row_at("tab", i, ui.Box { w: .Fixed(s.w), h: .Fixed(TAB_ROW), style: st }) { mut v =>
-                    v.row("slide", ui.Box { w: .Fixed(s.w + x), h: .Fill, pad: ui.Insets { left: x }, style: v.style(ui.Style { bg: .Some(p.raised) }) }) { mut v =>
-                        line(mut v, 0, icon_of(s.tabs[i].page), title(s.tabs[i].page), "", i == s.at, TAB_ROW, p, .PickTab(i))
+                    v.row("slide", ui.Box { style: v.style(ui.Style { bg: .Some(p.raised) }), ..look.over(x, 0.0, s.w, TAB_ROW) }) { mut v =>
+                        v.row("tab", ui.Box { w: .Fixed(s.w), h: .Fixed(TAB_ROW) }) { mut v =>
+                            line(mut v, 0, icon_of(s.tabs[i].page), title(s.tabs[i].page), "", i == s.at, TAB_ROW, p, .PickTab(i))
+                        }
                     }
                 }
             }
@@ -226,9 +228,12 @@ fn toolbar(s: State, p: look.Palette, mut v: ui.View<Msg>) {
     let bg = v.style(ui.Style { bg: .Some(p.raised), clip_children: true })
     v.row("tools", ui.Box { h: .Fixed(TOOL_H), align: .Center, style: bg }) { mut v =>
         let clip = v.style(ui.Style { clip_children: true })
-        v.row("strip", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets { left: 4.0 + s.hand.tools.x }, style: clip }) { mut v =>
+        v.row("strip", ui.Box { w: .Fill, h: .Fill, style: clip }) { mut v =>
             let list = tools()
-            for i in 0..list.len() { tool(mut v, i, list[i].icon, list[i].label, p) }
+            let all = TOOL_W * list.len().to_f32()
+            v.row("slide", look.over(4.0 + s.hand.tools.x, 0.0, all, TOOL_H)) { mut v =>
+                v.row("list", ui.Box { w: .Fixed(all), h: .Fixed(TOOL_H) }) { mut v => for i in 0..list.len() { tool(mut v, i, list[i].icon, list[i].label, p) } }
+            }
         }
         v.rect("line", ui.Box { w: .Fixed(1.0), h: .Fixed(24.0), style: v.style(ui.Style { bg: .Some(p.edge) }) })
         tool(mut v, tools().len(), "keyboard-off", "Hide the keyboard", p)

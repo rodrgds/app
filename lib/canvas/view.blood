@@ -213,9 +213,10 @@ fn State.picture<M>(s: State, i: u64, mut v: ui.View<M>) {
     if n.kind == "file" && s.image(n.body) is .Some(im) && im.id.raw != 0 && im.w > 0.0 && im.h > 0.0 {
         let k = std.num.min((b.w - 6.0) / im.w, (b.h - 6.0) / im.h)
         if k <= 0.0 { return }
-        let pad = ui.Insets { left: b.x + (b.w - im.w * k) * 0.5, top: b.y + (b.h - im.h * k) * 0.5, right: 0.0, bottom: 0.0 }
-        v.col_ix(i, ui.Box { w: .Hug, h: .Hug, pad }) { mut v =>
-            v.image("picture", ui.Size { w: im.w * k, h: im.h * k }, im.id)
+        let w = im.w * k
+        let h = im.h * k
+        v.col_ix(i, look.over(b.x + (b.w - w) * 0.5, b.y + (b.h - h) * 0.5, w, h)) { mut v =>
+            v.image("picture", ui.Size { w, h }, im.id)
         }
         return
     }

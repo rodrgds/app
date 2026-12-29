@@ -42,7 +42,7 @@ step through daily notes. Everything else is in `app/features.blood`.
 ## Phone
 
 Below 680 pt with a touch screen the app has its own layout: a header, a drawer, a round button at the
-bottom left and sheets. The gesture rules are written at the top of `app/mobile.blood`.
+bottom right and sheets. The gesture rules are written at the top of `app/mobile.blood`.
 
 - `look.modal` turns into a sheet by itself. Contents that need a height take it from
   `p.sheet.room(v.height())`.
