@@ -125,12 +125,36 @@ for name, size in [("icon", 512), ("maskable", 512), ("apple-touch-icon", 180), 
 for path in (here / "static").iterdir():
     if path.is_file():
         shutil.copyfile(path, out / path.name)
-wasm = (out / "app.wasm").read_bytes()
-(out / "app.wasm.gz").write_bytes(gzip.compress(wasm, compresslevel=9, mtime=0))
 worker = out / "sw.js"
 if worker.exists():
     digest = hashlib.sha256()
     for path in sorted(out.iterdir()):
-        if path.is_file() and path.suffix != ".gz":
+        if path.is_file() and path.suffix not in (".gz", ".br"):
             digest.update(path.read_bytes())
     worker.write_text(worker.read_text().replace("BUILD_ID", digest.hexdigest()[:16]))
+
+def brotli(data):
+    """Smaller than gzip by a quarter. Without a compressor the server sends the gzip one."""
+    try:
+        import brotli
+        return brotli.compress(data, quality=11)
+    except ImportError:
+        pass
+    for tool in (["brotli"], ["nix", "shell", "nixpkgs#brotli", "-c", "brotli"]):
+        if shutil.which(tool[0]):
+            made = subprocess.run([*tool, "-q", "11", "-c"], input=data, capture_output=True)
+            if made.returncode == 0 and made.stdout:
+                return made.stdout
+
+
+for path in sorted(out.iterdir()):
+    if path.suffix not in (".wasm", ".js", ".css", ".html", ".webmanifest", ".json", ".ttf"):
+        continue
+    small, smaller = Path(f"{path}.gz"), Path(f"{path}.br")
+    if smaller.exists() and small.exists() and min(small.stat().st_mtime, smaller.stat().st_mtime) > path.stat().st_mtime:
+        continue
+    data = path.read_bytes()
+    small.write_bytes(gzip.compress(data, compresslevel=9, mtime=0))
+    smaller.unlink(missing_ok=True)
+    if packed := brotli(data):
+        smaller.write_bytes(packed)
