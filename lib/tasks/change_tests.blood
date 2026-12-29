@@ -210,3 +210,27 @@ test "adding goals creates a quarter and appends without reformatting its notes"
         assert std.sys.Fs.read_text(file)? == "# Plans\r\nNo final newline\r\n- [ ] Ler [[Livro]]"
     }
 }
+
+test "renaming and deleting a goal preserve neighboring bytes and reject stale edits" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("rgo-app-edit-goals")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let root = temp.path()
+        let day = "2026-12-27"
+        let file = "$root/quarters/2026-Q4.md"
+        std.sys.Fs.make_dir_all("$root/quarters")?
+        let before = "# Plan\r\n- [ ] Same\r\n  - [X]   Same  \r\nKeep this"
+        std.sys.write_text(file, before)?
+        let goal = load(root, day)?.goals[1].clone()
+        let rename = Change.RenameGoal { goal: goal.clone(), text: "Ler [[Um livro]]" }
+        assert (try apply(root, day, .RenameGoal { goal: goal.clone(), text: "Two\nlines" })) is .Err(.Invalid(_))
+        apply(root, day, rename)?
+        let updated = "# Plan\r\n- [ ] Same\r\n  - [X]   Ler [[Um livro]]  \r\nKeep this"
+        assert std.sys.Fs.read_text(file)? == updated
+        assert (try apply(root, day, rename)) is .Err(.Changed(_))
+        assert (try apply(root, day, .DeleteGoal(goal))) is .Err(.Changed(_))
+        assert std.sys.Fs.read_text(file)? == updated
+        apply(root, day, .DeleteGoal(load(root, day)?.goals[1].clone()))?
+        assert std.sys.Fs.read_text(file)? == "# Plan\r\n- [ ] Same\r\nKeep this"
+    }
+}
