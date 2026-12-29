@@ -210,6 +210,12 @@ test "a gallery fills the column, and its captions are edited in place" {
         assert s.caret.line == 2
         typed(mut s, "!")
         assert s.doc.lines[2].text == "> ![[b.jpg]] two!"
+        // Clicking the picture itself shows it large, among the others.
+        out.clear()
+        edit.on(mut s, .Down { x: 590.0, y: row + 100.0, clicks: 1, shift: false, cmd: false }, mut out)
+        assert out.len() == 1 && out[0] is .OpenPicture(target) && target == "b.jpg"
+        let all = s.pictures()
+        assert all.len() == 3 && all[1].caption == "two!"
         // The play button opens the video.
         out.clear()
         edit.on(mut s, .Down { x: 500.0, y: s.line_y(4) + 60.0, clicks: 1, shift: false, cmd: false }, mut out)

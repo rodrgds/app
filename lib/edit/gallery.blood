@@ -136,3 +136,34 @@ pub fn State.picture_room(s: edit.State, target: str) -> ui.Size {
     }
     ui.Size { w: s.width, h: 100000.0 }
 }
+
+/// The picture drawn on a line, if the point is on it and not on its caption or source.
+fn State.picture_at(mut s: edit.State, i: u64, y: f32) -> Option<str> needs { look.Metrics } {
+    let text_top = s.line_y(i) + s.doc.lines[i].laid.top
+    let l: view edit.Ln = s.doc.lines[i]
+    if l.laid.tile is .Some {
+        if y < text_top && tile_of(l.text) is .Some(.Picture { target, .. }) { return .Some(target) }
+        return .None
+    }
+    if l.laid.block is .Embed && l.laid.cells.len() == 1 && l.laid.targets.len() > 0 && s.image(l.laid.targets[0]) is .Some(im) && im.id.raw != 0 { return .Some(im.target) }
+    .None
+}
+
+/// Every picture in the note, in order, with its caption.
+pub fn State.pictures(s: edit.State) -> Vec<edit.Shown> {
+    let out: Vec<edit.Shown> = []
+    for l in s.doc.lines {
+        if tile_of(l.text) is .Some(.Picture { target, .. }) {
+            let end = l.text.find("]]") ?? continue
+            out.push(edit.Shown { target, caption: l.text[end + 2..].trim() })
+        } else if l.text.trim_view().starts_with("![[") {
+            let inner = l.text.trim()[3..]
+            let end = inner.find("]]") ?? continue
+            let bar = std.num.min(inner.find("|") ?? end, end)
+            if is_image(inner[..bar]) { out.push(edit.Shown { target: inner[..bar].trim(), caption: "" }) }
+        }
+    }
+    out
+}
+
+pub struct Shown { pub target: str, pub caption: str }

@@ -63,6 +63,8 @@ pub enum Action {
     OpenLink { target: str, new_tab: bool }
     OpenUrl(str)
     OpenTag(str)
+    /// A picture was clicked, to be seen large.
+    OpenPicture(str)
     /// The title was clicked, to give the note another name.
     Title
     Changed
@@ -492,6 +494,7 @@ pub fn on(mut s: edit.State, move msg: edit.Msg, mut out: Vec<edit.Action>) need
             if s.doc.lines[p.line].laid.tile is .Some && tile_of(s.doc.lines[p.line].text) is .Some(.Video) && !shift && y < s.line_y(p.line) + s.doc.lines[p.line].laid.top {
                 for t in s.doc.lines[p.line].laid.targets { follow(mark.URL, t.clone(), false, mut out); return }
             }
+            if clicks == 1 && !shift && s.picture_at(p.line, y) is .Some(target) { out.push(.OpenPicture(target)); return }
             // A plain click follows a link unless the caret is already on its line.
             if clicks == 1 && !shift && s.link_at(p) is .Some(hit) && (cmd || p.line != s.caret.line) {
                 let (flags, target) = move hit

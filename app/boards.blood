@@ -40,11 +40,10 @@ fn State.next_on_board(mut s: State, i: u64) -> bool needs { std.sys.Fs, ui.Wind
     let more = true
     provide { look.Metrics.Host(s.host) } {
         if b.pending { b.prepare() } else if (try b.wanted.pop()) is .Ok(target) {
-            // Loaded at the card's own size, so zooming in doesn't blur it.
-            let w = b.picture_room(target) / std.num.min(b.zoom, 1.0)
+            let w = b.picture_room(target)
             let path = vault.resolve(s.index, from, target) ?? target.clone()
             let (id, size) = s.upload(path, ui.Size { w, h: 4000.0 }) ?? (ui.ImageId { raw: 0 }, ui.Size { w: 16.0, h: 10.0 })
-            b.images.push(canvas.Image { target, id, w: size.w, h: size.h })
+            release(s.host, b.put_image(canvas.Image { target, id, w: size.w, h: size.h }))
         } else if (try b.wanted_notes.pop()) is .Ok(target) {
             let path = vault.resolve(s.index, from, target) ?? target.clone()
             let text = if (try vault.read(s.root, path)) is .Ok(doc) { doc.text.clone() } else { "" }

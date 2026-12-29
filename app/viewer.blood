@@ -1,0 +1,63 @@
+/// Pictures seen large, over the page. Arrows go through the others in the note, Escape closes.
+namespace app
+
+pub struct Viewer {
+    pub list: Vec<edit.Shown>
+    pub at: u64
+    pub from: str
+    pub id: ui.ImageId = ui.ImageId { raw: 0 }
+    pub size: ui.Size = ui.Size { w: 0.0, h: 0.0 }
+}
+
+const EDGE: f32 = 56.0
+
+fn State.view_picture(mut s: State, i: u64, target: str) needs { std.sys.Fs, ui.WindowHost } {
+    let list = s.notes[i].e.pictures()
+    let at = (list.find_index { l => l.target == target }) ?? 0
+    if list.is_empty() { return }
+    s.viewer = .Some(Viewer { list: move list, at, from: s.notes[i].path.clone() })
+    s.step_picture(0)
+}
+
+/// Go to another picture. Only the one on screen is kept in memory.
+fn State.step_picture(mut s: State, by: i64) needs { std.sys.Fs, ui.WindowHost } {
+    let .Some(o) = std.mem.replace(mut s.viewer, .None) else { return }
+    let to = o.at.to_i64() + by
+    if to >= 0 && to < o.list.len().to_i64() {
+        release(s.host, [o.id])
+        o.at = to.to_u64()
+        let target = o.list[o.at].target.clone()
+        let path = vault.resolve(s.index, o.from, target) ?? target
+        let (id, size) = s.upload(path, ui.Size { w: s.w - EDGE * 2.0, h: s.h - EDGE * 2.0 }) ?? (ui.ImageId { raw: 0 }, ui.Size { w: 0.0, h: 0.0 })
+        o.id = id
+        o.size = size
+    }
+    s.viewer = .Some(move o)
+}
+
+fn State.close_viewer(mut s: State) needs { ui.WindowHost } {
+    let .Some(o) = std.mem.replace(mut s.viewer, .None) else { return }
+    release(s.host, [o.id])
+}
+
+fn viewer(o: Viewer, mut v: ui.View<Msg>) {
+    let dark = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.from_rgb(0x000000, 0.93)) })
+    v.stack("viewer", ui.Box { w: .Fill, h: .Fill, style: dark }) { mut v =>
+        v.col("middle", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            if o.id.raw != 0 {
+                // A small picture may grow until one of its pixels covers one of the screen's.
+                let k = std.num.min(2.0, std.num.min((v.width() - EDGE * 2.0) / o.size.w, (v.height() - EDGE * 2.0) / o.size.h))
+                v.image("picture", ui.Size { w: o.size.w * k, h: o.size.h * k }, o.id)
+            }
+        }
+        v.on_click(.CloseViewer)
+        v.col("foot", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .End, pad: ui.Insets { bottom: 18.0 } }) { mut v =>
+            let ink = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xCECDC3, 1.0)), font: ui.Font.sized(13.0, ui.FACE_REGULAR) })
+            let where = "${o.at + 1} of ${o.list.len()}"
+            v.text("caption", if o.list[o.at].caption.is_empty() { where } else { "${o.list[o.at].caption}  ·  $where" }, ink)
+        }
+        v.key(.Escape, ui.Mods {}, .CloseViewer)
+        v.key(.Left, ui.Mods {}, .StepPicture(-1))
+        v.key(.Right, ui.Mods {}, .StepPicture(1))
+    }
+}

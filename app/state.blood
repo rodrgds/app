@@ -80,6 +80,8 @@ pub struct State {
     pub quarters: year.Quarters
     /// The note being given a new name.
     pub naming: Option<Naming> = .None
+    /// The picture shown large over the page.
+    pub viewer: Option<Viewer> = .None
     /// A saved note may hold tasks the Tasks page hasn't read.
     pub tasks_stale: bool = false
     /// Note texts are handed to search the first time it opens, then kept in step.
