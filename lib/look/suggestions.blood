@@ -1,0 +1,44 @@
+/// A nonmodal picker by a caret or field. Use the same coordinates for the anchor
+/// and the available area of the stack, excluding keyboards and toolbars.
+namespace look
+
+pub fn suggestion_height(p: Palette) -> f32 { if p.sheet.on { TOUCH } else { ROW_HEIGHT } }
+
+/// The body gets the number of visible rows and the panel width. It owns
+/// navigation and scrolling. Keep seven points of padding around the rows.
+pub fn suggestions<M>(mut v: ui.View<M>, key: str, p: Palette, anchor: ui.Rect, area: ui.Rect, count: u64,
+    body: |u64, f32, mut ui.View<M>| -> ()) {
+    if count == 0 { return }
+    let row = suggestion_height(p)
+    let below = area.y + area.h - anchor.y - anchor.h - 12.0
+    let above = anchor.y - area.y - 12.0
+    let room = std.num.max(above, below)
+    let page = std.num.min(std.num.min(count, 8), std.num.max(1.0, (room - 14.0) / row).to_u64())
+    let h = row * page.to_f32() + 14.0
+    let w = std.num.clamp(area.w - 16.0, 1.0, 360.0)
+    let left = area.x + std.num.clamp(anchor.x - area.x, 8.0, std.num.max(8.0, area.w - w - 8.0))
+    let y = if below >= h || below >= above { anchor.y + anchor.h + 4.0 } else { anchor.y - h - 4.0 }
+    let top = std.num.clamp(y, area.y, area.y + std.num.max(0.0, area.h - h))
+    let panel = v.style(ui.Style {
+        overlay: true, blocks_input: true, bg: .Some(p.raised), radius: RADIUS, border: .Some(p.active), border_w: 1.0
+        shadow_alpha: 0.24, shadow_dy: 5.0, shadow_blur: 14.0, clip_children: true
+    })
+    let pos = v.open_col(key, ui.Box { h: .Fill, pad: ui.Insets { left, top } })
+    defer v.end(move pos)
+    let list = v.open_col("suggestions", ui.Box { w: .Fixed(w), h: .Fixed(h), style: panel })
+    defer v.end(move list)
+    body(page, w, mut v)
+}
+
+/// Use with row_ix followed by suggestion_hit. The field keeps the keyboard.
+pub fn suggestion_box<M>(mut v: ui.View<M>, p: Palette, selected: bool) -> ui.Box {
+    let style = v.style(ui.Style { bg: .Some(if selected { p.edge } else { ui.Color.clear() }), radius: RADIUS })
+    ui.Box { h: .Fixed(suggestion_height(p)), gap: 9.0, pad: ui.Insets.xy(10.0, 0.0), align: .Center, style }
+}
+
+pub fn suggestion_hit<M>(mut v: ui.View<M>, label: str, selected: bool, move click: M, move hover: M) {
+    v.on_click(move click)
+    v.describe_click_label(label)
+    v.describe(if selected { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+    v.on_input_masked(ui.InputMask.of(.Move)) { move _ev => .Send(move hover) }
+}
