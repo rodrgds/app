@@ -23,7 +23,11 @@ pub fn main() -> u8 {
         let settings = setup(if dir.is_empty() { home() } else { dir.clone() })
         let root = if args.is_empty() { settings.vault.clone() } else { args[0].clone() }
         if root.is_empty() { std.sys.Stdio.eprintln("Put {\"vault\": \"/path/to/vault\"} in $dir/config.json"); return 2 }
+        // Start before listing so an edit during startup cannot slip between the two.
+        let watcher = (try vault.native.Watcher.open(root)).ok()
+        defer { if move watcher is .Some(w) { w.close() } }
         let s = open(root) catch { _ => { std.sys.Stdio.eprintln("Can't open the vault at $root"); return 1 } }
+        s.watching = watcher is .Some
         if !dir.is_empty() { s.restore(dir) }
         let shot = if args.len() > 2 && args[args.len() - 2] == "--shot" { args[args.len() - 1].clone() } else { "" }
         if args.len() > 1 && args[1] != "--shot" { s.show(page_for(args[1]), false) }
@@ -39,8 +43,6 @@ pub fn main() -> u8 {
             s.side.collapsed = true
         }
 
-        let watcher: Option<vault.native.Watcher> = .None
-        defer { if move watcher is .Some(w) { w.close() } }
         mac.keep_own_session()
         mac.listen_for_links()
         let pane = Pane.new(settings.preview)
@@ -64,7 +66,12 @@ pub fn main() -> u8 {
                 }
                 if info.focused != s.focused {
                     s.focused = info.focused
-                    if s.focused { s.refresh() } else { let _ = s.save_all(); if !dir.is_empty() { s.remember(dir) } }
+                    if s.focused {
+                        if !s.watching { s.refresh() }
+                    } else {
+                        let _ = s.save_all()
+                        if !dir.is_empty() { s.remember(dir) }
+                    }
                     r.invalidate_all()
                 }
             }
@@ -88,8 +95,6 @@ pub fn main() -> u8 {
                         .Err(_) => { w.close(); s.watching = false; .None }
                     }
                 }
-                // Watching starts before the notes are read, so a change in between is still seen.
-                .None if frames == 1 => match (try vault.native.Watcher.open(s.root)) { .Ok(w) => { s.watching = true; .Some(move w) }, .Err(_) => .None }
                 .None => .None
             }
             // Links, tags and properties are read once the window is up, a slice per frame, so the
