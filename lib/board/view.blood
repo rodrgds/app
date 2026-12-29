@@ -283,7 +283,7 @@ pub fn draw<M: std.Clone + std.Storable>(s: State, store: tasks.Store, today: st
             }
             if s.more != "" { more_actions(mut v, p) }
             if s.picker is .Some(pick) {
-                date_picker(mut v, pick, today, p)
+                date_picker(mut v, pick, today, s.inset_y, p)
             } else if s.detail is .Some(d) {
                 detail_modal(mut v, s, d, std.num.min(width, 628.0), p)
             }

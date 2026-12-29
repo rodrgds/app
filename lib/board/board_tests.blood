@@ -298,3 +298,16 @@ test "local artwork is rasterized at 2x and invalid or remote sources are reject
     assert raster("data:image/png;base64,invalid").is_none()
     assert raster("https://example.com/image.png").is_none()
 }
+
+test "the detail form can scroll to Save when the window is short" {
+    let h = harness(example())
+    event(mut h, .Resize { width: 620.0, height: 440.0 })
+    click(mut h, list_id().index(4).child("body"))
+    let save = form_id().child("actions").child("save")
+    event(mut h, .Wheel { x: 200.0, y: 200.0, dy: 350.0 })
+    let .Some(box) = h.w.rect_of(save) else { assert false; return }
+    assert box.y + box.h <= 440.0 && box.y > 60.0
+    click(mut h, save)
+    assert h.m.state.detail.is_none()
+    h.w.close()
+}

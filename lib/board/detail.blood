@@ -211,11 +211,24 @@ priv fn repeat_options(mut v: ui.View<Msg>, d: Detail, p: look.Palette) {
     }
 }
 
+// The standard look.modal card clips to the window. Keep all controls
+// reachable on a short screen without introducing scroll on a tall one.
+priv fn modal_body(mut v: ui.View<Msg>, key: str, box: ui.Box, inset: f32, needed: f32, body: |mut ui.View<Msg>| -> ()) {
+    let room = std.num.max(60.0, v.height() - inset - std.num.min(128.0, v.height() * 0.15) - 18.0)
+    if room < needed {
+        let clip = v.style(ui.Style { clip_children: true })
+        v.scroll(key, ui.Box { h: .Fixed(room), style: clip, ..box }) { mut v => body(mut v) }
+    } else {
+        v.col(key, box) { mut v => body(mut v) }
+    }
+}
+
 priv fn detail_modal(mut v: ui.View<Msg>, s: State, d: Detail, width: f32, p: look.Palette) {
     if d.browse { projects_picker(mut v, s, d, p); return }
     look.modal(mut v, "detail", p, 628.0, .Dismiss) { mut v =>
         let st = v.style(font(p.side_muted, 13.0, ui.FACE_MEDIUM))
-        v.col("form", ui.Box { gap: 8.0, pad: ui.Insets.xy(20.0, 16.0) }) { mut v =>
+        let needed = 454.0 + 34.0 * std.num.min(3, d.children.len()).to_f32()
+        modal_body(mut v, "form", ui.Box { gap: 8.0, pad: ui.Insets.xy(20.0, 16.0) }, s.inset_y, needed) { mut v =>
             v.row("head", ui.Box { h: .Fixed(28.0), align: .Center }) { mut v =>
                 v.text("heading", "Task details", st)
                 v.spacer("gap", .Fill, .Fill)

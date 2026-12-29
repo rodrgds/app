@@ -131,9 +131,9 @@ priv fn grid(mut v: ui.View<Msg>, pick: Picker, today: str, p: look.Palette) {
     }
 }
 
-priv fn date_picker(mut v: ui.View<Msg>, pick: Picker, today: str, p: look.Palette) {
+priv fn date_picker(mut v: ui.View<Msg>, pick: Picker, today: str, inset: f32, p: look.Palette) {
     look.modal(mut v, "picker", p, 350.0, .Dismiss) { mut v =>
-        v.col("calendar", ui.Box { pad: ui.Insets.xy(16.0, 14.0), gap: 4.0 }) { mut v =>
+        modal_body(mut v, "calendar", ui.Box { pad: ui.Insets.xy(16.0, 14.0), gap: 4.0 }, inset, 424.0) { mut v =>
             let st = v.style(font(p.text, look.UI_PT, ui.FACE_SEMIBOLD))
             let title = if pick.deadline { "Deadline" } else { "Due date" }
             v.row("heading", ui.Box { h: .Fixed(28.0), align: .Center }) { mut v =>
