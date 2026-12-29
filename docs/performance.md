@@ -27,3 +27,21 @@ on the fixture. Timings are medians. Sizes exclude instrumentation.
 | `--opt 3 --lto thin` | 5,862,533 | 11 µs | 2.35 ms |
 | `--opt s --lto thin` | 4,576,341 | 11 µs | 2.93 ms |
 | `--opt z --lto thin` | 3,905,861 | 23 µs | 2.97 ms |
+
+## Resizing on macOS
+
+Compare the same page at the same size, with the caret idle. Use `vmmap -summary PID`
+for the physical footprint and its peak, and `footprint -p PID` to separate
+IOSurface and GPU allocations from the heap. Sampling can itself wake the renderer.
+
+With a plain note, requesting 2340 by 1510 points and then the original 1280 by
+820 raised the physical footprint from 68 to 91 MiB and back to 69 MiB. The
+window manager retiled the window during this test. IOSurface accounted for
+33, 51 and 33 MiB respectively. Malloc Small stayed at 18 MiB throughout.
+The peak was 158 MiB. Repeating the resize with a smaller size ended at 68 MiB.
+
+Blood's macOS Metal host sizes its CAMetalLayer drawables in backing pixels and
+allows up to three. The old and new surfaces can coexist during resize. Continued
+redrawing also keeps graphics buffers resident. In the same test with the old
+blinking caret, around 49 MiB of graphics allocations stayed dirty while idle.
+The app’s heap stayed flat across repeated resizes.
