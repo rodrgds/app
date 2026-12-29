@@ -91,6 +91,7 @@ fn Layout.line(mut l: Layout, t: str, m: mark.Line, offset: u64) needs { look.Me
         l.runs.push(Run { box: ui.Rect.new(l.x - 21.0, l.y, 20.0, l.h), text: move marker, size, face: look.SERIF, flags: 0, task, source: offset + m.marker_start.to_u64() })
     }
     for g in m.spans {
+        if list && g.end <= m.marker_end { continue }
         if (g.flags & (mark.HIDDEN | mark.SYNTAX)) != 0 { continue }
         let code = (g.flags & mark.CODE) != 0 || m.block is .Code
         let bold = (g.flags & mark.BOLD) != 0 || m.block is .Heading { .. }
@@ -126,7 +127,7 @@ fn host_name(url: str) -> str {
     let start = try { url.find("://")? + 3 } catch { std.NotFound {} => 0 }
     let end = start
     while end < url.len() && url.byte(end) != '/' && url.byte(end) != '?' && url.byte(end) != '#' { end += 1 }
-    url[start..end].clone()
+    url[start..end].strip_prefix("www.") ?? url[start..end].clone()
 }
 
 fn picture(n: Node) -> bool {
@@ -143,9 +144,15 @@ fn layout(n: Node, raw: bool, previews: Map<str, str>) -> Layout needs { look.Me
     else if n.kind == "link" || n.kind == "file" {
         let title = if !n.title.is_empty() { n.title.clone() }
             else if n.kind == "link" { host_name(n.body) }
-            else { (std.path.file_name(n.body) ?? n.body.clone()).replace(".md", "") }
+            else {
+                let name = std.path.file_name(n.body) ?? n.body.clone()
+                name.strip_suffix(".md") ?? name.clone()
+            }
         l.h = 27.0
-        l.span(title, 19.0, look.SERIF_BOLD, 0, "", false, 0)
+        let heading = look.wrap(title, 19.0, look.SERIF_BOLD, n.box.w - PAD*2.0, 1)
+        if !heading.is_empty() {
+            l.runs.push(Run { box: ui.Rect.new(PAD, PAD, n.box.w - PAD*2.0, l.h), text: heading[0].clone(), size: 19.0, face: look.SERIF_BOLD, flags: 0 })
+        }
         l.wrap()
         l.h = 20.0
         if n.kind == "link" { l.span(n.body, look.UI_PT, 0, mark.URL, n.body, true, 0) }

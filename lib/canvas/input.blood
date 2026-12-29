@@ -136,8 +136,8 @@ fn State.input(mut s: State, move ev: ui.InputEvent, mut out: Vec<Action>) needs
         }
         .Cancel | .Blur => { s.up(true, mut out); s.space = false; s.finish() }
         .Wheel { dx, dy, .. } => {
-            if ev.mods.cmd || ev.mods.ctrl { s.scale_at(p, s.zoom * std.f32.exp(std.num.clamp(dy * 0.008, -1.0, 1.0))) }
-            else { s.left += dx; s.top += dy }
+            if ev.mods.cmd || ev.mods.ctrl { s.scale_at(p, s.zoom * std.f32.exp(std.num.clamp(-dy * 0.008, -1.0, 1.0))) }
+            else { s.left -= dx; s.top -= dy }
         }
         .Key { key, .. } => s.press(key, ev.mods, mut out)
         .KeyUp { key: .Space } => s.space = false

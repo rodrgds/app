@@ -94,3 +94,42 @@ test "type and erase UTF-8 in a new card, then browse the saved canvas read only
         assert text(page) == saved && out.len() == 1
     }
 }
+
+priv fn paint(s: State, mut v: ui.View<Msg>) {
+    draw(s, look.dark(), mut v) { move m => move m }
+}
+
+priv fn update(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    let out: Vec<Action> = []
+    provide { look.Metrics.Fixed } { on(mut s, move msg, mut out) }
+    for a in out { if a is .Focus(id) { cmds.focus(id) } }
+    cmds
+}
+
+test "scroll through the real scene, drag a visible card, then edit it from the keyboard" {
+    let s = new(PAIR)?
+    provide { look.Metrics.Fixed } { s.settle(800.0, 600.0) }
+    let scene = ui.Scene.open<Msg>(128, 800.0, 600.0)
+    defer scene.close()
+    let sh = ui.FakeShell {}
+    scene.prefer(.Instant)
+    let _ = scene.step_with(s, mut sh, ui.OutlineText {}, paint)
+    scene.input_with(mut s, .Wheel { x: 90.0, y: 80.0, dx: 20.0, dy: 40.0, precise: true }, paint, update)
+    assert s.left == -20.0 && s.top == -40.0
+    let events: Vec<ui.Input> = [
+        .Down { x: 70.0, y: 35.0 }
+        .Move { x: 110.0, y: 55.0 }
+        .Up { x: 110.0, y: 55.0 }
+        .Key { key: .Enter }
+        .Key { key: .Char { ch: 'a' }, mods: ui.Mods { cmd: true } }
+        .Commit { text: "Revised" }
+        .Key { key: .Escape }
+    ]
+    for ev in events {
+        let _ = scene.step_with(s, mut sh, ui.OutlineText {}, paint)
+        scene.input_with(mut s, ev, paint, update)
+    }
+    let saved = new(text(s))?
+    assert saved.nodes[0].box == ui.Rect.new(40.0, 20.0, 200.0, 120.0)
+    assert saved.nodes[0].body == "Revised"
+}
