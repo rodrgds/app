@@ -364,7 +364,8 @@ async function flick(br) {
 // field shows where typing goes, and the browser's Back works.
 async function mouse(br) {
   fs.writeFileSync(path.join(vault,"notes/Long.md"),Array.from({length:400},(_,i)=>"Row "+i+" end").join("\n"));
-  const ctx=await br.newContext({viewport:{width:1200,height:800}});
+  fs.writeFileSync(path.join(vault,"notes/Boxes.md"),"- [ ] First\n- [ ] Second\n");
+  const ctx=await br.newContext({viewport:{width:1200,height:800},permissions:["clipboard-read","clipboard-write"]});
   const page=await ctx.newPage(), errors=[];
   page.on("pageerror",e=>errors.push(e.message));
   await page.addInitScript(()=>{
@@ -406,6 +407,21 @@ async function mouse(br) {
   await page.mouse.click(tab.x+10,tab.y,{button:"middle"});
   await until(async()=>!await page.evaluate(()=>window.runs.some(r=>r.text==="New tab" && r.y<40)));
   assert.equal(await place(),"notes/Long.md");
+  // Cut without a selection takes the line. A right click on a checkbox offers what it can say.
+  await page.goto(origin+"/#notes%2FBoxes.md");
+  await shown("Second");
+  const line=await at("Second");
+  await page.mouse.click(line.x+20,line.y);
+  await page.keyboard.press("Control+x");
+  await until(async()=>!await at("Second"));
+  assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),"- [ ] Second\n");
+  await page.keyboard.press("ControlOrMeta+z");
+  await shown("Second");
+  await page.mouse.click(line.x-15,line.y,{button:"right"});
+  await shown("Important");
+  const kind=await at("Important");
+  await page.mouse.click(kind.x+10,kind.y);
+  await until(()=>fs.readFileSync(vault+"/notes/Boxes.md","utf8")==="- [ ] First\n- [!] Second\n");
   // A reload keeps the tabs, the place in the note and the way forward.
   await page.keyboard.press("ControlOrMeta+t");
   await page.goto(origin+"/#notes%2FTest.md");

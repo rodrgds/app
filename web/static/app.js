@@ -23,7 +23,7 @@ function write(p,n,text) {
   if (n && data.length <= n) bytes(p,n).set(data);
   return data.length;
 }
-const current = () => decodeURIComponent(location.hash.slice(1)) || "tasks";
+const current = () => decodeURIComponent(location.hash.slice(1));
 const color = () => localStorage.getItem("theme") || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
 
 const PHOTO = 2*1024*1024, KINDS = {"image/png":"png","image/jpeg":"jpg","image/webp":"webp"};

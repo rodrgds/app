@@ -183,8 +183,8 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
     // Doing something else keeps the name typed so far.
     if s.naming is .Some(n) && n.here && (msg is .Edit(.Down { .. }) || msg is .PickTab(_) || msg is .Side(_) || msg is .Run(_)) { handle(mut s, .Rename, mut cmds) }
     if msg is .Edit(.Down { .. }) || msg is .PickTab(_) || msg is .CloseTab(_) || msg is .Side(_) || msg is .Run(_) || msg is .AddTask { s.leave_form(mut cmds) }
-    // Whatever is picked from a menu closes it. Clocks and saves don't.
-    if s.menu is .Some && !(msg is .Blink | .Look | .Autosave(_) | .Settle | .Keep(_) | .Peek | .LetGo) { s.menu = .None }
+    // Whatever is picked from a menu closes it. Clocks, saves and letting go of the button don't.
+    if s.menu is .Some && !(msg is .Edit(.Up | .Cancel | .Blur | .Hover(_, _)) || msg is .Blink | .Look | .Autosave(_) | .Settle | .Keep(_) | .Peek | .LetGo) { s.menu = .None }
     let picked = msg is .PickTab(_) | .Run(.NewTab)
     let naming = s.naming is .Some
     let seeking = s.seek is .Some

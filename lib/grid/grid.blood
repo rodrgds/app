@@ -248,6 +248,15 @@ pub fn put(mut s: State, index: vault.Index, card: Preview, text: str) {
             let from = std.num.max(sp.start, out.marker_end)
             if from < sp.end { line.push(raw[from.to_u64()..sp.end.to_u64()]) }
         }
+        if out.block is .TableRow { .. } {
+            let cells = ""
+            for c in line.split("|") {
+                if c.trim().is_empty() { continue }
+                if !cells.is_empty() { cells.push(" · ") }
+                cells.push(c.trim())
+            }
+            line = move cells
+        }
         // Many notes repeat their name as the first heading.
         if !line.trim().is_empty() && line.trim() != s.cards[i].title {
             let number = if shape is .Number { raw[out.marker_start.to_u64()..out.marker_end.to_u64()].trim().clone() } else { "" }

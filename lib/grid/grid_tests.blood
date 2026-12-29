@@ -153,3 +153,11 @@ test "a canvas has a card among the notes, which asks for no text" {
     assert names(s).contains("notes/Plan.canvas")
     assert !(wants(s).any { c => c.path == "notes/Plan.canvas" })
 }
+
+test "a table in a card reads as its cells" {
+    let index = sample()
+    let s = new(.Notes)
+    refresh(mut s, index)
+    put(mut s, index, wants(s)[1], "| Film | Price |\n|---|---|\n| Gold 200 | 14 |\n")
+    assert s.cards[1].lines.map { l => l.text.clone() } == ["Film · Price", "Gold 200 · 14"]
+}

@@ -176,6 +176,7 @@ fn keys(e: Entry) -> str {
 
 /// Which page shows a file.
 pub fn page_for(path: str) -> Page {
+    if path.is_empty() { return .Empty }
     if ends_in(path, "md") || ends_in(path, "canvas") { .Note(path.clone()) } else { .View(path.clone()) }
 }
 
