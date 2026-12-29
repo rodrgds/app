@@ -81,13 +81,11 @@ priv fn pose(mut d: Demo, name: str) {
         "projects" => board.Msg.Show(.Projects)
         "studio" => board.Msg.Show(.Project("Studio"))
         "completed" => board.Msg.Show(.Completed)
-        "goals" | "empty" => board.Msg.Show(.Goals)
         "inline" | "quick" => board.Msg.Add(root, name == "quick", "")
         "detail" | "date" | "picker" => board.Msg.Open(root, "photos")
         _ => board.Msg.Show(.Upcoming)
     }
     board.on(mut d.board, d.store, TODAY, move msg, mut out)
-    if name == "empty" { board.on(mut d.board, d.store, TODAY, .Quarter(1), mut out) }
     if name == "picker" { board.on(mut d.board, d.store, TODAY, .Edit(.Browse), mut out) }
     if name == "date" { board.on(mut d.board, d.store, TODAY, .Date(.Pick(root, true)), mut out) }
     if name == "quick" || name == "inline" {
@@ -112,7 +110,7 @@ priv fn run() -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.sys.Cloc
     let frames: u64 = 0
     let host: u64 = 0
     let last_image: u32 = 0
-    let shots = ["upcoming", "inbox", "projects", "studio", "completed", "goals", "empty", "inline", "quick", "detail", "picker", "date"]
+    let shots = ["upcoming", "inbox", "projects", "studio", "completed", "inline", "quick", "detail", "picker", "date"]
     while r.next(mut d, { d, mut sh => sh.window(ui.app.MAIN, "Tinta · Tasks", d.width, 760.0) },
         { _id, d, mut v => board.draw(d.board, d.store, TODAY, look.dark(), mut v) { move msg => move msg } },
         { mut d, move m, mut cmds => handle(mut d, move m, mut cmds) }) {

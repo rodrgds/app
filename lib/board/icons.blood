@@ -87,7 +87,7 @@ priv fn project_chip(mut v: ui.View<Msg>, key: str, s: State, name: str, title: 
     let box = v.style(ui.Style { bg: .Some(p.bg.mix_srgb(ink, 0.12)), radius: 5.0 })
     v.row(key, ui.Box { w: .Hug, h: .Fixed(23.0), align: .Center, gap: 5.0, pad: ui.Insets.xy(6.0, 0.0), style: box }) { mut v =>
         project_mark(mut v, s, name, p)
-        let st = v.style(font(ink, 12.0, ui.FACE_MEDIUM))
+        let st = v.style(font(look.tint_ink(p, ink), 12.0, ui.FACE_MEDIUM))
         v.text("label", title, st)
     }
 }

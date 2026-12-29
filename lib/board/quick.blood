@@ -14,7 +14,7 @@ priv struct Quick {
 
 priv fn input_id(q: Quick) -> ui.Id {
     let host = if q.modal { q.root.child("quick").child("frame").child("card") }
-        else { q.root.child("frame").child("column") }
+        else { q.root.child("frame").child("columns").child("column") }
     host.child("composer").child("entry").child("task")
 }
 
@@ -72,7 +72,7 @@ priv fn submit(mut s: State, mut out: Vec<Action>) {
 }
 
 priv fn quick_height(s: State) -> f32 {
-    if s.quick is .Some(q) && !q.modal { 106.0 } else { 0.0 }
+    if s.quick is .Some(q) && !q.modal { 114.0 } else { 0.0 }
 }
 
 priv fn token_ink(kind: str, p: look.Palette) -> ui.Color {
@@ -139,7 +139,7 @@ priv fn quick_footer(mut v: ui.View<Msg>, s: State, q: Quick, width: f32, p: loo
 priv fn composer(mut v: ui.View<Msg>, s: State, q: Quick, width: f32, p: look.Palette) {
     let box = v.style(ui.Style { bg: .Some(p.raised), radius: look.RADIUS })
     v.col("composer", ui.Box { h: .Fixed(106.0), gap: 10.0, style: box, pad: ui.Insets.xy(12.0, 12.0) }) { mut v =>
-        let base = look.input_style(p)
+        let base = look.input_style(p, q.field.value.is_empty())
         let backdrop = v.style(ui.Style { pad: ui.Insets {}, ..base })
         v.stack("entry", ui.Box { h: .Fixed(40.0), style: backdrop }) { mut v =>
             highlights(mut v, q, width, p)

@@ -117,6 +117,7 @@ priv fn grid(mut v: ui.View<Msg>, pick: Picker, today: str, p: look.Palette) {
                 let base = font(color, 13.0, if d.key == today || selected { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR })
                 let st = v.style(ui.Style {
                     bg: .Some(if selected { p.accent } else { ui.Color.clear() })
+                    border_w: 1.5, border: .Some(ui.Color.clear()), pressed_border: .Some(if selected { p.text } else { p.accent })
                     radius: look.RADIUS, hover_bg: .Some(if selected { p.accent_hover } else { p.active }), ..base
                 })
                 v.row(d.key, ui.Box { h: .Fill, align: .Center, justify: .Center, style: st }) { mut v =>
@@ -141,7 +142,7 @@ priv fn date_picker(mut v: ui.View<Msg>, pick: Picker, today: str, inset: f32, p
                 v.spacer("gap", .Fill, .Fill)
                 look.icon_button(mut v, "close", p, "x", "Cancel", .Dismiss)
             }
-            let entry = v.style(look.input_style(p))
+            let entry = v.style(look.input_style(p, pick.field.value.is_empty()))
             v.text_field("input", title, pick.field, ui.FieldSpec { style: entry }) { move change =>
                 Msg.Date(.Input(move change))
             }

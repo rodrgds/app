@@ -29,12 +29,21 @@ pub fn State.fit_place(mut s: State) needs { ui.WindowHost } {
     let h = s.page_height()
     provide { look.Metrics.Host(s.host) } {
         match s.place() {
+            "tasks" => s.fit_tasks(w)
             "notes" | "people" => s.grid.settle(w, h)
             "daily" => s.days.settle(w, h)
             "quarters" => s.quarters.settle(w, h)
             id => if is_site(id) { site.resize(mut s.site, w, h) }
         }
     }
+}
+
+/// The board measures the window, so it has to know what the rest of it takes.
+fn State.fit_tasks(mut s: State, width: f32) {
+    let .Some(pl) = std.mem.replace(mut s.planner, .None) else { return }
+    pl.board.inset_x = s.w - width
+    pl.board.inset_y = s.bar() + s.foot()
+    s.planner = .Some(move pl)
 }
 
 pub fn place(s: State, id: str, p: look.Palette, mut v: ui.View<Msg>) {

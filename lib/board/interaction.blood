@@ -37,10 +37,14 @@ priv fn more_actions(mut v: ui.View<Msg>, p: look.Palette) {
     }
 }
 
-priv fn shortcuts(mut v: ui.View<Msg>, root: ui.Id, room: f32) {
+priv fn shortcuts(mut v: ui.View<Msg>, s: State, root: ui.Id, room: f32) {
     v.key(.Char { ch: 'q' }, ui.Mods {}, .Add(root, true, ""))
-    for key in [ui.KeyIn.Up, .Down, .Space, .Enter, .Escape, .Char { ch: 'j' }, .Char { ch: 'k' },
-                .Char { ch: 'x' }, .Char { ch: 'e' }, .Char { ch: 't' }] {
+    for i in 0..LISTS.len() { v.key(.Char { ch: '1' + i.to_u32() }, ui.Mods {}, .Show(LISTS[i].clone())) }
+    for key in [ui.KeyIn.Up, .Down, .Char { ch: 'j' }, .Char { ch: 'k' }] { v.key(key, ui.Mods {}, .Key(root, key, room)) }
+    // Without a task to act on, these belong to whatever has the focus.
+    if s.cursor >= s.rows.len() { return }
+    for key in [ui.KeyIn.Space, .Enter, .Escape, .Backspace, .Delete, .Char { ch: 'x' }, .Char { ch: 'e' }, .Char { ch: 't' },
+                .Char { ch: 's' }, .Char { ch: 'p' }] {
         v.key(key, ui.Mods {}, .Key(root, key, room))
     }
 }
@@ -53,7 +57,7 @@ priv fn move_cursor(mut s: State, up: bool, room: f32) {
         at += if up { -1 } else { 1 }
         if at < 0 || at >= s.rows.len().to_i64() { return }
         let row = s.rows[at.to_u64()]
-        if row.kind is .Task | .Goal {
+        if row.kind is .Task {
             s.cursor = at.to_u64()
             let offset = std.num.min(s.offset, std.num.max(0.0, s.height + 24.0 - room))
             s.offset = std.num.min(row.top, std.num.max(offset, row.top + row.height - room))
@@ -71,15 +75,18 @@ priv fn navigate(mut s: State, store: tasks.Store, today: str, root: ui.Id, key:
     }
     if s.cursor >= s.rows.len() { return }
     let row = s.rows[s.cursor]
-    if row.kind is .Goal && key is .Space | .Enter | .Char { ch: 'x' } {
-        out.push(.Change(.ToggleGoal(store.goals[row.ix].clone())))
-        return
-    }
     if !(row.kind is .Task) { return }
     let id = store.tasks[row.ix].id
     match key {
         .Space | .Char { ch: 'x' } => toggle(mut s, store, today, id, mut out)
         .Enter | .Char { ch: 'e' } => open_detail(mut s, store, root, id, mut out)
+        .Char { ch: 's' } => change_date(mut s, store, today, .Schedule(root, id.clone()), mut out)
+        .Char { ch: 'p' } => pick_project(mut s, store, today, root, id, mut out)
+        .Backspace | .Delete => {
+            delete_task(mut s, store, today, id, mut out)
+            // Stay near the task that went away.
+            if s.cursor >= s.rows.len() || !(s.rows[s.cursor].kind is .Task) { move_cursor(mut s, true, room) }
+        }
         .Char { ch: 't' } => out.push(.Change(.Edit(id.clone(), tasks.Patch { due: .Some(today.clone()) })))
         _ => ()
     }

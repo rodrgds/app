@@ -3,7 +3,7 @@ namespace board
 pub const VERSION: u8 = 0
 
 @derive(Eq)
-pub enum Page { Upcoming, Inbox, Projects, Project(str), Completed, Goals }
+pub enum Page { Upcoming, Inbox, Projects, Project(str), Completed }
 
 pub struct State {
     pub page: Page = .Upcoming
@@ -11,8 +11,6 @@ pub struct State {
     /// Optional space taken up by the host's sidebar and tabs.
     pub inset_x: f32 = 0.0
     pub inset_y: f32 = 0.0
-    priv quarter: i64 = 0
-    priv period: str = ""
     priv detail: Option<Detail> = .None
     priv picker: Option<Picker> = .None
     priv quick: Option<Quick> = .None
@@ -40,8 +38,6 @@ pub enum Msg {
     Choose(u64)
     Submit
     Dismiss
-    Quarter(i64)
-    Goal(u64)
     Scroll(f32)
     Link(str)
     Toggle(str)
@@ -131,15 +127,6 @@ pub fn on(mut s: State, store: tasks.Store, today: str, move msg: Msg, mut out: 
             s.page = page.clone()
             s.offset = 0.0
             refresh(mut s, store, today)
-        }
-        .Quarter(delta) => {
-            s.cursor = std.u64.MAX
-            s.quarter = std.num.clamp(s.quarter + delta, -400, 400)
-            s.offset = 0.0
-            refresh(mut s, store, today)
-        }
-        .Goal(i) => {
-            if s.page is .Goals && i < store.goals.len() && store.goals[i].quarter == s.period { out.push(.Change(.ToggleGoal(store.goals[i].clone()))) }
         }
         .Scroll(offset) => s.offset = offset
         .Link(path) => out.push(.OpenNote(path.clone()))

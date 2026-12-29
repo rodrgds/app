@@ -1,7 +1,12 @@
 namespace board
 
 @derive(Copy)
-priv enum Kind { Heading, Event, Task, Empty, Project, Goal }
+priv enum Kind { Heading, Event, Task, Empty, Project }
+
+priv const EVENT: f32 = 32.0
+
+/// Height of the line of small facts under a task. Chips need air above them.
+priv fn meta_height(t: tasks.Task) -> f32 { if t.labels.is_empty() { 22.0 } else { 28.0 } }
 
 priv struct Piece { text: str, link: str = "" }
 
@@ -48,7 +53,9 @@ priv fn day_title(value: str, today: str) -> str {
                 .Sat => "Saturday"
             }
         }
-    "$name  ·  ${short_date(value)}"
+    // A date this far away could be in either year.
+    let year = if value > tasks.add_days(today, 180) || value < tasks.add_days(today, -180) { " ${value[..4]}" } else { "" }
+    "$name  ·  ${short_date(value)}$year"
 }
 
 priv fn pieces(text: str) -> Vec<Piece> {
@@ -102,7 +109,7 @@ priv fn task_row(mut s: State, idx: Index, t: tasks.Task, today: str) {
         else if t.due == today { "Today" } else { short_date(t.due) }
     let detail = t.description.replace("\n", " ")
     let meta = date != "" || progress != "" || !t.labels.is_empty() || t.deadline != ""
-    let height: f32 = 44.0 + (if meta { 22.0 } else { 0.0 }) + (if detail != "" { 20.0 } else { 0.0 })
+    let height: f32 = 44.0 + (if meta { meta_height(t) } else { 0.0 }) + (if detail != "" { 20.0 } else { 0.0 })
     push(mut s, Row { kind: .Task, height, ix, date, progress, detail, meta, parts: pieces(t.title) })
 }
 
@@ -150,7 +157,12 @@ priv fn upcoming(mut s: State, store: tasks.Store, today: str, idx: Index) {
                 let e = store.events[ix]
                 let detail = if e.all_day { "All day" } else if e.end_time == "" { e.start_time.clone() }
                     else { "${e.start_time}–${e.end_time}" }
-                push(mut s, Row { kind: .Event, height: 36.0, ix, detail })
+                push(mut s, Row { kind: .Event, height: EVENT, ix, detail })
+            }
+            // Set the day's plan apart from what there is to do.
+            if i < future.len() && future[i].due == date {
+                s.rows[s.rows.len() - 1].height += 8.0
+                s.height += 8.0
             }
         }
         while i < future.len() && future[i].due == date {
@@ -181,7 +193,6 @@ pub fn refresh(mut s: State, store: tasks.Store, today: str) {
             if s.rows.is_empty() { empty_row(mut s, "No open tasks") }
         }
         .Completed => completed(mut s, idx, store, today)
-        .Goals => goals(mut s, store, today)
         .Inbox => {
             for t in tasks.inbox(store) { task_row(mut s, idx, t, today) }
             if s.rows.is_empty() { empty_row(mut s, "Inbox is empty") }

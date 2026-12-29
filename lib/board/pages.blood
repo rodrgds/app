@@ -7,7 +7,6 @@ priv fn page_name(page: Page) -> str {
         .Projects => "Projects"
         .Project(name) => name.clone()
         .Completed => "Completed"
-        .Goals => "Goals"
     }
 }
 
@@ -54,55 +53,19 @@ priv fn completed(mut s: State, idx: Index, store: tasks.Store, today: str) {
     if rows.is_empty() { empty_row(mut s, "No completed tasks") }
 }
 
-priv fn goals(mut s: State, store: tasks.Store, today: str) {
-    let .Some(d) = (try std.time.parse_date(today)).ok() else { return }
-    let anchor = std.time.add_months(d, s.quarter * 3)
-    let q = (anchor.month.to_u64() - 1) / 3 + 1
-    let year = std.time.format_date(anchor)
-    let key = "${year[0..4]}-Q$q"
-    s.period = key.clone()
-    let done: u64 = 0
-    let indices: Vec<u64> = []
-    for i in 0..store.goals.len() {
-        let g = store.goals[i]
-        if g.quarter != key { continue }
-        if g.done { done += 1 }
-        indices.push(i)
-    }
-    if indices.is_empty() { empty_row(mut s, "No goals for this quarter"); return }
-    heading(mut s, "$done of ${indices.len()} complete", "")
-    for ix in indices {
-        push(mut s, Row { kind: .Goal, height: 50.0, ix, parts: pieces(store.goals[ix].text) })
-    }
-}
-
 priv fn project_header(mut v: ui.View<Msg>, row: Row, s: State, width: f32, p: look.Palette) {
     let name = row.title
-    let pad = ui.Insets { top: row.height - 40.0, left: 6.0 }
+    rule(mut v, row, 0.0, width, p)
     let st = v.style(font(p.muted, 12.0))
-    v.row("project", ui.Box { h: .Fill, pad, gap: 8.0, align: .Center }) { mut v =>
+    let hit = v.style(look.focus(p, ui.Style { radius: look.RADIUS }))
+    v.row("project", ui.Box { h: .Fill, pad: ui.Insets { top: row.height - 40.0, left: BLEED, right: BLEED }, gap: TEXT_X - look.ICON_PT, align: .Center, style: hit }) { mut v =>
         project_mark(mut v, s, name, p)
-        label(mut v, "label", name, font(p.text, look.UI_PT, ui.FACE_SEMIBOLD), width - 94.0)
-        v.text("count", row.detail, st)
-        look.icon(mut v, "open", "chevron-right", 13.0, p.muted)
+        v.row("words", ui.Box { h: .Fill, gap: 8.0, align: .Center }) { mut v =>
+            label(mut v, "label", name, font(p.text, look.UI_PT, ui.FACE_SEMIBOLD), width - 94.0)
+            v.text("count", row.detail, st)
+            look.icon(mut v, "open", "chevron-right", 13.0, p.muted)
+        }
     }
     v.on_click(.Show(.Project(name.clone())))
     v.describe_click_label("Open $name")
-    look.divider(mut v, "rule", p)
-}
-
-priv fn goal_row(mut v: ui.View<Msg>, row: Row, store: tasks.Store, width: f32, p: look.Palette) {
-    let g = store.goals[row.ix]
-    v.row("goal", ui.Box { h: .Fill, gap: 10.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
-        look.note_checkbox(mut v, "check", p, g.text, g.done, .Goal(row.ix))
-        title_line(mut v, row, width - 48.0, if g.done { p.muted } else { p.text }, p)
-    }
-    v.on_click(.Goal(row.ix))
-    v.describe_click_label(g.text)
-    look.divider(mut v, "rule", p)
-}
-
-priv fn period_of(key: str) -> str {
-    if key.len() != 7 || !key.is_char_boundary(4) || !key.is_char_boundary(5) { return "" }
-    "${key[5..]} ${key[..4]}"
 }
