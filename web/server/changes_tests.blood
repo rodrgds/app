@@ -1,0 +1,29 @@
+namespace server
+
+test "retained cursors include every changed path and expired cursors request a bundle" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("rgo-history")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let root = t.path()
+        let history = History { stamps: Map.new() }
+        history.record(vault.list(root)?)
+        let start = history.latest.clone()
+        let _ = vault.create(root, ".private/ignore.md", "hidden")?
+        let _ = vault.create(root, "ignore.pdf", "unsupported")?
+        history.record(vault.list(root)?)
+        assert history.latest == start
+        assert history.since(start).is_empty()
+        for i in 0..32 {
+            let _ = vault.create(root, "notes/$i.md", "test")?
+            history.record(vault.list(root)?)
+        }
+        let paths = history.since(start)
+        assert paths.len() == 32
+        for i in 0..32 { assert paths.contains("notes/$i.md") }
+        let recent = history.latest.clone()
+        vault.trash(root, "notes/0.md")?
+        history.record(vault.list(root)?)
+        assert history.since(start) == [""]
+        assert history.since(recent) == ["notes/0.md"]
+    }
+}

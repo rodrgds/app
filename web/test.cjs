@@ -11,6 +11,7 @@ const {setTimeout: delay} = require("node:timers/promises");
 const dir = fs.mkdtempSync(path.join(os.tmpdir(),"rgo-web-"));
 const vault = path.join(dir,"vault"), file = path.join(vault,"notes/Test.md");
 const port = 20000 + Math.floor(Math.random()*20000), origin = "http://127.0.0.1:"+port;
+const assets = process.env.RGO_TEST_STATIC || "build/web/static";
 const headers = {Origin:origin, "X-Rgo":"1"};
 const post = (name, body="", h=headers)=>fetch(origin+"/api/"+name,{method:"POST",body,headers:h,signal:AbortSignal.timeout(6000)});
 const change = (op, path, text="", version="", to="")=>post("file",JSON.stringify({op,path,text,version,to}));
@@ -41,6 +42,13 @@ async function api() {
   assert.equal(asset.headers.get("content-encoding"),"gzip");
   assert.equal(asset.headers.get("vary"),"Accept-Encoding");
   assert.equal(asset.headers.get("content-type"),"application/wasm");
+  assert.ok(asset.headers.get("X-Rgo-Build"));
+  if (fs.existsSync(path.join(assets,"app.wasm.br"))) {
+    const brotli=await fetch(origin+"/app.wasm",{headers:{"Accept-Encoding":"gzip, br"}});
+    assert.equal(brotli.headers.get("content-encoding"),"br");
+    assert.notEqual(brotli.headers.get("etag"),tag);
+    await brotli.arrayBuffer();
+  }
   await asset.arrayBuffer();
   const cached=await fetch(origin+"/app.wasm",{headers:{"If-None-Match":tag,"Accept-Encoding":"gzip"}});
   assert.equal(cached.status,304);
@@ -104,6 +112,28 @@ async function api() {
   assert.equal(fs.existsSync(path.join(vault,"notes/New.md")),false);
   assert.ok(fs.readdirSync(path.join(vault,".trash")).length);
   console.log("Host, Origin, header, hidden files, traversal, symlinks, versions, create, rename and trash passed");
+}
+
+async function mixedBuild(br) {
+  const ctx=await br.newContext();
+  const page=await ctx.newPage();
+  await page.route("**/app.js",r=>r.fulfill({contentType:"text/javascript",body:""}));
+  await ctx.route("**/app.css",r=>r.request().serviceWorker()
+    ? r.fulfill({contentType:"text/css",headers:{"X-Rgo-Build":"other"},body:"body{}"})
+    : r.continue());
+  await page.goto(origin);
+  const state=await page.evaluate(async()=>{
+    const reg=await navigator.serviceWorker.register("/sw.js",{updateViaCache:"none"});
+    const worker=reg.installing;
+    const finished=()=>["activated","redundant"].includes(worker.state);
+    if (!finished()) await new Promise(resolve=>worker.addEventListener("statechange",()=>{
+      if (finished()) resolve();
+    }));
+    return worker.state;
+  });
+  assert.equal(state,"redundant");
+  await ctx.close();
+  console.log("The service worker refused a mixed build");
 }
 
 async function browser(br) {
@@ -170,7 +200,7 @@ async function browser(br) {
     window.dispatchEvent(new ClipboardEvent("paste",{clipboardData:transfer}));
   });
   await until(()=>contents().includes("![[photo.png]]"));
-  assert.deepEqual(fs.readFileSync(path.join(vault,"attachments/photo.png")),fs.readFileSync("build/web/static/icon-192.png"));
+  assert.deepEqual(fs.readFileSync(path.join(vault,"attachments/photo.png")),fs.readFileSync(path.join(assets,"icon-192.png")));
   console.log("Clipboard picture and link saved");
   await until(()=>page.evaluate(()=>localStorage.getItem("rgo-outbox-v1")==="[]"));
   const other=await ctx.newPage();
@@ -181,9 +211,13 @@ async function browser(br) {
     await tab.mouse.click(332,145);
     await tab.keyboard.type(value);
   }
-  const journals=await page.evaluate(()=>Object.keys(localStorage).filter(k=>k.startsWith("rgo-outbox-v1")).map(k=>localStorage.getItem(k)));
-  assert.equal(journals.length,2);
-  assert.ok(journals.some(q=>q.includes("Alpha")) && journals.some(q=>q.includes("Beta")));
+  // The host batches keystrokes briefly before handing a write to the journal.
+  const readJournals=()=>page.evaluate(()=>Object.keys(localStorage).filter(k=>k.startsWith("rgo-outbox-v1")).map(k=>localStorage.getItem(k)));
+  await until(async()=>{
+    const journals=await readJournals();
+    return journals.some(q=>q.includes("Alpha")) && journals.some(q=>q.includes("Beta"));
+  });
+  assert.equal((await readJournals()).length,2);
   console.log("Two offline tabs retained separate edits");
   await ctx.close();
 }
@@ -373,11 +407,20 @@ async function sync(br) {
   await sees(p,path2,undefined);
   await sees(q,path1,undefined);
   await q.close();
+  await p.evaluate(()=>hide(true));
+  const folder=path.join(vault,"many");
+  fs.mkdirSync(folder);
+  for (let i=0;i<65;i++) fs.writeFileSync(path.join(folder,i+".md"),"Note "+i);
+  const bundles=await count(p,"bundle");
+  await p.evaluate(()=>hide(false));
+  await sees(p,"many/64.md","Note 64");
+  assert.equal(await count(p,"bundle"),bundles+1);
   await p.reload();
   const saved=await storedKeys(p);
   assert.ok(saved.includes("notes/Test.md") && !saved.includes("latest") && !saved.includes(path1) && !saved.includes(path2));
   await ctx.close();
-  console.log("Journal migration, incremental updates, two tabs, concurrent writers, cursor mismatch and offline deletes passed");
+  fs.rmSync(folder,{recursive:true});
+  console.log("Journal migration, incremental updates, two tabs, cursor races, offline deletes and bundle fallback passed");
 }
 
 
@@ -389,13 +432,14 @@ async function run() {
   fs.writeFileSync(path.join(vault,".obsidian/private.md"),"private");
   fs.symlinkSync(dir,path.join(vault,"escape"));
   const log=fs.openSync(path.join(dir,"server.log"),"w");
-  const server=spawn("timeout",["120","build/web/server"],{env:{...process.env,RGO_VAULT:vault,RGO_ORIGIN:origin,RGO_PORT:String(port),RGO_BIND:"127.0.0.1",RGO_STATIC:process.env.RGO_TEST_STATIC || "build/web/static",RGO_PREVIEW:""},detached:true,stdio:["ignore",log,log]});
+  const server=spawn("timeout",["120","build/web/server"],{env:{...process.env,RGO_VAULT:vault,RGO_ORIGIN:origin,RGO_PORT:String(port),RGO_BIND:"127.0.0.1",RGO_STATIC:assets,RGO_PREVIEW:""},detached:true,stdio:["ignore",log,log]});
   fs.closeSync(log);
   let br;
   try {
     await until(async()=>{assert.equal(server.exitCode,null);return fetch(origin).then(r=>r.ok,()=>false);});
     await api();
     br=await chromium.launch();
+    await mixedBuild(br);
     await sync(br);
     await browser(br);
     await phone(br);
