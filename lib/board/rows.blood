@@ -121,6 +121,9 @@ priv fn empty_row(mut s: State, label: str) {
     push(mut s, Row { kind: .Empty, height: 46.0, title: label.clone() })
 }
 
+/// Days that Upcoming shows even when nothing is on them.
+priv const AHEAD: i64 = 14
+
 priv fn upcoming(mut s: State, store: tasks.Store, today: str, idx: Index) {
     let overdue = tasks.overdue(store, today)
     if !overdue.is_empty() {
@@ -129,8 +132,8 @@ priv fn upcoming(mut s: State, store: tasks.Store, today: str, idx: Index) {
     }
     let future = tasks.range(store, today, "9999-12-31")
     let days: Set<str> = Set.new()
-    let _ = days.insert(today.clone())
-    let _ = days.insert(tasks.add_days(today, 1))
+    // A day left out reads like a mistake, so the days close by are all here.
+    for i in 0..AHEAD { let _ = days.insert(tasks.add_days(today, i)) }
     for t in future { let _ = days.insert(t.due.clone()) }
     let events: Map<str, Vec<u64>> = Map.new()
     for i in 0..store.events.len() {
@@ -169,7 +172,7 @@ priv fn upcoming(mut s: State, store: tasks.Store, today: str, idx: Index) {
             task_row(mut s, idx, future[i], today)
             i += 1
         }
-        if before == s.rows.len() { empty_row(mut s, "Nothing scheduled") }
+        if before == s.rows.len() && date == today { empty_row(mut s, "Nothing scheduled") }
     }
 }
 

@@ -78,6 +78,16 @@ test "Upcoming groups overdue first, then events and linked tasks. Inbox exclude
     h.w.close()
 }
 
+test "Upcoming shows every day of the next two weeks, also the empty ones" {
+    let h = harness(tasks.Store { tasks: [tasks.Task { id: "far", title: "Later", due: tasks.add_days(TODAY, 40) }], events: [] })
+    let dates: Vec<str> = []
+    for r in h.m.state.rows { if r.kind is .Heading { dates.push(r.date.clone()) } }
+    assert dates.len() == 15
+    for i in 0..14 { assert dates[i] == tasks.add_days(TODAY, i.to_i64()) }
+    assert dates[14] == tasks.add_days(TODAY, 40)
+    h.w.close()
+}
+
 test "checkbox can be interrupted before settle and undone afterwards" {
     let h = harness(example())
     let check = list_id().index(1).child("body").child("line").child("check")
