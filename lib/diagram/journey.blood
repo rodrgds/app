@@ -1,0 +1,105 @@
+namespace diagram
+
+priv struct Moment {
+    section: str, step: str, score: u64, actors: Vec<u64> = []
+}
+
+priv struct Journey { people: Vec<str> = [], steps: Vec<Moment> = [] }
+
+priv fn Journey.actor(mut j: Journey, name: str, no: u64) -> u64 fails { Bad } {
+    for k in 0..j.people.len() { if j.people[k] == name { return k } }
+    if name.len() > 80 || j.people.len() >= 16 { fail bad(no,"Use up to 16 short actor names") }
+    j.people.push(name.clone())
+    j.people.len()-1
+}
+
+priv fn moments(src: Source) -> Journey fails { Bad } {
+    let j = Journey {}
+    let section = ""
+    for i in 1..src.lines.len() {
+        let row: view Line = src.lines[i]
+        if row.text.starts_with("section ") {
+            section = row.text[8..].trim()
+            if section.len() > 128 { fail bad(row.no,"Use a short section name") }
+            continue
+        }
+        let parts = row.text.split(":")
+        if parts.len() < 2 { fail bad(row.no,"Put the score after a colon") }
+        let score = std.num.parse_u64(parts[1].trim()) ?? 0
+        if score < 1 || score > 5 { fail bad(row.no,"Use a score from 1 to 5") }
+        if j.steps.len() >= 256 { fail bad(row.no,"Too many steps") }
+        let moment = Moment { section: section.clone(), step: label(parts[0]), score }
+        if parts.len() > 2 {
+            for name in parts[2].split(",") {
+                let t = name.trim()
+                if t.is_empty() { continue }
+                if moment.actors.len() >= 16 { fail bad(row.no,"Too many actors in this step") }
+                moment.actors.push(j.actor(t,row.no)?)
+            }
+        }
+        j.steps.push(move moment)
+    }
+    if j.steps.is_empty() { fail bad(src.lines[0].no,"Add a step to this journey") }
+    j
+}
+
+priv fn Drawing.rating(mut d: Drawing, x: f32, y: f32, score: u64) {
+    let color: u64 = if score < 3 { 5 } else if score == 3 { 6 } else { 2 }
+    d.plate(center(x,y,23.0,23.0),.Tint(series_color(color)),.Series(color),1.25,11.5,true)
+    for dx in [-3.6f32,3.6] { d.plate(center(x+dx,y-2.7,2.4,2.4),.Text,.Clear,0.0,1.2) }
+    let curve = (score.to_f32()-3.0)*1.6
+    let baseline = y+3.4-curve*0.42
+    d.bend(pt(x-4.1,baseline),pt(x,baseline+curve),pt(x+4.1,baseline),.Text,1.35)
+}
+
+fn journey(src: Source, width: f32) -> Drawing needs { look.Metrics } fails { Bad } {
+    let j = moments(src)?
+    let w = std.num.clamp(width-20.0,306.0,620.0)
+    let d = Drawing {}
+    let x: f32 = 0.0
+    let y: f32 = 0.0
+    for i in 0..j.people.len() {
+        let name = j.people[i]
+        let size = measure(name,13.0)
+        if x > 0.0 && x+size.w+20.0 > w { x = 0.0; y += 24.0 }
+        d.plate(center(x+5.0,y+9.0,10.0,10.0),.Series(i),.Clear,0.0,5.0)
+        d.write(name,ui.Rect.new(x+16.0,y,size.w+1.0,18.0),.Quiet,13.0,ui.FACE_REGULAR,.Left)
+        x += size.w+33.0
+    }
+    if !j.people.is_empty() { y += 26.0 }
+    let label_width = w*0.39
+    let dx = (w-label_width-32.0)/4.0
+    let left = label_width+16.0
+    for i in 0..5 { d.write("${i+1}",center(left+i.to_f32()*dx,y+9.0,21.0,18.0),.Quiet,12.0) }
+    y += 22.0
+    for i in 0..j.steps.len() {
+        let m: view Moment = j.steps[i]
+        if !m.section.is_empty() && (i == 0 || m.section != j.steps[i-1].section) {
+            let b = ui.Rect.new(0.0,y,w,28.0)
+            d.plate(b,.Panel,.Clear,0.0,5.0,true)
+            d.write(m.section,b.inset_xy(7.0,0.0),.Text,13.0,ui.FACE_SEMIBOLD,.Left)
+            y += 28.0
+        }
+        let t = wrap_lines(m.step,label_width-8.0,13.0)
+        let size = measure(t,13.0)
+        let has_people = !m.actors.is_empty()
+        let line = size.h+(if has_people { 14.0 } else { 0.0 })
+        let h = std.num.max(37.0,line+13.0)
+        let top = y+(h-line)*0.5
+        let mid = y+h*0.5
+        d.write(t,ui.Rect.new(0.0,top,label_width,size.h),.Text,13.0,ui.FACE_REGULAR,.Left)
+        let offset = std.num.min(13.0,(label_width-10.0)/std.num.max(1,m.actors.len()).to_f32())
+        for k in 0..m.actors.len() {
+            d.plate(center(5.0+k.to_f32()*offset,top+size.h+8.0,9.0,9.0),.Series(m.actors[k]),.Clear,0.0,4.5)
+        }
+        d.plate(ui.Rect.new(left,mid-0.5,4.0*dx,1.0),.Edge,.Clear,0.0,0.0,true)
+        for k in 1..=5 {
+            let cx = left+(k-1).to_f32()*dx
+            if k == m.score { d.rating(cx,mid,k) }
+            else { d.plate(center(cx,mid,5.0,5.0),.Border,.Clear,0.0,2.5) }
+        }
+        y += h
+    }
+    d.size = ui.Size { w, h: y }
+    d
+}

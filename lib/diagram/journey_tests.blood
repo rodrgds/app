@@ -1,0 +1,13 @@
+namespace diagram
+
+test "journey steps preserve a shared actor key and place scores in the right column" {
+    provide { look.Metrics.Fixed } {
+        let d = read("journey\nsection Morning\nStart: 2: Jo, Ana\nFinish: 5: Jo",340.0)
+        assert !d.wide && d.error.is_empty()
+        assert word_box(d,"Jo").x < word_box(d,"Ana").x
+        assert word_box(d,"Start").y < word_box(d,"Finish").y
+        assert d.paths.len() == 2 && d.paths[0].a.x < d.paths[1].a.x
+        assert d.paths[0].b.y < d.paths[0].a.y && d.paths[1].b.y > d.paths[1].a.y
+        assert !read("journey\nStart: 9",340.0).error.is_empty()
+    }
+}
