@@ -47,6 +47,7 @@ pub enum QuarterMsg {
     Add(str, ui.Id)
     Type(ui.FieldChange)
     Commit
+    Blur
     Dismiss
     Wheel(f32)
     Scroll(f32)
@@ -202,20 +203,23 @@ fn Quarters.press(mut s: Quarters, page: ui.Id, key: ui.KeyIn, mut out: Vec<Quar
     if s.cursor is .Some(to) { s.reveal(to) }
 }
 
+fn Quarters.finish(mut s: Quarters, again: bool, mut out: Vec<QuarterAction>) {
+    if s.adding.is_empty() { return }
+    let text = s.field.value.trim()
+    s.field = ui.TextField {}
+    if !text.is_empty() { out.push(.Create { quarter: s.adding.clone(), text: text.clone() }) }
+    if !again || text.is_empty() { s.adding = "" }
+}
+
 pub fn Quarters.on(mut s: Quarters, move msg: QuarterMsg, mut out: Vec<QuarterAction>) {
     match move msg {
         .Toggle(i) => if i < s.goals.len() { out.push(.Toggle(s.goals[i].clone())) }
         .Open(name) => out.push(.Open(move name))
         .Add(name, id) => { s.adding = move name; s.field = ui.TextField {}; out.push(.Focus(id)) }
         .Type(change) => { let _ = s.field.apply_change(change) }
-        .Commit => {
-            let text = s.field.value.trim()
-            if text.is_empty() { s.adding = ""; return }
-            // The field stays open for the next goal.
-            s.field = ui.TextField {}
-            out.push(.Create { quarter: s.adding.clone(), text: move text })
-        }
-        .Dismiss => s.adding = ""
+        .Commit => s.finish(true, mut out)
+        .Blur => s.finish(false, mut out)
+        .Dismiss => { s.adding = ""; s.field = ui.TextField {} }
         .Wheel(dy) => { s.off -= dy; s.clamp() }
         .Scroll(to) => { s.off = to; s.clamp() }
         .Key(page, key) => s.press(page, key, mut out)
@@ -268,6 +272,7 @@ fn Quarters.quad(s: Quarters, q: Quad, w: f32, h: f32, now: bool, cursor: Option
         v.row("foot", ui.Box { h: .Fixed(36.0), align: .Center, pad: ui.Insets.xy(QUAD_PAD - 8.0, 0.0) }) { mut v =>
             if s.adding == q.name {
                 v.text_field("goal", "New goal", s.field, ui.FieldSpec { h: .Fixed(30.0), style: v.style(look.input_style(p, s.field.value.is_empty())) }) { move change => QuarterMsg.Type(move change) }
+                v.on_input_masked(ui.InputMask.of(.Blur)) { move _ => .Send(.Blur) }
                 v.on_key(.Enter, ui.Mods {}, .Commit)
                 v.on_key(.Escape, ui.Mods {}, .Dismiss)
             } else {

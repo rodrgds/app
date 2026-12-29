@@ -44,3 +44,49 @@ test "the first quarter arrow moves from the current quarter" {
         assert s.adding == "2026-Q4"
     }
 }
+
+priv struct Goals {
+    page: Quarters
+    actions: Vec<QuarterAction> = []
+}
+
+priv fn draw_goals(g: Goals, mut v: ui.View<QuarterMsg>) {
+    g.page.draw(look.dark(), mut v) { move msg => move msg }
+}
+
+priv fn update_goals(mut g: Goals, move msg: QuarterMsg, move cmds: ui.Cmds<QuarterMsg>) -> ui.Cmds<QuarterMsg> {
+    let n = g.actions.len()
+    g.page.on(move msg, mut g.actions)
+    for i in n..g.actions.len() { if g.actions[i] is .Focus(id) { cmds.focus(id) } }
+    cmds
+}
+
+priv fn play(mut g: Goals, events: Vec<ui.Input>) {
+    let w = ui.Scene.open<QuarterMsg>(256, 1000.0, 800.0)
+    defer w.close()
+    let sh = ui.FakeShell {}
+    w.prefer(.Instant)
+    provide { look.Metrics.Fixed } { g.page.settle(1000.0, 800.0) }
+    for ev in events {
+        let _ = w.step_with(g, mut sh, ui.OutlineText {}, draw_goals)
+        w.input_with(mut g, ev, draw_goals, update_goals)
+    }
+}
+
+test "leaving a new goal saves it once, while escape and blank fields cancel" {
+    let g = Goals { page: quarters(day(2026, 8, 24)) }
+    play(mut g, [
+        .Key { key: .Char { ch: 'a' } }, .Commit { text: "  Ship it  " },
+        .Down { x: 12.0, y: 440.0 }, .Up { x: 12.0, y: 440.0 }
+    ])
+    assert g.actions[0] is .Focus(_)
+    assert g.actions.len() == 2 && g.actions[1] is .Create { quarter: "2026-Q3", text: "Ship it" }
+    assert g.page.adding.is_empty()
+    g.actions.clear()
+    play(mut g, [
+        .Key { key: .Char { ch: 'a' } }, .Commit { text: "Discard" }, .Key { key: .Escape },
+        .Key { key: .Char { ch: 'a' } }, .Commit { text: "   " },
+        .Down { x: 12.0, y: 440.0 }, .Up { x: 12.0, y: 440.0 }
+    ])
+    assert g.actions.len() == 2 && g.actions[1] is .Focus(_) && g.page.adding.is_empty()
+}
