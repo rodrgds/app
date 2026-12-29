@@ -1,3 +1,163 @@
+/// JSON Canvas 1.0. Objects keep their source spelling, including extension fields.
+/// Geometry is live during a drag. Only the release patches the stored values.
 namespace canvas
 
 pub const VERSION: u8 = 0
+
+pub struct Node {
+    pub id: str
+    pub kind: str
+    pub box: ui.Rect
+    /// Markdown, path, URL or group label, according to kind.
+    pub body: str
+    pub color: str = ""
+    pub subpath: str = ""
+    pub background: str = ""
+    pub background_style: str = ""
+    pub title: str = ""
+    pub selected: bool = false
+    raw: str
+    gap: str = ""
+}
+
+pub struct Edge {
+    pub id: str
+    pub source: str
+    pub target: str
+    pub from_side: str = ""
+    pub to_side: str = ""
+    pub from_end: str = "none"
+    pub to_end: str = "arrow"
+    pub color: str = ""
+    pub label: str = ""
+    pub selected: bool = false
+    raw: str
+    gap: str = ""
+}
+
+pub struct State {
+    pub nodes: Vec<Node> = []
+    pub edges: Vec<Edge> = []
+    pub read_only: bool = false
+    index: Map<str, u64> = Map.new()
+    root: str
+    node_tail: str = ""
+    edge_tail: str = ""
+}
+
+fn invalid(expected: str) -> std.json.Bad {
+    std.json.Bad { at: 0, expected: expected.clone(), found: .Other }
+}
+
+fn read_node(c: std.json.Cursor, move raw: str, move gap: str) -> Node fails { std.json.Bad } {
+    let kind = c.field("type")?.as_str()?
+    let body = match kind {
+        "text" => c.field("text")?.as_str()?
+        "link" => c.field("url")?.as_str()?
+        "file" => c.field("file")?.as_str()?
+        _ => c.str_or("label", "")?
+    }
+    let box = ui.Rect {
+        x: c.field("x")?.as_i64()?.to_f32()
+        y: c.field("y")?.as_i64()?.to_f32()
+        w: c.field("width")?.as_i64()?.to_f32()
+        h: c.field("height")?.as_i64()?.to_f32()
+    }
+    Node {
+        id: c.field("id")?.as_str()?, kind: move kind, box, body: move body
+        color: c.str_or("color", "")?, subpath: c.str_or("subpath", "")?
+        background: c.str_or("background", "")?, background_style: c.str_or("backgroundStyle", "")?
+        title: c.str_or("title", "") catch { _ => "" }, raw: move raw, gap: move gap
+    }
+}
+
+fn read_edge(c: std.json.Cursor, move raw: str, move gap: str) -> Edge fails { std.json.Bad } {
+    Edge {
+        id: c.field("id")?.as_str()?
+        source: c.field("fromNode")?.as_str()?, target: c.field("toNode")?.as_str()?
+        from_side: c.str_or("fromSide", "")?, to_side: c.str_or("toSide", "")?
+        from_end: c.str_or("fromEnd", "none")?, to_end: c.str_or("toEnd", "arrow")?
+        color: c.str_or("color", "")?, label: c.str_or("label", "")?
+        raw: move raw, gap: move gap
+    }
+}
+
+pub fn new(text: str) -> State fails { std.json.Bad } {
+    let root = std.json.Cursor.new(text)
+    let s = State { root: text.clone() }
+    let seen = Set.new<str>()
+    while root.next_field()? is .Some(field) {
+        let nodes = field.key_eq("nodes")
+        if !nodes && !field.key_eq("edges") { continue }
+        if !seen.insert(field.key_str()?) { fail invalid("one array per key") }
+        let a = field.value
+        let offset = root.offset() - a.raw()?.len
+        let last: u64 = 1
+        while a.next_elem()? is .Some(item) {
+            let end = a.offset()
+            let start = end - item.raw()?.len
+            let gap = text[offset + last..offset + start].clone()
+            let raw = text[offset + start..offset + end].clone()
+            if nodes {
+                let n = read_node(item, move raw, move gap)?
+                if s.index.contains(n.id) { fail invalid("unique node id") }
+                s.index.insert(n.id.clone(), s.nodes.len())
+                s.nodes.push(move n)
+            } else {
+                s.edges.push(read_edge(item, move raw, move gap)?)
+            }
+            last = end
+        }
+        let tail = text[offset + last..offset + a.offset() - 1].clone()
+        if nodes { s.node_tail = move tail } else { s.edge_tail = move tail }
+    }
+    if !root.at_end() { fail invalid("end of document") }
+    s
+}
+
+/// Replace a single value without re-encoding its siblings. Empty replacement removes
+/// the member, consuming one adjacent comma. Only called for already validated objects.
+fn patch(raw: str, key: str, value: str) -> str {
+    let c = std.json.Cursor.new(raw)
+    let prev = std.json.skip_ws(raw, 0) + 1
+    let first = prev
+    while (c.next_field() ?? .None) is .Some(f) {
+        let end = c.offset()
+        if f.key_eq(key) {
+            if !value.is_empty() {
+                let start = end - (f.value.raw() ?? return raw.clone()).len
+                return "${raw[0..start]}$value${raw[end..raw.len()]}"
+            }
+            let next = std.json.skip_ws(raw, end)
+            if prev == first && raw.byte(next) == ',' { return "${raw[0..first]}${raw[next + 1..raw.len()]}" }
+            return "${raw[0..prev]}${raw[end..raw.len()]}"
+        }
+        prev = end
+    }
+    if value.is_empty() { return raw.clone() }
+    let comma = if prev == first { "" } else { "," }
+    "${raw[0..prev]}$comma\"${key}\":$value${raw[prev..raw.len()]}"
+}
+
+fn append_record(mut a: str, gap: str, raw: str) {
+    if a.len() == 1 {
+        if gap.contains(",") { a.push(gap.replace(",", "")) } else { a.push(gap) }
+    } else if gap.contains(",") { a.push(gap) } else { a.push(",\n\t\t") }
+    a.push(raw)
+}
+
+pub fn text(s: State) -> str {
+    let nodes = "["
+    for n in s.nodes { append_record(mut nodes, n.gap, n.raw) }
+    nodes.push(s.node_tail)
+    nodes.push("]")
+    let edges = "["
+    for e in s.edges { append_record(mut edges, e.gap, e.raw) }
+    edges.push(s.edge_tail)
+    edges.push("]")
+    let root = std.json.Cursor.new(s.root)
+    let result = s.root.clone()
+    if !s.nodes.is_empty() || (root.get_field("nodes") ?? .None).is_some() { result = patch(result, "nodes", nodes) }
+    if !s.edges.is_empty() || (root.get_field("edges") ?? .None).is_some() { result = patch(result, "edges", edges) }
+    result
+}

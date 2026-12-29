@@ -1,0 +1,14 @@
+namespace canvas
+
+test "unchanged canvas preserves nested extensions, escaped strings and whitespace" {
+    let src = " \r\n"
+    let board = r##"{"ext":{"nodes":[3,2]}, "edges" : [ ],"nodes":[
+        {"id":"a","type":"group","x":0,"y":0,"width":500,"height":400,"background":"a.png","backgroundStyle":"ratio"},
+        {"type":"file","file":"a.md","id":"b","x":60,"y":40,"width":200,"height":100,"subpath":"#hi","extra":[{"k":"\u00df"}]}
+    ], "other":true}"##
+    let source = "$src$board\r\n"
+    let s = new(source)?
+    assert s.nodes.len() == 2 && s.nodes[1].subpath == "#hi"
+    assert text(s) == source
+    assert text(new("{}")?) == "{}"
+}
