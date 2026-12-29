@@ -1,0 +1,14 @@
+namespace diagram
+
+test "events follow their period across stacked and horizontal timelines" {
+    provide { look.Metrics.Fixed } {
+        let s = "timeline\ntitle Building a boat\nsection Design\nMay : Sketch\n: Model\nJune : Timber\nsection Build\nJuly : Frame"
+        let a = read(s,700.0)
+        let b = read(s,340.0)
+        assert a.error.is_empty() && b.error.is_empty() && !b.wide
+        assert word_box(a,"May").x < word_box(a,"June").x
+        assert word_box(a,"Sketch").y < word_box(a,"Model").y
+        assert word_box(b,"Model").y < word_box(b,"June").y && word_box(b,"June").y < word_box(b,"Build").y
+        assert !read("timeline\n: Dangling event",700.0).error.is_empty()
+    }
+}

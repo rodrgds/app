@@ -1,6 +1,6 @@
 namespace diagram
 
-priv fn wrap_lines(t: str, max_width: f32, size: f32) -> str needs { look.Metrics } {
+fn wrap_lines(t: str, max_width: f32, size: f32) -> str needs { look.Metrics } {
     let out = ""
     for line in std.text.lines_views(t) {
         if look.text_width(line, size, ui.FACE_REGULAR) > max_width {
