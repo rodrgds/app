@@ -82,6 +82,17 @@ priv fn bench(source: str) needs { std.sys.Clock, std.sys.Stdio, look.Metrics } 
     canvas.draw(board, look.dark(), mut v) { move m => move m }
     let cold = std.sys.Clock.now() - before
     std.sys.Stdio.eprintln("First zoom across the text threshold + draw ${cold/1000} us")
+    let max: u64 = 0
+    let frames: u64 = 0
+    while board.pending {
+        let begin = std.sys.Clock.now()
+        board.prepare()
+        v.begin()
+        canvas.draw(board, look.dark(), mut v) { move m => move m }
+        max = std.num.max(max, std.sys.Clock.now() - begin)
+        frames += 1
+    }
+    std.sys.Stdio.eprintln("Remaining text in $frames frames, worst prepare + draw ${max/1000} us")
     for detail in [false, true] {
         sample(mut board, false, detail)
         sample(mut board, true, detail)
@@ -129,6 +140,12 @@ pub fn main() -> u8 {
                     let out: Vec<canvas.Action> = []
                     canvas.on(mut d.board, .Fit, mut out)
                     r.invalidate_all()
+                }
+                if d.board.pending {
+                    d.board.prepare()
+                    r.invalidate_all()
+                    r.wake_now()
+                    continue
                 }
                 if args.len() < 2 { continue }
                 frames += 1

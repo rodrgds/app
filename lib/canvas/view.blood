@@ -82,13 +82,12 @@ fn State.wires<M>(s: State, p: look.Palette, mut v: ui.View<M>) {
     let size = ui.Size { w: s.width, h: s.height }
     let weight = std.num.clamp(2.4 * s.zoom, 1.2, 6.0)
     let i: u64 = 0
-    while i < s.edges.len() {
-        let end = std.num.min(s.edges.len(), i + 16)
+    while i < s.routes.len() {
+        let end = std.num.min(s.routes.len(), i + 16)
         v.canvas_static("wires$i", size) { mut c =>
             for k in i..end {
-                let e: view Edge = s.edges[k]
-                let .Some(q) = s.route(e) else { continue }
-                if !q.visible(s.width, s.height) { continue }
+                let e: view Edge = s.edges[s.routes[k].i]
+                let q = s.routes[k].q
                 let ink = if e.selected { p.accent } else { color(e.color, p, p.muted) }
                 wire(mut c, q, ink, if e.selected { weight + 1.0 } else { weight }, e.from_end == "arrow", e.to_end == "arrow")
             }
@@ -103,9 +102,10 @@ fn State.wires<M>(s: State, p: look.Palette, mut v: ui.View<M>) {
 
 fn State.labels<M>(s: State, p: look.Palette, mut v: ui.View<M>) {
     if s.zoom < DETAIL { return }
-    for e in s.edges {
+    for route in s.routes {
+        let e: view Edge = s.edges[route.i]
         if e.label.is_empty() { continue }
-        let .Some(q) = s.route(e) else { continue }
+        let q = route.q
         let at = q.point(0.5)
         let w = (e.label.char_count().to_f32() * 8.0 + 16.0) * s.zoom
         let b = ui.Rect.new(at.x - w * 0.5, at.y - 13.0 * s.zoom, w, 26.0 * s.zoom)

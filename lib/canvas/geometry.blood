@@ -94,6 +94,9 @@ fn nearest(b: ui.Rect, p: ui.canvas.Pt, side: str) -> u8 {
 }
 
 @derive(Copy)
+struct Route { i: u64, q: Curve }
+
+@derive(Copy)
 struct Curve { a: ui.canvas.Pt, b: ui.canvas.Pt, c: ui.canvas.Pt, d: ui.canvas.Pt, start: u8, end: u8 }
 
 fn curve(a: ui.canvas.Pt, start: u8, d: ui.canvas.Pt, end: u8, z: f32) -> Curve {

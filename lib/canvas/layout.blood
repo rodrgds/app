@@ -25,6 +25,8 @@ struct Run {
 struct Layout {
     width: f32 = -1.0
     raw: bool = false
+    next: u64 = 0
+    state: mark.State = .Body
     runs: Vec<Run> = []
     cells: Vec<Cell> = []
     y: f32 = PAD
@@ -104,11 +106,10 @@ fn Layout.line(mut l: Layout, t: str, m: mark.Line, offset: u64) needs { look.Me
     l.y += l.h
 }
 
-fn Layout.lines(mut l: Layout, t: str) needs { look.Metrics } {
-    let state: mark.State = .Body
+fn Layout.lines(mut l: Layout, t: str, mut work: u64) needs { look.Metrics } {
     let m = mark.Line {}
-    let start: u64 = 0
-    while start <= t.len() {
+    let start = l.next
+    while start <= t.len() && (l.raw || work < 48) {
         let end = t.find_from("\n", start) ?? t.len()
         if l.raw {
             l.x = PAD
@@ -116,11 +117,13 @@ fn Layout.lines(mut l: Layout, t: str) needs { look.Metrics } {
             l.y += ROW
         } else {
             let stop = if end > start && t.byte(end-1) == '\r' { end-1 } else { end }
-            state = mark.line(t[start..stop], state, mut m)
+            l.state = mark.line(t[start..stop], l.state, mut m)
+            work += 1 + m.spans.len() + (stop-start)/24
             l.line(t[start..stop], m, start)
         }
         start = end + 1
     }
+    l.next = start
 }
 
 fn host_name(url: str) -> str {
@@ -138,10 +141,12 @@ fn picture(n: Node) -> bool {
     }
 }
 
-fn layout(n: Node, raw: bool, previews: Map<str, str>) -> Layout needs { look.Metrics } {
-    let l = Layout { width: n.box.w, raw }
-    if raw || n.kind == "text" { l.lines(n.body) }
+fn Node.layout_card(mut n: Node, raw: bool, previews: Map<str, str>, mut work: u64) needs { look.Metrics } {
+    let l = std.mem.replace(mut n.layout, Layout {})
+    if l.raw != raw || l.width != n.box.w { l = Layout { width: n.box.w, raw } }
+    if raw || n.kind == "text" { l.lines(n.body, mut work) }
     else if n.kind == "link" || n.kind == "file" {
+        work += 6
         let title = if !n.title.is_empty() { n.title.clone() }
             else if n.kind == "link" { host_name(n.body) }
             else {
@@ -156,9 +161,12 @@ fn layout(n: Node, raw: bool, previews: Map<str, str>) -> Layout needs { look.Me
         l.wrap()
         l.h = 20.0
         if n.kind == "link" { l.span(n.body, look.UI_PT, 0, mark.URL, n.body, true, 0) }
-        else if previews.get_view(n.body) is .Some(preview) { l.lines(preview) }
+        else if previews.get_view(n.body) is .Some(preview) {
+            let cost: u64 = 0
+            while l.next <= preview.len() { cost = 0; l.lines(preview, mut cost); work += cost }
+        }
     }
-    l
+    n.layout = move l
 }
 
 fn Layout.cell(l: Layout, at: u64) -> Cell {
@@ -199,6 +207,11 @@ pub fn State.preview(mut s: State, path: str, body: str) needs { look.Metrics } 
 pub fn State.settle(mut s: State, width: f32, height: f32) needs { look.Metrics } {
     s.width = width
     s.height = height
+    s.routes.clear()
+    for i in 0..s.edges.len() {
+        let .Some(q) = s.route(s.edges[i]) else { continue }
+        if q.visible(width, height) { s.routes.push(Route { i, q }) }
+    }
     s.visible.clear()
     s.wanted.clear()
     s.wanted_notes.clear()
@@ -214,9 +227,23 @@ pub fn State.settle(mut s: State, width: f32, height: f32) needs { look.Metrics 
                 if s.image(path).is_none() && !s.wanted.contains(path) { s.wanted.push(path.to_owned()) }
             } else if !s.previews.contains(path) && !s.wanted_notes.contains(path) { s.wanted_notes.push(path.to_owned()) }
         }
-        if s.nodes[i].layout.width != s.nodes[i].box.w || s.nodes[i].layout.raw != raw {
-            let fresh = layout(s.nodes[i], raw, s.previews)
-            s.nodes[i].layout = move fresh
+    }
+    s.prepare()
+}
+
+/// Limit new shaping on a zoom across DETAIL. Resume at the next source line
+/// with its Markdown state. The actively edited card must always have a caret.
+pub fn State.prepare(mut s: State) needs { look.Metrics } {
+    s.pending = false
+    let work: u64 = 0
+    for i in s.visible {
+        let raw = s.editing == .Some(i)
+        if s.zoom < DETAIL && !raw { continue }
+        let more = s.nodes[i].kind == "text" && s.nodes[i].layout.next <= s.nodes[i].body.len()
+        if more || s.nodes[i].layout.width != s.nodes[i].box.w || s.nodes[i].layout.raw != raw {
+            if work >= 48 && !raw { s.pending = true; continue }
+            s.nodes[i].layout_card(raw, s.previews, mut work)
+            if s.nodes[i].kind == "text" && s.nodes[i].layout.next <= s.nodes[i].body.len() { s.pending = true }
         }
         if raw {
             let y = s.nodes[i].layout.cell(s.caret).y
