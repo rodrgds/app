@@ -117,6 +117,7 @@ priv fn layout(text: str, width: f32) -> Drawing needs { look.Metrics } fails { 
     let src = source(text)?
     let header: view Line = src.lines[0]
     let d = match first(header.text) {
+        "classDiagram" | "classDiagram-v2" => classes(src, width)?
         "sequenceDiagram" => sequence(src, width)?
         "stateDiagram-v2" | "stateDiagram" => states(src, width)?
         "graph" | "flowchart" => flow(src, width)?

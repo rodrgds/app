@@ -1,0 +1,181 @@
+namespace diagram
+
+struct Field { name: str, kind: str = "", key: str = "", method: bool = false }
+
+fn Node.measure_record(mut n: Node) needs { look.Metrics } {
+    let title = measure(n.title, 14.0, ui.FACE_SEMIBOLD)
+    n.title_size = title
+    let name: f32 = 0.0
+    let fields = false
+    let methods = false
+    for f in n.fields {
+        if f.method { methods = true } else { fields = true }
+        name = std.num.max(name, look.text_width(f.name, 13.0, ui.FACE_REGULAR))
+        if !f.kind.is_empty() { n.type_width = std.num.max(n.type_width, look.text_width(f.kind, 12.0, look.MONO)+14.0) }
+        if !f.key.is_empty() { n.key_width = std.num.max(n.key_width, look.text_width(f.key, 11.0, ui.FACE_SEMIBOLD)+13.0) }
+    }
+    let w = std.num.max(100.0, std.num.max(title.w, name+n.type_width+n.key_width)+26.0)
+    let h = title.h+18.0 + n.fields.len().to_f32()*21.0
+    if fields { h += 12.0 }
+    if methods { h += 12.0 }
+    n.box = ui.Rect.new(0.0,0.0,w,h)
+}
+
+fn Drawing.record(mut d: Drawing, n: Node, b: ui.Rect) {
+    d.plate(b, .Back, n.style.edge, 1.25, 6.0)
+    let title = b.with_h(n.title_size.h+18.0)
+    d.plate(title.inset(1.0), n.style.fill, .Clear, 0.0, 5.0)
+    d.write(n.title, title, n.style.text, 14.0, ui.FACE_SEMIBOLD)
+    let y = title.bottom()
+    for method in [false,true] {
+        let started = false
+        for f in n.fields {
+            if f.method != method { continue }
+            if !started {
+                d.plate(ui.Rect.new(b.x+1.0,y,b.w-2.0,1.0), .Edge)
+                y += 6.0
+                started = true
+            }
+            let left = b.x+13.0
+            let row = ui.Rect.new(left+n.type_width,y,b.w-n.key_width-n.type_width-26.0,21.0)
+            d.write(f.name, row, .Text, 13.0, ui.FACE_REGULAR, .Left)
+            if !f.kind.is_empty() {
+                d.write(f.kind, ui.Rect.new(left,y,n.type_width,21.0), .Quiet, 12.0, look.MONO, .Left)
+            }
+            if !f.key.is_empty() {
+                d.write(f.key, ui.Rect.new(b.right()-13.0-n.key_width,y,n.key_width,21.0), .Accent, 11.0, ui.FACE_SEMIBOLD, .Right)
+            }
+            y += 21.0
+        }
+        if started { y += 6.0 }
+    }
+}
+
+fn Graph.record(mut g: Graph, text: str, no: u64) -> u64 fails { Bad } {
+    let t = text.trim()
+    let alias = t.find("[") ?? t.len()
+    let name = unquote(t[..alias])
+    let i = g.node(name,no)?
+    if g.nodes[i].shape == .Group { fail bad(no, "This name belongs to a namespace") }
+    if alias < t.len() {
+        if !t.ends_with("]") { fail bad(no, "Close this alias with ]") }
+        g.nodes[i].title = label(t[alias+1..t.len()-1])
+    }
+    g.nodes[i].shape = .Record
+    i
+}
+
+fn relation(s: str, no: u64) -> (str, str, str, bool) fails { Bad } {
+    let parts = std.text.split_once(s, ":") ?? std.text.Pair { before: s.clone(), after: "" }
+    let body = parts.before.trim()
+    let dash = body.find("..") ?? body.len()
+    let solid = body.find("--") ?? body.len()
+    let i = std.num.min(dash,solid)
+    if i == 0 || i+2 >= body.len() { fail bad(no, "Put a class on each side of the relationship") }
+    let left = body[..i].clone()
+    let right = body[i+2..].clone()
+    (move left, move right, label(parts.after), dash < solid)
+}
+
+priv fn class_tip(t: str) -> Tip {
+    match t {
+        "<|" | "|>" => .Inherit
+        "o" => .Aggregate
+        "*" => .Compose
+        "<" | ">" => .Open
+        "()" => .Socket
+        _ => .None
+    }
+}
+
+priv fn Graph.class_edge(mut g: Graph, s: str, no: u64) fails { Bad } {
+    let (left,right,caption,dash) = relation(s,no)?
+    let a = left
+    let b = right
+    let start: Tip = .None
+    let end: Tip = .None
+    for tip in ["<|", "()", "<", "o", "*"] {
+        if a.ends_with(tip) && a.len() > tip.len() {
+            start = class_tip(tip)
+            a = a[..a.len()-tip.len()].trim()
+            break
+        }
+    }
+    for tip in ["|>", "()", ">", "o", "*"] {
+        if b.starts_with(tip) && b.len() > tip.len() {
+            end = class_tip(tip)
+            b = b[tip.len()..].trim()
+            break
+        }
+    }
+    a = a.trim()
+    b = b.trim()
+    let txt = caption
+    if a.ends_with("\"") {
+        let p = a.find("\"") ?? 0
+        txt = "${unquote(a[p..])}  $txt"
+        a = a[..p].trim()
+    }
+    if b.starts_with("\"") {
+        let p = std.text.find_byte_in(b,1,b.len(),'"')
+        if p == b.len() { fail bad(no,"Close this multiplicity with a quote") }
+        txt = "$txt  ${b[1..p]}"
+        b = b[p+1..].trim()
+    }
+    let source = g.record(a,no)?
+    let target = g.record(b,no)?
+    g.link(Edge { a: source, b: target, line: no, text: txt.trim(), from: start, to: end, dash })?
+}
+
+priv fn Graph.member(mut g: Graph, id: u64, s: str, no: u64) fails { Bad } {
+    if s.len() > 320 { fail bad(no, "This member name is too long") }
+    if s.starts_with("<<") && s.ends_with(">>") {
+        g.nodes[id].title = "«${s[2..s.len()-2]}»\n${g.nodes[id].title}"
+    } else {
+        g.nodes[id].fields.push(Field { name: s.clone(), method: s.contains("(") })
+    }
+}
+
+fn classes(src: Source, width: f32) -> Drawing needs { look.Metrics } fails { Bad } {
+    let g = Graph {}
+    let active: u64 = 0
+    let rules: Vec<str> = []
+    for k in 1..src.lines.len() {
+        let row: view Line = src.lines[k]
+        let t: view str = row.text
+        let no = row.no
+        if t == "}" {
+            if active != 0 { active = 0 } else { g.close(no)? }
+            continue
+        }
+        if active != 0 { g.member(active,t.to_owned(),no)?; continue }
+        let cmd = first(t)
+        let rest = t[cmd.len()..].trim()
+        if cmd == "direction" { g.dir = direction(rest,no)? }
+        else if cmd == "classDef" || cmd == "style" { rules.push(t.to_owned()) }
+        else if cmd == "namespace" && rest.ends_with("{") {
+            let name = rest[..rest.len()-1].trim()
+            g.open(name,name,no)?
+        } else if cmd == "class" {
+            let brace = rest.find("{") ?? rest.len()
+            let id = g.record(rest[..brace].trim(),no)?
+            if brace < rest.len() {
+                if rest.ends_with("}") {
+                    let field = rest[brace+1..rest.len()-1].trim()
+                    if !field.is_empty() { g.member(id,field,no)? }
+                } else { active = id }
+            }
+        } else if t.contains("--") || t.contains("..") { g.class_edge(t,no)? }
+        else if t.contains(":") {
+            let pair = std.text.split_once(t,":") ?? fail bad(no,"Name the class before its member")
+            let id = g.record(pair.before,no)?
+            g.member(id,pair.after.trim(),no)?
+        } else if cmd.starts_with("<<") && cmd.ends_with(">>") {
+            let id = g.record(rest,no)?
+            g.member(id,cmd,no)?
+        } else { fail bad(no, "Expected a class or relationship") }
+    }
+    if active != 0 { fail bad(g.nodes[active].line, "Close this class with }") }
+    if !rules.is_empty() { g.styles(rules) }
+    g.render(width)?
+}

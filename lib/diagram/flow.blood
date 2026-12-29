@@ -3,9 +3,9 @@ namespace diagram
 @derive(Copy, Eq)
 enum Dir { Down, Up, Right, Left }
 @derive(Copy, Eq)
-enum Shape { Box, Round, Pill, Subroutine, Store, Circle, Diamond, Hex, Slant, Flag, Group, Initial, Final, Bar, Note }
+enum Shape { Box, Round, Pill, Subroutine, Store, Circle, Diamond, Hex, Slant, Flag, Group, Initial, Final, Bar, Note, Record }
 @derive(Copy, Eq)
-enum Tip { None, Arrow, Dot, Cross, Open, Top, Bottom, TopLine, BottomLine }
+enum Tip { None, Arrow, Dot, Cross, Open, Top, Bottom, TopLine, BottomLine, Inherit, Compose, Aggregate, Socket }
 
 @derive(Copy)
 struct Style { fill: Ink = .Panel, edge: Ink = .Border, text: Ink = .Text }
@@ -14,6 +14,7 @@ struct Node {
     title: str, parent: u64, line: u64
     shape: Shape = .Box, style: Style = Style {}, class: str = ""
     title_size: ui.Size = ui.Size { w: 0.0, h: 0.0 }
+    fields: Vec<Field> = [], type_width: f32 = 0.0, key_width: f32 = 0.0
     dir: Option<Dir> = .None
     box: ui.Rect = ui.Rect.zero()
 }

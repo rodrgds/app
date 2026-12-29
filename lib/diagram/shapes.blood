@@ -9,6 +9,7 @@ fn Graph.measure_nodes(mut g: Graph) needs { look.Metrics } fails { Bad } {
             g.nodes[i].title_size = measure(g.nodes[i].title, 13.0, ui.FACE_SEMIBOLD)
             continue
         }
+        if kind == .Record { g.nodes[i].measure_record(); continue }
         let t = measure(g.nodes[i].title, 14.0)
         g.nodes[i].title_size = t
         let w = std.num.max(50.0, t.w + 30.0)
@@ -55,6 +56,7 @@ fn Drawing.node(mut d: Drawing, n: Node, b: ui.Rect) {
             return
         }
         .Bar => { d.plate(b, .Text, .Clear, 0.0, 3.0); return }
+        .Record => { d.record(n,b); return }
         .Note => d.plate(b, .Tint(0xd0a215), .Rim(0xd0a215), 1.0, 4.0)
         .Diamond => d.polygon([pt(cx, y), pt(r, cy), pt(cx, bottom), pt(x, cy)], fill, edge)
         .Hex => d.polygon([pt(x+12.0, y), pt(r-12.0, y), pt(r, cy), pt(r-12.0, bottom), pt(x+12.0, bottom), pt(x, cy)], fill, edge)
@@ -113,6 +115,21 @@ fn Drawing.tip(mut d: Drawing, t: Tip, p: ui.canvas.Pt, dx: f32, dy: f32, ink: I
     let a = base.translate(dy*3.8, -dx*3.8)
     let b = base.translate(-dy*3.8, dx*3.8)
     match t {
+        .Inherit => {
+            let foot = p.translate(dx*11.0, dy*11.0)
+            d.polygon([p, foot.translate(dy*6.0,-dx*6.0), foot.translate(-dy*6.0,dx*6.0)], .Back, ink)
+            return foot
+        }
+        .Compose | .Aggregate => {
+            let end = p.translate(dx*14.0, dy*14.0)
+            d.polygon([p,a,end,b], if t == .Compose { ink } else { .Back }, ink)
+            return end
+        }
+        .Socket => {
+            let mid = p.translate(dx*4.5,dy*4.5)
+            d.plate(center(mid.x, mid.y, 9.0, 9.0), .Back, ink, 1.3, 4.5)
+            return base
+        }
         .Arrow => d.triangle(p, a, b, ink)
         .Top | .Bottom | .TopLine | .BottomLine => {
             let q = base.translate(0.0, if t == .Top || t == .TopLine { -4.5 } else { 4.5 })

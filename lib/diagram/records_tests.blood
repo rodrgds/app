@@ -1,0 +1,14 @@
+namespace diagram
+
+test "class members are grouped by kind even when added after a relationship" {
+    provide { look.Metrics.Fixed } {
+        let d = read("classDiagram\nAsset <|-- Book\nclass Asset {\n+open()\n+String title\n}\nBook : +int pages\nBook \"1\" *-- \"many\" Page : contains", 700.0)
+        assert d.error.is_empty()
+        assert word_box(d,"Asset").y < word_box(d,"+String title").y
+        assert word_box(d,"+String title").y < word_box(d,"+open()").y
+        assert word_box(d,"+open()").y < word_box(d,"Book").y
+        assert word_box(d,"+int pages").y < word_box(d,"Page").y
+        assert word_box(d,"1  contains  many").w > 0.0
+        assert !read("classDiagram\nclass Book {\n+title", 700.0).error.is_empty()
+    }
+}

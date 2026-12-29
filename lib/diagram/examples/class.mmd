@@ -1,0 +1,12 @@
+classDiagram
+    class Item {
+        +String title
+        +borrow()
+        +returnItem()
+    }
+    Item <|-- Book
+    Item <|-- Album
+    Book : +String author
+    Album : +int tracks
+    Album *-- Track : contains
+    Track : +String name
