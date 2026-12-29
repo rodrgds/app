@@ -46,7 +46,13 @@ fn direction(s: str, no: u64) -> Dir fails { Bad } {
 
 fn Graph.node(mut g: Graph, name: str, no: u64) -> u64 fails { Bad } {
     if name.is_empty() || name.len() > 256 { fail bad(no, "Use a short name for this node") }
-    if g.ids.get_cloned_str(name) is .Some(i) { return i }
+    if g.ids.get_cloned_str(name) is .Some(i) {
+        // An external link can mention a child before its declaration.
+        if g.group != 0 && g.nodes[i].parent == 0 && g.nodes[i].shape != .Group {
+            g.nodes[i].parent = g.group
+        }
+        return i
+    }
     let i = g.nodes.len()
     if i > 512 { fail bad(no, "Too many nodes") }
     g.ids.insert(name.clone(), i)

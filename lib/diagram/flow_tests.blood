@@ -82,3 +82,35 @@ test "malformed and excessive diagrams return a line instead of a partial scene"
         assert !read(chain, 340.0).error.is_empty()
     }
 }
+
+test "a forward reference belongs inside the subgraph where it is declared" {
+    provide { look.Metrics.Fixed } {
+        let d = read("flowchart TD\nStart --> Draft\nsubgraph Studio\ndirection LR\nDraft[Draft] --> Review\nend",700.0)
+        let group = d.backs[0].box
+        let draft = word_box(d,"Draft")
+        let review = word_box(d,"Review")
+        assert group.contains(draft.x,draft.y) && draft.y == review.y && draft.x < review.x
+        assert word_box(d,"Start").y < group.y
+    }
+}
+
+test "a long bypass stays clear across the full height of an intervening rank" {
+    provide { look.Metrics.Fixed } {
+        let g = parse_flow(source("flowchart TD\nsubgraph Studio\ndirection LR\nA --> B --> C --> D\nend\nStart --> Studio --> Finish\nStart -->|reuse| Finish")?)?
+        g.measure_nodes()?
+        let p = g.plan(700.0)?
+        let group = p.boxes[1]
+        let d = Drawing {}
+        let k = g.edges.len()-1
+        d.wire(g,g.edges[k],p.routes[k],p.boxes)
+        for m in d.paths {
+            for j in 0..=20 {
+                let t = j.to_f32()/20.0
+                let u = 1.0-t
+                let x = u*u*m.a.x + 2.0*t*u*m.b.x + t*t*m.c.x
+                let y = u*u*m.a.y + 2.0*t*u*m.b.y + t*t*m.c.y
+                assert !group.contains(x,y)
+            }
+        }
+    }
+}

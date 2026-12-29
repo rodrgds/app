@@ -205,6 +205,7 @@ priv fn place(mut cells: Vec<Cell>, high: u64, compact: bool) -> (f32, f32) {
         for i in layer.ids {
             cells[i].x = x + cells[i].across*0.5
             cells[i].y = length + layer.depth*0.5
+            if cells[i].across == 0.0 { cells[i].along = layer.depth }
             x += cells[i].across + cells[i].extra + gap
         }
         for i in layer.ids { cells[i].x -= (x-gap)*0.5 }
@@ -287,7 +288,16 @@ priv fn Plan.group(mut plan: Plan, mut group: Group, id: u64, g: Graph, compact:
         for j in 0..l.count {
             let i = if back { last-j } else { l.start+j }
             let p = position(cells[i], dir, length, dx, dy)
-            plan.routes[l.edge].points.push(p)
+            if j%2 == 1 && cells[i].along > 0.0 {
+                // A long connection stays in its own lane all the way through
+                // the rank. Start turning only after the far border.
+                let reverse = (dir == .Left || dir == .Up) != back
+                let h = cells[i].along * (if reverse { -0.5 } else { 0.5 })
+                let x = if side { h } else { 0.0 }
+                let y = if side { 0.0 } else { h }
+                plan.routes[l.edge].points.push(p.translate(-x,-y))
+                plan.routes[l.edge].points.push(p.translate(x,y))
+            } else { plan.routes[l.edge].points.push(p) }
             if i == l.caption { plan.routes[l.edge].label = center(p.x, p.y, e.size.w+10.0, e.size.h+4.0) }
         }
     }
@@ -297,14 +307,30 @@ fn Graph.arrange(g: Graph, dir: Dir, compact: bool) -> Plan fails { Bad } {
     let groups: Vec<Group> = []
     let local: Vec<u64> = []
     let p = Plan {}
-    for i in 0..g.nodes.len() {
-        let n: view Node = g.nodes[i]
+    for n in g.nodes {
+        groups.push(Group { dir })
         p.boxes.push(n.box)
-        let parent = n.parent
-        let axis = if i == 0 { dir } else { n.dir ?? groups[parent].dir }
-        groups.push(Group { dir: axis })
+    }
+    for i in 0..g.nodes.len() {
+        let parent = g.nodes[i].parent
         local.push(groups[parent].children.len())
-        if i > 0 { groups[parent].children.push(i) }
+        if i != 0 { groups[parent].children.push(i) }
+    }
+    // A reference can precede its containing group. Derive the traversal
+    // order from the hierarchy instead of relying on source order.
+    let order: Vec<u64> = [0]
+    let next: u64 = 0
+    while next < order.len() {
+        let id = order[next]
+        let axis = groups[id].dir
+        for j in 0..groups[id].children.len() {
+            let child = groups[id].children[j]
+            if g.nodes[child].shape == .Group {
+                groups[child].dir = g.nodes[child].dir ?? axis
+                order.push(child)
+            }
+        }
+        next += 1
     }
     for k in 0..g.edges.len() {
         let e: view Edge = g.edges[k]
@@ -313,13 +339,15 @@ fn Graph.arrange(g: Graph, dir: Dir, compact: bool) -> Plan fails { Bad } {
         p.routes.push(move r)
     }
     let budget: u64 = 8192
-    for k in 0..groups.len() {
-        let i = groups.len()-1-k
-        if g.nodes[i].shape == .Group { p.group(mut groups[i], i, g, compact, mut budget)? }
+    for k in 0..order.len() {
+        let i = order[order.len()-1-k]
+        p.group(mut groups[i], i, g, compact, mut budget)?
     }
-    for i in 1..p.boxes.len() {
-        let origin = p.boxes[g.nodes[i].parent]
-        p.boxes[i] = p.boxes[i].offset(origin.x, origin.y)
+    for id in order {
+        let origin = p.boxes[id]
+        for child in groups[id].children {
+            p.boxes[child] = p.boxes[child].offset(origin.x,origin.y)
+        }
     }
     for k in 0..p.routes.len() {
         let origin = p.boxes[p.routes[k].group]

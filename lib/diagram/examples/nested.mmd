@@ -1,0 +1,18 @@
+---
+title: From draft to delivery
+---
+flowchart TD
+    Start([Request]) --> Draft
+    subgraph Studio
+        direction LR
+        Draft[Draft] --> Review{Ready?}
+        Review -->|Revise| Draft
+        subgraph Finish [Production]
+            direction TB
+            Copy[Proofread] --> Print[Typeset]
+        end
+        Review -->|Yes| Copy
+    end
+    Print --> Ship([Deliver])
+    Start -->|Reuse| Ship
+    style Ship fill:#3aa99f,stroke:#24837b
