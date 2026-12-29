@@ -1,0 +1,28 @@
+namespace edit
+
+/// The first byte of a rendered link under the pointer. The whole glyph
+/// belongs to the link, even where an edit would put the caret after it.
+pub fn State.link_under(s: edit.State, x: f32, y: f32) -> Option<edit.Pos> {
+    if x < 0.0 || x >= s.width { return .None }
+    let band = s.band_at(y) ?? return .None
+    let i = s.tile_at(band, x)
+    let o: view edit.Laid = s.doc.lines[i].laid
+    if o.note && !o.segs.is_empty() { return .Some(edit.Pos { line: i, col: o.segs[0].start.to_u64() }) }
+    if o.block is .Embed || o.targets.is_empty() || x < o.left { return .None }
+    let top = -s.off + o.top
+    for j in s.top..band { top += s.doc.lines[j].laid.h }
+    if y < top || y >= top + o.rows.to_f32() * o.row_h { return .None }
+    let row = ((y - top) / o.row_h).to_u32()
+    for c in o.cells {
+        if c.row != row || x < o.left + c.x || x >= o.left + c.x + c.w { continue }
+        for g in o.segs {
+            if c.at < g.start || c.at >= g.end { continue }
+            if (g.flags & (mark.LINK | mark.URL)) != 0 && (g.flags & (mark.SYNTAX | mark.REVEALED)) == 0 && !g.logo {
+                return .Some(edit.Pos { line: i, col: g.start.to_u64() })
+            }
+            break
+        }
+        break
+    }
+    .None
+}

@@ -1,0 +1,20 @@
+namespace edit
+
+test "middle click follows rendered note and web links without moving the caret" {
+    provide { look.Metrics.Fixed } {
+        let s = edit.State.open("first\n[[Ideas]] here\n[View](https://example.com)", "")
+        s.settle(360.0, 400.0)
+        let out: Vec<edit.Action> = []
+        for i in 1..=2 {
+            let y = s.line_y(i) + 10.0
+            assert s.link_under(8.0, y) is .Some && s.link_under(140.0, y) is .None
+            edit.on(mut s, .Middle { x: 8.0, y }, mut out)
+        }
+        assert out.len() == 2 && s.caret == edit.Pos {}
+        assert out[0] is .OpenLink { target: "Ideas", new_tab: true }
+        assert out[1] is .OpenUrl("https://example.com")
+        edit.on(mut s, .Down { x: 5.0, y: s.line_y(0) + 8.0, clicks: 1, cmd: false, shift: false }, mut out)
+        press_all(mut s, [.Down])
+        assert s.link_under(24.0, s.line_y(1) + 8.0) is .None
+    }
+}

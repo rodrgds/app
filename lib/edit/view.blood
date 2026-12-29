@@ -146,7 +146,11 @@ fn State.paint_line<M>(s: edit.State, i: u64, x0: f32, below: f32, p: look.Palet
             if (g.flags & mark.HIGHLIGHT) != 0 { fill(mut v, rx, ry + 3.0, rw, o.row_h - 6.0, p.highlight, 2.0) }
             write(mut v, s.doc.lines[i].text[from..to], rx, ry, rw, o.row_h, ink, g.size, g.face)
             let base = ry + std.f32.round(o.row_h * 0.5 + g.size * 0.42)
-            if !o.note && (g.flags & (mark.LINK | mark.URL)) != 0 && (g.flags & mark.SYNTAX) == 0 { fill(mut v, rx, base, if to > from && s.doc.lines[i].text.byte(to - 1) == ' ' { o.cells[j].x - o.cells[k].x } else { rw }, 1.0, ui.Color.over_srgb(p.bg, p.accent, 0.65), 0.0) }
+            if !o.note && (g.flags & (mark.LINK | mark.URL)) != 0 && (g.flags & mark.SYNTAX) == 0 {
+                let hover = s.pointed == .Some(edit.Pos { line: i, col: g.start.to_u64() }) && (g.flags & mark.REVEALED) == 0
+                let length = if to > from && s.doc.lines[i].text.byte(to - 1) == ' ' { o.cells[j].x - o.cells[k].x } else { rw }
+                fill(mut v, rx, base, length, if hover { 1.5 } else { 1.0 }, if hover { p.accent } else { ui.Color.over_srgb(p.bg, p.accent, 0.65) }, 0.0)
+            }
             let struck = (g.flags & mark.STRIKE) != 0 || o.block is .Task { done: true }
             if struck { fill(mut v, rx, ry + std.f32.round(o.row_h * 0.52), rw, 1.0, p.muted, 0.0) }
             k = j + 1
@@ -370,14 +374,16 @@ pub fn draw<M: std.Clone + std.Storable>(s: edit.State, p: look.Palette, mut v: 
     let reading = p.sheet.on && p.sheet.bottom <= look.TOUCH
     v.on_input { move ev =>
         match ev.kind {
+            .Down { button: .Middle, .. } => .Send(wrap(.Middle { x: ev.x - left, y: ev.y }))
             .Down { button, clicks } => if button is .Left {
                 .Send(wrap(.Down { x: ev.x - left, y: ev.y, clicks, shift: ev.mods.shift, cmd: ev.mods.cmd, reading }))
             } else { .Pass }
             .Move => if s.dragging() { .Send(wrap(.Drag { x: ev.x - left, y: ev.y })) } else {
                 let g = s.gallery_hover(ev.x - left, ev.y)
-                if g != s.hovered { .Send(wrap(.Hover(g))) } else { .Pass }
+                let link = s.link_under(ev.x - left, ev.y)
+                if g != s.hovered || link != s.pointed { .Send(wrap(.Hover(g, link))) } else { .Pass }
             }
-            .Leave => if s.hovered is .Some { .Send(wrap(.Hover(.None))) } else { .Pass }
+            .Leave => if s.hovered is .Some || s.pointed is .Some { .Send(wrap(.Hover(.None, .None))) } else { .Pass }
             .Up { .. } => .Send(wrap(.Up))
             .Cancel => .Send(wrap(.Cancel))
             .Wheel { dx, dy, .. } => if ev.mods.shift && dx == 0.0 && s.strip_at(ev.y) is .Some {

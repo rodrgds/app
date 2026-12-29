@@ -9,8 +9,11 @@ pub fn State.cursor_at(s: State, x: f32, y: f32) -> look.Cursor {
     if px < 0.0 || px >= s.page_width() { return .Arrow }
     let .Some(i) = s.current() else { return .Arrow }
     if s.notes[i].board is .Some(b) { return b.cursor(px, py) }
+    if !s.notice.is_empty() { py -= 40.0 }
+    if s.notes[i].conflict { py -= 40.0 }
     let e: view edit.State = s.notes[i].e
     if px < e.left - 4.0 || px > e.left + e.width + 4.0 { return .Arrow }
     if e.head_y() is .Some(top) && py < top + e.head_height() { return .Arrow }
+    if e.link_under(px - e.left, py) is .Some { return .Pointer }
     .Text
 }

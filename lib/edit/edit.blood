@@ -52,6 +52,7 @@ pub struct State {
     seeking: Option<edit.Seek> = .None
     drag: edit.Drag = .None
     hovered: Option<u64> = .None
+    pointed: Option<edit.Pos> = .None
     ats: Vec<u64> = []
     xs: Vec<f32> = []
 }
@@ -70,7 +71,8 @@ pub enum Msg {
     Drag { x: f32, y: f32 }
     Up
     Cancel
-    Hover(Option<u64>)
+    Hover(Option<u64>, Option<edit.Pos>)
+    Middle { x: f32, y: f32 }
     Gallery(u64, edit.GalleryCommand)
     /// `dx` moves a wide diagram under `y` sideways.
     Wheel { dy: f32, dx: f32 = 0.0, y: f32 = 0.0 }
@@ -637,10 +639,18 @@ pub fn on(mut s: edit.State, move msg: edit.Msg, mut out: Vec<edit.Action>) need
     let check = s.suggesting
     s.suggesting = false
     match move msg {
-        .Wheel { dy, dx, y } => { if check { out.push(.Suggest(.None)) }; if dx != 0.0 { s.slide(y, -dx) }; s.off -= dy; s.settle(s.width, s.height); return }
+        .Wheel { dy, dx, y } => { s.pointed = .None; if check { out.push(.Suggest(.None)) }; if dx != 0.0 { s.slide(y, -dx) }; s.off -= dy; s.settle(s.width, s.height); return }
         .Focus => { s.focused = true; s.blink = true; s.suggesting = check; s.settle(s.width, s.height); return }
         .Blur => { s.focused = false; s.composing = ""; moved = false }
-        .Hover(g) => { s.suggesting = check; s.hovered = g; return }
+        .Hover(g, link) => { s.suggesting = check; s.hovered = g; s.pointed = link; return }
+        .Middle { x, y } => {
+            s.suggesting = check
+            if s.link_under(x, y) is .Some(p) && s.link_at(p) is .Some(hit) {
+                let (flags, target) = move hit
+                follow(flags, move target, true, mut out)
+            }
+            return
+        }
         .Gallery(line, action) => {
             if line >= s.doc.lines.len() { return }
             match action {
