@@ -76,9 +76,24 @@ const mediaPath="site/assets/media.json";
 // that media() reads and the separate, durable queue of unconfirmed edits.
 export function handed_over() {
   if (!currentFiles) return;
-  for (const row of currentFiles.values()) if (row.path!==mediaPath) row.text="";
+  for (const row of currentFiles.values()) if (!kept(row)) row.text="";
 }
-const metadata=row=>row.path===mediaPath || !row.text ? row : {...row,text:""};
+// Files the app keeps for itself. Nobody opens them, so nobody could choose between two versions.
+const internal=path=>/^_setup\/[^/]+\.json$/.test(path);
+// What changed on either side since `base`. Where both changed the same thing, `mine` stays.
+function merged(base,mine,theirs) {
+  const plain=v=>v && typeof v==="object" && !Array.isArray(v), same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+  if (!plain(mine) || !plain(theirs)) return same(mine,base) ? theirs : mine;
+  const old=plain(base) ? base : {}, out=[];
+  for (const key of new Set([...Object.keys(theirs),...Object.keys(mine)])) {
+    const here=Object.hasOwn(mine,key), there=Object.hasOwn(theirs,key);
+    if (here && there) out.push([key,merged(old[key],mine[key],theirs[key])]);
+    else if (!Object.hasOwn(old,key) || !same(old[key],here ? mine[key] : theirs[key])) out.push([key,here ? mine[key] : theirs[key]]);
+  }
+  return Object.fromEntries(out);
+}
+const kept=row=>row.path===mediaPath || internal(row.path);
+const metadata=row=>kept(row) || !row.text ? row : {...row,text:""};
 
 async function cachedPicture(key, blob) {
   if (!navigator.locks || !globalThis.caches) return;
@@ -248,7 +263,18 @@ export async function files() {
   currentFiles=view;
   snapshot=null;
   const changes = Array.from(view.values()).reverse();
-  let active, emit, pending, flushing, retry, conflict, refused, failed = false, revision=0;
+  let active, emit, pending, flushing, sending, retry, refused, failed = false, revision=0, page="";
+  // Notes that changed here and elsewhere, by path. Only their own edits wait for a choice.
+  const conflicts=new Map();
+  // The next edit to send. One that builds on a note in conflict waits with it.
+  function ready() {
+    const held=new Set(conflicts.keys());
+    return queue.find(op=>{
+      if (!held.has(op.path) && !held.has(op.to)) return true;
+      held.add(op.path);
+      if (op.to) held.add(op.to);
+    });
+  }
   const recovery=document.querySelector("aside");
   recovery.querySelector("a").onclick=e=>{
     const url=URL.createObjectURL(new Blob([JSON.stringify(queue)],{type:"application/json"}));
@@ -262,11 +288,12 @@ export async function files() {
   };
   function status() {
     recovery.hidden=!refused;
+    const waiting=[...conflicts.keys()].find(path=>path!==page);
     notice.textContent = refused ? "Can’t save "+refused+". Local changes are waiting." :
       failed ? "Storage full. Keep this window open." :
-      conflict ? "Another copy changed. Open the note to resolve." :
       !navigator.onLine || retry ? (queue.length ? "Offline · saved on this device" : "Offline") :
-      queue.length ? "Saving…" : "";
+      ready() ? "Saving…" :
+      waiting ? "“"+waiting.split("/").pop().replace(/\.md$/,"")+"” also changed elsewhere. Open it to choose." : "";
   }
   function persist() {
     try {
@@ -284,8 +311,17 @@ export async function files() {
       const current=new Set(patch.rows.map(row=>row.path));
       patch.removed=[...view.keys()].filter(path=>!current.has(path));
     }
-    for (const path of patch.removed) if (view.delete(path)) changes.push({path,removed:true});
+    for (const path of patch.removed) {
+      const waiting=conflicts.get(path);
+      if (waiting) { if (waiting.remote) { waiting.remote=undefined; changes.push({path,removed:true}); } }
+      else if (view.delete(path)) changes.push({path,removed:true});
+    }
     for (const row of patch.rows) {
+      const waiting=conflicts.get(row.path);
+      if (waiting) {
+        if (waiting.remote?.version!==row.version) { waiting.remote=row; changes.push(row); }
+        continue;
+      }
       const old=view.get(row.path);
       if (!old || old.version!==row.version || (!row.version && old.stamp!==row.stamp)) changes.push(row);
       view.set(row.path,metadata(row));
@@ -298,10 +334,10 @@ export async function files() {
   const visible=()=>navigator.onLine && !document.hidden;
   function schedule(delay=0) {
     clearTimeout(nextPoll);
-    if (visible() && !poll && !queue.length && !flushing) nextPoll=setTimeout(watch,delay);
+    if (visible() && !poll && !ready() && !flushing) nextPoll=setTimeout(watch,delay);
   }
   async function watch() {
-    if (!visible() || poll || queue.length || flushing) return;
+    if (!visible() || poll || ready() || flushing) return;
     const request=new AbortController();
     poll=request;
     const timeout=setTimeout(()=>request.abort(),30000);
@@ -312,7 +348,7 @@ export async function files() {
       if (!response.ok) throw Error("Changes unavailable");
       const change=event(await response.text());
       backoff=500; retry=false;
-      if (!visible() || !change.paths.length || base!==cursor || queue.length || flushing) return;
+      if (!visible() || !change.paths.length || base!==cursor || ready() || flushing) return;
       const generation=revision;
       const all=!change.cursor || change.paths.includes("");
       const patch=await fetchRows(all?null:change.paths);
@@ -350,14 +386,15 @@ export async function files() {
     status();
   }
   async function flush() {
-    if (!navigator.onLine || flushing || conflict || refused || !queue.length) return;
+    if (!navigator.onLine || flushing || refused || !ready()) return;
     clearTimeout(pending); pending=null;
     clearTimeout(retrySave);
     flushing = true;
     try {
-      while (queue.length) {
-        const op = queue[0], base=cursor;
-        const response = await post("file", JSON.stringify(op));
+      for (let op; (op=ready());) {
+        const base=cursor;
+        sending=op;
+        const response = await post("file", JSON.stringify({...op,base:undefined}));
         let version = "";
         if (response.status === 409) {
           const next = await fetchRows(op.to ? [op.path,op.to] : [op.path]);
@@ -372,9 +409,10 @@ export async function files() {
             version=remote.version;
           } else {
             if (op.op!=="create" && op.op!=="write") { refused=op.path; return; }
-            conflict = {op, remote};
+            if (remote && internal(op.path) && merge(op,remote)) continue;
+            conflicts.set(op.path,{remote});
             changes.push(remote || {path:op.path, removed:true});
-            emit(101); status(); return;
+            emit(101); status(); continue;
           }
         } else {
           if (response.status>=400 && response.status<500) { refused=op.path; return; }
@@ -391,7 +429,7 @@ export async function files() {
         };
         await cache.acknowledge(op,meta,base,before,after);
         if (before===cursor && after) cursor=after;
-        queue.shift();
+        queue.splice(queue.indexOf(op),1);
         if (op.op === "upload") uploads.delete(op.path);
         const following = queue.find(x => x.path === path);
         if (following && following.op !== "create") following.version = version;
@@ -405,27 +443,42 @@ export async function files() {
     } catch {
       retry=true;
       if (visible()) retrySave=setTimeout(flush,2500);
-    } finally { flushing=false; status(); schedule(); }
+    } finally { flushing=false; sending=null; status(); schedule(); }
+  }
+  // Bring the edits waiting for a data file onto the version that got there first.
+  function merge(op,remote) {
+    const waiting=queue.filter(x=>x.path===op.path && (x.op==="write" || x.op==="create"));
+    try {
+      let last=remote.text;
+      const texts=waiting.map(x=>last=JSON.stringify(merged(x.base && JSON.parse(x.base),JSON.parse(x.text),JSON.parse(last)),null,2)+"\n");
+      waiting.forEach((x,i)=>{ x.base=i ? texts[i-1] : remote.text; x.text=texts[i]; });
+    } catch { return false; }
+    op.op="write"; op.version=remote.version;
+    persist();
+    changes.push(local(op.path,waiting.at(-1).text,remote.version));
+    emit(101);
+    return true;
   }
   function enqueue(code, name, data) {
     if (code===7) {
       // The note remains editable while the conflict bar is open.
-      if (name!==conflict?.op.path) return false;
+      if (!conflicts.has(name)) return false;
       const last=queue.findLast(op=>op.path===name);
       if (last) last.text=data;
       return persist();
     }
     if (code === 5 || code === 6) {
-      if (!conflict || name !== conflict.op.path) return true;
+      const conflict=conflicts.get(name);
+      if (!conflict) return true;
       if (code===5) { conflict.keeping=true; return true; }
       for (let i=queue.length-1;i>=0;i--) if (queue[i].path === name) queue.splice(i,1);
       if (conflict.remote) view.set(name,metadata(conflict.remote));
       else view.delete(name);
-      conflict = null; persist(); setTimeout(flush); schedule(); return true;
+      conflicts.delete(name); persist(); setTimeout(flush); schedule(); return true;
     }
     if (!name.startsWith("v/")) return false;
     const path = name.slice(2);
-    const keeping=conflict?.keeping && path===conflict.op.path;
+    const conflict=conflicts.get(path), keeping=conflict?.keeping;
     const previous = keeping ? conflict.remote : view.get(path);
     let op;
     if (code === 3) {
@@ -434,6 +487,7 @@ export async function files() {
     } else if (code === 4) op = change("upload",path,data);
     else op = change(code === 1 ? "write" : "create",path,data);
     op.version = previous?.version || "";
+    if (internal(path)) op.base=previous?.text;
     if (keeping) {
       // Replace the stale journal entry only after the app successfully
       // prepared its write against the version returned by the server.
@@ -441,13 +495,13 @@ export async function files() {
       for (let i=queue.length-1;i>=0;i--) if (queue[i].path===path) queue.splice(i,1);
       queue.unshift(op);
       if (!persist()) { queue.splice(0,queue.length,...saved); return false; }
-      conflict=null;
+      conflicts.delete(path);
       view.set(path,metadata(local(path,data,op.version)));
       setTimeout(flush);
       return true;
     }
     const tail = queue.at(-1);
-    const combine=op.op==="write" && tail && (!flushing || tail!==queue[0]) && tail.path===path && tail.op==="write";
+    const combine=op.op==="write" && tail && tail!==sending && tail.path===path && tail.op==="write";
     const original=tail?.text;
     if (combine) tail.text=data;
     else queue.push(op);
@@ -468,14 +522,16 @@ export async function files() {
   }
   return {
     next() { active = changes.pop(); return !active ? 0 : active.removed ? 2 : 1; },
-    field: n => n===10 ? conflict?.op.path || "" : n ? active?.text : active?.path,
-    info: (path, n) => BigInt(n === 2 ? Number(path === conflict?.op.path) : view.get(path)?.[n ? "size" : "time"] ?? 0),
+    field: n => n===10 ? [...conflicts.keys()].at(-1) || "" : n===13 ? changes.findLast(row=>conflicts.has(row.path))?.path || "" : n ? active?.text : active?.path,
+    info: (path, n) => BigInt(n === 2 ? Number(conflicts.has(path)) : view.get(path)?.[n ? "size" : "time"] ?? 0),
     media(id) {
       const media = JSON.parse(view.get(mediaPath)?.text || "{}");
       const item = media.files?.find(f => String(f.id) === id);
       if (item && /^[^.\\/][^\\/]*\.(png|jpe?g|gif|webp)$/i.test(item.file)) return picture("site/assets/" + item.file);
     },
     enqueue, handed_over,
+    /** The page on screen shows its own conflict. */
+    show(path) { page=path; status(); },
     start(send) {
       emit=send;
       addEventListener("online",resume);

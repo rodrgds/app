@@ -290,6 +290,7 @@ function status(p,n,dark,typing,more,blocked,unsaved,covered) {
   if (page !== next) {
     visit(next);
     page = next;
+    host.vault?.show(next);
   }
   const name = dark ? "dark" : "light";
   if (name !== themeName) {
@@ -484,6 +485,7 @@ async function main() {
     }, blood_ui_set_ime_cursor:()=>0n, blood_ui_set_overlay_hits:()=>0n
   };
   host.importPhoto=importPhoto;
+  host.vault=vault;
   host.save=save;
   resize();
   ui = await openWindow(wasm,width,height,matchMedia("(prefers-reduced-motion: reduce)").matches,host);

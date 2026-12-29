@@ -130,6 +130,8 @@ async function recovery(br) {
   await page.route("**/app.js",r=>++scripts===1?r.abort():r.continue());
   await page.route("**/api/bundle",r=>++bundles===1?r.abort():r.continue());
   await page.route("**/api/file",async r=>{
+    // The page asks for the pictures of its own note as well.
+    if (!/notes\/\d+\.png/.test(decodeURIComponent(r.request().postData() || ""))) return r.continue();
     if (++pictures===1) return r.abort();
     max=Math.max(max,++active);
     await delay(80);
@@ -659,6 +661,38 @@ async function sync(br) {
   await p.evaluate(()=>bridge.enqueue(6,"notes/Sync.md",""));
   await sees(p,path2,undefined);
   await sees(q,path1,undefined);
+  // One note in conflict holds back only itself. Data files, which nobody can open, merge.
+  const at=name=>path.join(vault,name), read=name=>{ try { return fs.readFileSync(at(name),"utf8"); } catch {} };
+  const tasks=ids=>JSON.stringify({version:1,byId:ids},null,2)+"\n";
+  fs.mkdirSync(at("_setup"),{recursive:true});
+  fs.writeFileSync(at("_setup/tasks.json"),tasks({a:{priority:"P1"},b:{priority:"P2"},gone:{}}));
+  for (const name of ["A","B"]) fs.writeFileSync(at("notes/"+name+".md"),name);
+  await sees(p,"notes/B.md","B");
+  await sees(p,"_setup/tasks.json",tasks({a:{priority:"P1"},b:{priority:"P2"},gone:{}}));
+  await ctx.setOffline(true);
+  await p.evaluate(text=>{
+    bridge.enqueue(1,"v/notes/A.md","A mine");
+    bridge.enqueue(1,"v/_setup/tasks.json",text);
+    bridge.enqueue(1,"v/notes/B.md","B mine");
+  },tasks({a:{priority:"P1",repeat:"daily"},b:{priority:"P2"},c:{priority:"P3"}}));
+  fs.writeFileSync(at("notes/A.md"),"A theirs");
+  fs.writeFileSync(at("_setup/tasks.json"),tasks({a:{priority:"P4"},b:{priority:"P2"},gone:{},d:{}}));
+  await ctx.setOffline(false);
+  await until(()=>read("notes/B.md")==="B mine");
+  assert.deepEqual(JSON.parse(read("_setup/tasks.json")),{version:1,byId:{a:{priority:"P4",repeat:"daily"},b:{priority:"P2"},c:{priority:"P3"},d:{}}});
+  await sees(p,"_setup/tasks.json",read("_setup/tasks.json"));
+  assert.equal(read("notes/A.md"),"A theirs");
+  assert.equal(await p.evaluate(()=>bridge.info("notes/A.md",2)+" "+bridge.info("notes/B.md",2)),"1 0");
+  // Changes keep arriving while it waits, also to the note itself.
+  fs.writeFileSync(at("notes/B.md"),"B theirs");
+  await sees(p,"notes/B.md","B theirs");
+  fs.writeFileSync(at("notes/A.md"),"A theirs again");
+  await sees(p,"notes/A.md","A theirs again");
+  await p.evaluate(()=>{ bridge.enqueue(5,"notes/A.md",""); bridge.enqueue(1,"v/notes/A.md","A mine"); });
+  await until(()=>read("notes/A.md")==="A mine");
+  await until(clean);
+  for (const name of ["notes/A.md","notes/B.md","_setup/tasks.json"]) fs.unlinkSync(at(name));
+  await sees(p,"notes/B.md",undefined);
   await q.close();
   await p.evaluate(()=>hide(true));
   const folder=path.join(vault,"many");
