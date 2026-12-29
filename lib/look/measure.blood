@@ -34,7 +34,7 @@ pub fn text_width(text: str, size: f32, face: u8) -> f32 needs { look.Metrics } 
     at.get(0) ?? 0.0
 }
 
-/// Break text into the rows it takes at `width`, at spaces where possible. When it needs more than
+/// Break text into the rows it takes at `width`, at spaces and after hyphens where possible. When it needs more than
 /// `most` rows, the last one ends in an ellipsis.
 pub fn wrap(text: str, size: f32, face: u8, width: f32, most: u64) -> Vec<str> needs { look.Metrics } {
     let rows: Vec<str> = []
@@ -46,7 +46,8 @@ pub fn wrap(text: str, size: f32, face: u8, width: f32, most: u64) -> Vec<str> n
     let from: u64 = 0
     let gap: u64 = 0
     for k in 1..ats.len() {
-        if text.byte(ats[k - 1]) == ' ' { gap = k }
+        let last = text.byte(ats[k - 1])
+        if last == ' ' || (last == '-' && k > 1 && text.byte(ats[k - 2]) != ' ') { gap = k }
         if xs[k] - xs[from] <= width || k - 1 <= from { continue }
         if rows.len() + 1 >= most {
             let end = k - 1

@@ -229,21 +229,23 @@ priv fn visible(s: State, offset: f32, room: f32) -> ui.ListAt {
     ui.ListAt { first: lo, anchor: lo, end, top: s.rows[lo].top - offset, count: s.rows.len(), sticky: .None }
 }
 
-/// One of the lists in the switch: its name, or only its icon where there is no room.
+/// One of the lists in the switch. Where there is no room, only the open one shows its name.
 priv fn tab(mut v: ui.View<Msg>, s: State, page: Page, narrow: bool, p: look.Palette) {
     let name = page_name(page)
     let current = page == s.page || (page is .Projects && s.page is .Project)
+    let named = !narrow || page == s.page
     let st = v.style(look.focus(p, ui.Style {
         bg: .Some(if current { p.active } else { ui.Color.clear() }), hover_bg: .Some(if current { p.active } else { p.hover })
         pressed_bg: .Some(p.active), radius: look.RADIUS
     }))
     let ink = if current { p.text } else { p.side_muted }
     let pad = ui.Insets.xy(if p.sheet.on { 11.0 } else if narrow { 7.0 } else { 9.0 }, 0.0)
-    v.row(name, ui.Box { w: .Hug, h: .Fixed(if p.sheet.on { look.TOUCH } else { 30.0 }), align: .Center, pad, style: st }) { mut v =>
+    v.row(name, ui.Box { w: .Hug, h: .Fixed(if p.sheet.on { look.TOUCH } else { 30.0 }), align: .Center, gap: 6.0, pad, style: st }) { mut v =>
         if narrow {
             let icon = match page { .Upcoming => "calendar-days", .Inbox => "inbox", .Completed => "circle-check", _ => "folder" }
             look.icon(mut v, "icon", icon, look.ICON_PT, if current { p.accent } else { ink })
-        } else { v.text("label", name, v.style(font(ink, 13.0, ui.FACE_MEDIUM))) }
+        }
+        if named { v.text("label", if narrow && page is .Completed { "Done" } else { name.clone() }, v.style(font(ink, 13.0, ui.FACE_MEDIUM))) }
     }
     v.on_click(.Show(page.clone()))
     v.describe_click_label(name)
@@ -262,7 +264,9 @@ priv fn header(root: ui.Id, mut v: ui.View<Msg>, s: State, page_width: f32, p: l
             for page in LISTS { tab(mut v, s, page, narrow, p) }
         }
         v.spacer("gap", .Fill, .Fill)
-        if narrow { look.icon_button(mut v, "add", p, "plus", "Add task", .Add(root, false, "")) }
+        // The round button on the phone already adds tasks.
+        if p.sheet.on {}
+        else if narrow { look.icon_button(mut v, "add", p, "plus", "Add task", .Add(root, false, "")) }
         else { look.page_button(mut v, "add", p, "plus", "Add task", .Add(root, false, "")) }
     }
 }
