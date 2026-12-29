@@ -18,6 +18,8 @@ case ${1:-native} in
   linux)
     target=(--target x86_64-unknown-linux-musl)
     name=server-linux-amd64
+    # The NAS has a Celeron J4025. Blood's default needs AVX2, which it lacks.
+    export BLOOD_CPU=generic
     if [[ $(uname) == Darwin ]]; then
       # Blood asks clang for a static link. An unwrapped clang needs the
       # musl GCC startup objects and runtime as well as a target sysroot.
