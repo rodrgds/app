@@ -114,3 +114,19 @@ test "a long bypass stays clear across the full height of an intervening rank" {
         }
     }
 }
+
+test "many incoming and outgoing arrows share each side in neighbour order" {
+    provide { look.Metrics.Fixed } {
+        let s = "graph TD\n"
+        for i in 0..120 { s.push("A --> n$i --> B\n") }
+        let g = parse_flow(source(s)?)?
+        g.measure_nodes()?
+        let p = g.arrange(.Down,false)?
+        for i in 1..120 {
+            let from = p.routes[i*2].start
+            let to = p.routes[i*2+1].end
+            assert from > p.routes[i*2-2].start && to > p.routes[i*2-1].end
+            assert from > -0.5 && to < 0.5
+        }
+    }
+}

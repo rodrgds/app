@@ -16,7 +16,7 @@ priv struct Cell {
     across: f32, along: f32
     rank: u64 = 0, x: f32 = 0.0, y: f32 = 0.0
     before: Vec<u64> = [], after: Vec<u64> = []
-    extra: f32 = 0.0
+    extra: f32 = 0.0, edge: u64 = 0
 }
 
 priv struct Layer { ids: Vec<u64> = [], depth: f32 = 0.0 }
@@ -128,6 +128,7 @@ priv fn extend(mut cells: Vec<Cell>, mut links: Vec<Link>, edges: Vec<Edge>, sid
             let c = if j == mid && !edge.text.is_empty() {
                 cell(edge.size.w + 12.0, edge.size.h + 5.0, side)
             } else { cell(0.0, 0.0, side) }
+            c.edge = links[k].edge
             c.rank = r + j + 1
             cells.push(move c)
             connect(mut cells, prev, id)
@@ -231,13 +232,20 @@ priv fn position(c: Cell, dir: Dir, length: f32, dx: f32, dy: f32) -> ui.canvas.
     if horizontal(dir) { pt(y+dx, c.x+dy) } else { pt(c.x+dx, y+dy) }
 }
 
-priv fn spread(ids: Vec<u64>, id: u64, cells: Vec<Cell>) -> f32 {
-    if ids.len() <= 1 { return 0.0 }
-    let n: u64 = 0
-    for i in ids {
-        if cells[i].x < cells[id].x { n += 1 }
+// Order the ports once per side, even when hundreds of links fan out
+// from one node. Each adjacent waypoint belongs to exactly one edge.
+priv fn Plan.spread(mut plan: Plan, node: u64, ids: Vec<u64>, cells: Vec<Cell>) {
+    if ids.len() <= 1 { return }
+    let order = ids.clone()
+    order.sort_by { a, b =>
+        if cells[a].x < cells[b].x { .Less } else if cells[a].x > cells[b].x { .Greater } else { .Equal }
     }
-    (n.to_f32()+1.0) / (ids.len().to_f32()+1.0) - 0.5
+    for i in 0..order.len() {
+        let edge = cells[order[i]].edge
+        let pos = (i.to_f32()+1.0)/(order.len().to_f32()+1.0)-0.5
+        if plan.routes[edge].a == node { plan.routes[edge].start = pos }
+        else { plan.routes[edge].end = pos }
+    }
 }
 
 priv fn Plan.group(mut plan: Plan, mut group: Group, id: u64, g: Graph, compact: bool, mut budget: u64) fails { Bad } {
@@ -264,6 +272,8 @@ priv fn Plan.group(mut plan: Plan, mut group: Group, id: u64, g: Graph, compact:
         let b = plan.boxes[i]
         let p = position(cells[k], dir, length, dx, dy)
         plan.boxes[i] = center(p.x, p.y, b.w, b.h)
+        plan.spread(i, cells[k].before, cells)
+        plan.spread(i, cells[k].after, cells)
     }
     for l in group.links {
         let e: view Edge = g.edges[l.edge]
@@ -278,13 +288,6 @@ priv fn Plan.group(mut plan: Plan, mut group: Group, id: u64, g: Graph, compact:
             continue
         }
         let last = l.start+l.count-1
-        if back {
-            plan.routes[l.edge].start = spread(cells[l.a].before, last, cells)
-            plan.routes[l.edge].end = spread(cells[l.b].after, l.start, cells)
-        } else {
-            plan.routes[l.edge].start = spread(cells[l.a].after, l.start, cells)
-            plan.routes[l.edge].end = spread(cells[l.b].before, last, cells)
-        }
         for j in 0..l.count {
             let i = if back { last-j } else { l.start+j }
             let p = position(cells[i], dir, length, dx, dy)
