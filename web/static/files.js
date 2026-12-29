@@ -42,25 +42,90 @@ async function uploaded(op) {
   return data.length===binary.length && data.every((v,i)=>v===binary.charCodeAt(i));
 }
 
-function database() {
-  return new Promise((resolve, reject) => {
-    const open = indexedDB.open("rgo", 1);
-    open.onupgradeneeded = () => open.result.createObjectStore("vault");
-    open.onerror = () => reject(open.error);
-    open.onsuccess = () => resolve((data) => new Promise((done, fail) => {
-      const tx = open.result.transaction("vault", data ? "readwrite" : "readonly");
-      const store = tx.objectStore("vault");
-      const request = data ? store.put(data, "latest") : store.get("latest");
-      tx.oncomplete = () => done(request.result);
-      tx.onabort = () => fail(tx.error);
-    }));
+// The empty key cannot be a vault path. The cursor and its rows always
+// commit in the same transaction. An older tab must not roll back a newer
+// snapshot when a delayed response arrives.
+async function database() {
+  const db=await new Promise((resolve,reject)=>{
+    const open=indexedDB.open("rgo",2);
+    open.onupgradeneeded=()=>{
+      if (open.result.objectStoreNames.contains("vault")) open.transaction.objectStore("vault").clear();
+      else open.result.createObjectStore("vault");
+    };
+    open.onblocked=()=>{notice.textContent="Close older windows to update notes.";};
+    open.onerror=()=>reject(open.error);
+    open.onsuccess=()=>resolve(open.result);
   });
+  db.onversionchange=()=>db.close();
+
+  function transaction(mode,work) {
+    return new Promise((resolve,reject)=>{
+      const tx=db.transaction("vault",mode);
+      const result=work(tx.objectStore("vault"));
+      tx.oncomplete=()=>resolve(result());
+      tx.onabort=()=>reject(tx.error);
+    });
+  }
+  return {
+    load:()=>transaction("readonly",store=>{
+      const cursor=store.get(""), rows=store.getAll(IDBKeyRange.lowerBound("",true));
+      return ()=>cursor.result && {cursor:cursor.result,rows:rows.result};
+    }),
+    update:(base,patch)=>transaction("readwrite",store=>{
+      let ok=false;
+      const cursor=store.get("");
+      cursor.onsuccess=()=>{
+        if (cursor.result===patch.cursor) { ok=true; return; }
+        if (cursor.result!==base) return;
+        if (patch.full) store.clear();
+        for (const path of patch.removed) store.delete(path);
+        for (const row of patch.rows) store.put(row,row.path);
+        store.put(patch.cursor,"");
+        ok=true;
+      };
+      return ()=>ok;
+    }),
+    // Even when another writer changed the cursor, save our confirmed bytes
+    // locally before removing the journal. Never revive a newer deletion.
+    acknowledge:(op,meta,before,after)=>transaction("readwrite",store=>{
+      const cursor=store.get(""), source=store.get(op.path);
+      const target=op.op==="rename" ? store.get(op.to) : null;
+      (target || source).onsuccess=()=>{
+        const exact=before && before===cursor.result && after;
+        if (!exact && ((source.result?.version || "")!==op.version || target?.result)) return;
+        if (op.op==="rename" || op.op==="trash") store.delete(op.path);
+        if (op.op!=="trash") {
+          const text=op.op==="rename" ? source.result?.text : op.op==="upload" ? "" : op.text;
+          if (text===undefined) return;
+          store.put({...meta,text},meta.path);
+        }
+        if (exact) store.put(after,"");
+      };
+      return ()=>{};
+    })
+  };
 }
-async function bundle() {
-  const response = await post("bundle");
-  if (!response.ok) throw Error("Cannot open vault");
-  return {cursor:response.headers.get("X-Cursor"), rows:await response.json()};
+
+async function fetchRows(paths) {
+  const full=!paths;
+  const response=await post(full?"bundle":"files",full?"":JSON.stringify(paths));
+  if (!response.ok) throw Error("Cannot read vault");
+  const rows=await response.json(), cursor=response.headers.get("X-Cursor");
+  if (!cursor || !Array.isArray(rows)) throw Error("Incomplete vault response");
+  const removed=full?[]:paths.filter(path=>!rows.some(r=>r.path===path));
+  return {cursor,rows,removed,full};
 }
+
+function event(text) {
+  const data=text.match(/^data: *(.*)$/m);
+  if (!data) throw Error("Incomplete change event");
+  const paths=JSON.parse(data[1]);
+  if (!Array.isArray(paths)) throw Error("Invalid change event");
+  const cursor=text.match(/^id: *([0-9a-f]{64})/m)?.[1];
+  return {paths,cursor};
+}
+
+
 const local = (path, text, version) => ({path, text, version, time:Date.now(), size:new Blob([text]).size});
 function replay(rows, queue) {
   const map = new Map(rows.map(row => [row.path, row]));
@@ -81,9 +146,14 @@ export async function files() {
   const journal = await journalKey();
   const queue = JSON.parse(localStorage.getItem(journal) || "[]");
   for (const op of queue) if (op.op === "upload") uploads.set(op.path,op.text);
-  let snapshot = await cache();
-  if (!snapshot) { snapshot = await bundle(); await cache(snapshot); }
-  let view = replay(snapshot.rows, queue);
+  let snapshot=await cache.load();
+  if (!snapshot) {
+    snapshot=await fetchRows();
+    if (!await cache.update(undefined,snapshot)) snapshot=await cache.load();
+  }
+  let cursor=snapshot.cursor;
+  const view=replay(snapshot.rows,queue);
+  snapshot=null;
   const changes = Array.from(view.values()).reverse();
   let active, emit, pending, flushing, retry, conflict, refused, failed = false, revision=0;
   const recovery=document.querySelector("aside");
@@ -116,41 +186,48 @@ export async function files() {
     status();
     return !failed;
   }
-  function refresh(next) {
-    const updated = replay(next.rows, queue);
-    for (const path of view.keys()) if (!updated.has(path)) changes.push({path, removed:true});
-    for (const [path, row] of updated) {
-      const old = view.get(path);
-      if (!old || old.text !== row.text || (!row.version && old.stamp !== row.stamp)) changes.push(row);
+  function refresh(patch) {
+    if (patch.full) {
+      const current=new Set(patch.rows.map(row=>row.path));
+      patch.removed=[...view.keys()].filter(path=>!current.has(path));
     }
-    view = updated;
-    snapshot = next;
+    for (const path of patch.removed) if (view.delete(path)) changes.push({path,removed:true});
+    for (const row of patch.rows) {
+      const old=view.get(row.path);
+      if (!old || old.version!==row.version || (!row.version && old.stamp!==row.stamp)) changes.push(row);
+      view.set(row.path,row);
+    }
+    cursor=patch.cursor;
     if (changes.length) emit(101);
   }
+
   async function watch() {
-    let delay = 500;
+    let delay=500;
     while (true) {
       try {
-        const response = await post("changes", snapshot.cursor);
-        if (!response.ok) throw Error();
-        const reply = await response.text();
-        if (!reply.includes("data:")) throw Error();
-        if (!reply.includes("data: []") && !reply.includes("data:[]")) {
-          if (queue.length || flushing) { await sleep(1000); continue; }
+        const base=cursor;
+        const change=event(await (await post("changes",base)).text());
+        if (change.paths.length && base===cursor && !queue.length && !flushing) {
           const generation=revision;
-          const next=await bundle();
-          if (revision===generation) {
-            await cache(next);
-            if (revision===generation) refresh(next);
-          }
-        }
-        retry = false; delay = 500; status();
+          const all=!change.cursor || change.paths.includes("");
+          const patch=await fetchRows(all?null:change.paths);
+          // Files can change again between the event and the row request.
+          // Ask from the old cursor again so we receive the union of paths.
+          if (!all && change.cursor!==patch.cursor) continue;
+          if (generation!==revision) continue;
+          if (!await cache.update(base,patch)) {
+            const cached=await cache.load();
+            if (generation===revision && cached) refresh({...cached,full:true});
+          } else if (generation===revision) refresh(patch);
+        } else if (queue.length) await sleep(600);
+        retry=false; delay=500; status();
         if (queue.length) flush();
       } catch {
-        retry = true; status(); await sleep(delay); delay = Math.min(delay * 2, 8000);
+        retry=true; status(); await sleep(delay); delay=Math.min(delay*2,8000);
       }
     }
   }
+
   async function flush() {
     if (flushing || conflict || refused || !queue.length) return;
     flushing = true;
@@ -159,7 +236,8 @@ export async function files() {
         const op = queue[0], response = await post("file", JSON.stringify(op));
         let version = "";
         if (response.status === 409) {
-          const next = await bundle(), remote = next.rows.find(row => row.path === op.path);
+          const next = await fetchRows(op.to ? [op.path,op.to] : [op.path]);
+          const remote = next.rows.find(row => row.path === op.path);
           if ((op.op === "create" || op.op === "write") && remote?.text === op.text) {
             version = remote.version; // A lost acknowledgement after a successful save.
           } else if (op.op==="rename" && !remote && next.rows.some(r=>r.path===op.to && r.version===op.version)) {
@@ -179,17 +257,24 @@ export async function files() {
           if (!response.ok) throw Error("Save refused");
           version = await response.text();
         }
-        const updated = replay(snapshot.rows, [op]);
-        const path = op.to || op.path;
-        if (updated.has(path)) updated.get(path).version = version;
-        const next = {...snapshot, rows:[...updated.values()]};
-        await cache(next);
-        snapshot = next;
+        const path=op.to || op.path;
+        const before=response.headers.get("X-Prev-Cursor"), after=response.headers.get("X-Cursor");
+        const meta={
+          path,version:op.op==="upload"?"":version,
+          size:Number(response.headers.get("X-Size") ?? view.get(path)?.size ?? 0),
+          time:Number(response.headers.get("X-Time") ?? Date.now()),
+          stamp:response.headers.get("X-Stamp") || ""
+        };
+        await cache.acknowledge(op,meta,before,after);
+        if (before===cursor && after) cursor=after;
         queue.shift();
         if (op.op === "upload") uploads.delete(op.path);
         const following = queue.find(x => x.path === path);
         if (following && following.op !== "create") following.version = version;
-        if (view.has(path)) view.get(path).version = version;
+        if (view.has(path)) {
+          if (following) view.get(path).version=version;
+          else Object.assign(view.get(path),meta);
+        }
         retry = false;
         persist();
       }

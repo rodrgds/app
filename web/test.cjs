@@ -176,6 +176,123 @@ async function phone(br) {
   console.log("Phone tap focused the keyboard and saved Unicode input");
 }
 
+// Load only the data bridge. Pause specific responses without disturbing
+// Chromium's cache or the application's real rendering tests above.
+async function sync(br) {
+  const ctx=await br.newContext({serviceWorkers:"block"});
+  await ctx.route("**/app.js",r=>r.fulfill({contentType:"text/javascript",body:""}));
+  const open=async seed=>{
+    const p=await ctx.newPage();
+    await p.goto(origin);
+    await p.evaluate(async seed=>{
+      if (seed) {
+        const db=await new Promise(resolve=>{
+          const request=indexedDB.open("rgo",1);
+          request.onupgradeneeded=()=>request.result.createObjectStore("vault").put({old:true},"latest");
+          request.onsuccess=()=>resolve(request.result);
+        });
+        db.close();
+        localStorage.setItem("rgo-outbox-v1",JSON.stringify([seed]));
+      }
+      window.calls=[];
+      window.aborted=0;
+      const real=fetch;
+      window.fetch=async (url,args)=>{
+        const route=url.split("/").pop();
+        calls.push(route);
+        if (route==="changes") args.signal?.addEventListener("abort",()=>aborted++);
+        const r=await real(url,args);
+        if (route===window.hold) {
+          window.hold=null;
+          await new Promise(done=>{window.release=()=>{window.release=null;done();};});
+        }
+        return r;
+      };
+      const module=await import("/files.js");
+      window.bridge=await module.files();
+      window.rows={};
+      const consume=()=>{
+        let kind;
+        while ((kind=bridge.next())) {
+          const path=bridge.field(0);
+          if (kind===2) delete rows[path];
+          else rows[path]=bridge.field(1);
+        }
+      };
+      consume();
+      module.handed_over?.();
+      bridge.start(consume);
+      window.hide=value=>{
+        Object.defineProperty(document,"hidden",{configurable:true,value});
+        document.dispatchEvent(new Event("visibilitychange"));
+      };
+    },seed);
+    return p;
+  };
+  const path1="notes/Sync.md", path2="notes/Peer.md";
+  const first=await change("create",path1,"Old");
+  fs.writeFileSync(path.join(vault,path2),"Original");
+  const p=await open({op:"write",path:path1,text:"Pending",version:await first.text(),to:""});
+  const disk=()=>fs.readFileSync(path.join(vault,path1),"utf8");
+  const clean=()=>p.evaluate(()=>localStorage.getItem("rgo-outbox-v1")==="[]");
+  await until(async()=>disk()==="Pending" && await clean());
+  const q=await open();
+  const write=value=>p.evaluate(v=>bridge.enqueue(1,"v/notes/Sync.md",v),value);
+  const sees=(tab,key,value)=>until(()=>tab.evaluate(([k,v])=>rows[k]===v,[key,value]));
+  const count=(tab,route)=>tab.evaluate(route=>calls.filter(c=>c===route).length,route);
+  await p.evaluate(()=>{window.calls=[];window.hold="file";});
+  assert.equal(await write("First"),true);
+  await until(()=>p.evaluate(()=>!!window.release));
+  assert.equal(await write("Second"),true);
+  fs.writeFileSync(path.join(vault,path2),"Between");
+  await p.evaluate(()=>release());
+  await until(async()=>disk()==="Second" && await clean());
+  await sees(p,path2,"Between");
+  await sees(q,path2,"Between");
+  await sees(q,path1,"Second");
+  assert.equal(await count(p,"bundle"),0);
+  assert.equal(await count(q,"bundle"),0);
+  // A second outside change after the event was issued must not be hidden
+  // by a newer cursor returned with the requested rows.
+  await p.evaluate(()=>{window.hold="changes";});
+  fs.writeFileSync(path.join(vault,path2),"One");
+  await until(()=>p.evaluate(()=>!!window.release));
+  fs.writeFileSync(path.join(vault,path1),"Two");
+  await p.evaluate(()=>release());
+  await sees(p,path2,"One");
+  await sees(p,path1,"Two");
+  assert.equal(await count(p,"bundle"),0);
+  await ctx.setOffline(true);
+  await write("Unsent");
+  fs.unlinkSync(path.join(vault,path1));
+  fs.unlinkSync(path.join(vault,path2));
+  await ctx.setOffline(false);
+  await until(()=>p.evaluate(()=>bridge.field(10)==="notes/Sync.md"));
+  assert.equal(fs.existsSync(path.join(vault,path1)),false);
+  assert.equal(await p.evaluate(()=>localStorage.getItem("rgo-outbox-v1").includes("Unsent")),true);
+  await p.evaluate(()=>bridge.enqueue(6,"notes/Sync.md",""));
+  await sees(p,path2,undefined);
+  await sees(q,path1,undefined);
+  await q.close();
+  await p.reload();
+  const saved=await p.evaluate(async()=>{
+    const db=await new Promise(resolve=>{
+      const r=indexedDB.open("rgo");
+      r.onsuccess=()=>resolve(r.result);
+    });
+    const keys=await new Promise(resolve=>{
+      const r=db.transaction("vault").objectStore("vault").getAllKeys();
+      r.onsuccess=()=>resolve(r.result);
+    });
+    db.close();
+    return keys;
+  });
+  assert.ok(saved.includes("notes/Test.md") && !saved.includes("latest") && !saved.includes(path1) && !saved.includes(path2));
+  await ctx.close();
+  console.log("Journal migration, incremental updates, two tabs, concurrent writers, cursor mismatch and offline deletes passed");
+}
+
+
 async function run() {
   fs.mkdirSync(path.dirname(file),{recursive:true});
   fs.writeFileSync(file,"Example note\n");
@@ -190,6 +307,7 @@ async function run() {
     await until(async()=>{assert.equal(server.exitCode,null);return fetch(origin).then(r=>r.ok,()=>false);});
     await api();
     br=await chromium.launch();
+    await sync(br);
     await browser(br);
     await phone(br);
   } finally {
