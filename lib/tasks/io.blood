@@ -1,5 +1,18 @@
 namespace tasks
 
+priv fn read_document(root: str, path: str) -> Option<vault.Document> needs { std.sys.Fs } fails { Error } {
+    let doc = vault.read(root, path) catch {
+        vault.Error.Io(e) => {
+            if e.kind is .NotFound { return .None }
+            fail .Io(path.clone())
+        }
+        vault.Error.Changed => fail .Changed(path.clone())
+        vault.Error.InvalidUtf8 => fail .Invalid(path.clone())
+        vault.Error.InvalidPath => fail .Invalid(path.clone())
+    }
+    .Some(move doc)
+}
+
 priv fn write_file(root: str, path: str, before: Option<str>, after: str) needs { std.sys.Fs } fails { Error } {
     let .Some(original) = before else {
         let _ = vault.create(root, path, after) catch {
@@ -11,7 +24,7 @@ priv fn write_file(root: str, path: str, before: Option<str>, after: str) needs 
         }
         return
     }
-    let doc = vault.read(root, path) catch { _ => fail .Changed(path.clone()) }
+    let doc = read_document(root, path)? ?? fail .Changed(path.clone())
     if doc.text != original { fail .Changed(path.clone()) }
     let _ = vault.write(root, path, after, doc.version) catch {
         vault.Error.Changed => fail .Changed(path.clone())

@@ -1,0 +1,14 @@
+namespace tasks
+
+test "write preflight distinguishes unreadable and malformed files from conflicts" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("tinta-errors")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let root = temp.path()
+        std.sys.Fs.write("$root/bad.md", [255])?
+        std.sys.Fs.create_dir("$root/folder")?
+        assert (try write_file(root, "bad.md", .Some("a"), "b")) is .Err(.Invalid("bad.md"))
+        assert (try write_file(root, "folder", .Some("a"), "b")) is .Err(.Io("folder"))
+        assert (try write_file(root, "gone.md", .Some("a"), "b")) is .Err(.Changed("gone.md"))
+    }
+}

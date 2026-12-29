@@ -133,10 +133,7 @@ priv fn scan_note(mut s: Snapshot, text: str, due: str, today: str) {
 }
 
 priv fn read_file(root: str, path: str) -> Option<str> needs { std.sys.Fs } fails { Error } {
-    let full = std.path.join(root, path)
-    if !(std.sys.Fs.exists(full) catch { _ => fail .Io(path.clone()) }) { return .None }
-    let doc = vault.read(root, path) catch { _ => fail .Io(path.clone()) }
-    .Some(doc.text)
+    read_document(root, path)?.map { move doc => doc.text }
 }
 
 priv fn names(root: str, folder: str) -> Vec<str> needs { std.sys.Fs } fails { Error } {
