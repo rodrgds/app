@@ -1,7 +1,7 @@
 namespace diagram
 
 @derive(Copy)
-enum Ink { Clear, Back, Panel, Border, Edge, Wire, Text, Quiet, Accent, Tint(u32), Rim(u32), Type(u32) }
+enum Ink { Clear, Back, Panel, Border, Edge, Wire, Text, Quiet, Accent, Series(u64), Tint(u32), Rim(u32), Type(u32) }
 
 fn Ink.color(i: Ink, p: look.Palette) -> ui.Color {
     match i {
@@ -14,6 +14,11 @@ fn Ink.color(i: Ink, p: look.Palette) -> ui.Color {
         .Text => p.text
         .Quiet => p.side_muted
         .Accent => p.accent
+        .Series(index) => match index%8 {
+            0 => p.blue, 1 => p.accent, 2 => p.green, 3 => p.purple
+            4 => p.cyan, 5 => p.red, 6 => p.yellow
+            _ => ui.Color.from_rgb(if p.dark { 0xce5d97 } else { 0xa02f6f }, 1.0)
+        }
         .Tint(rgb) => ui.Color.over_srgb(p.bg, ui.Color.from_rgb(rgb, 1.0), if p.dark { 0.22 } else { 0.30 })
         .Rim(rgb) => ui.Color.over_srgb(p.muted, ui.Color.from_rgb(rgb, 1.0), 0.68)
         .Type(rgb) => ui.Color.over_srgb(p.text, ui.Color.from_rgb(rgb, 1.0), 0.37)
@@ -26,7 +31,7 @@ struct Word { box: ui.Rect, text: str, ink: Ink, size: f32, face: u8, align: ui.
 @derive(Copy)
 struct Mark {
     a: ui.canvas.Pt, b: ui.canvas.Pt, c: ui.canvas.Pt
-    ink: Ink, width: f32, dash: bool = false, tri: bool = false
+    ink: Ink, width: f32, dash: bool = false, tri: bool = false, flags: u32 = 0
 }
 
 struct Batch { start: u64, end: u64, key: str, bounds: ui.Rect }
@@ -57,8 +62,8 @@ fn Drawing.bend(mut d: Drawing, a: ui.canvas.Pt, b: ui.canvas.Pt, c: ui.canvas.P
     d.paths.push(Mark { a, b, c, ink, width, dash })
 }
 
-fn Drawing.triangle(mut d: Drawing, a: ui.canvas.Pt, b: ui.canvas.Pt, c: ui.canvas.Pt, ink: Ink) {
-    d.paths.push(Mark { a, b, c, ink, width: 0.0, tri: true })
+fn Drawing.triangle(mut d: Drawing, a: ui.canvas.Pt, b: ui.canvas.Pt, c: ui.canvas.Pt, ink: Ink, flags: u32 = 0) {
+    d.paths.push(Mark { a, b, c, ink, width: 0.0, tri: true, flags })
 }
 
 priv fn transform(r: ui.Rect, dx: f32, dy: f32, k: f32) -> ui.Rect {
@@ -170,7 +175,7 @@ pub fn draw<M>(d: Drawing, at: ui.Rect, p: look.Palette, mut v: ui.View<M>) {
                         let b = m.b.translate(x, y)
                         let end = m.c.translate(x, y)
                         let ink = m.ink.color(p)
-                        if m.tri { c.tri_solid(a, b, end, ink, 0) }
+                        if m.tri { c.tri_solid(a, b, end, ink, m.flags) }
                         else {
                             c.quad_bezier(a, b, end, ui.canvas.StrokeStyle {
                                 ink, width: m.width, caps: ui.CAP_ROUND

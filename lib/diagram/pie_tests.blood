@@ -1,0 +1,15 @@
+namespace diagram
+
+test "a pie keeps values, shows the correct proportions and stacks its key on a phone" {
+    provide { look.Metrics.Fixed } {
+        let text = "pie showData title Garden\n\"Mint\": 1\n\"Sage\": 3"
+        let wide = read(text,700.0)
+        let small = read(text,340.0)
+        assert word_box(wide,"Garden").w > 0.0
+        assert word_box(wide,"25%").w > 0.0 && word_box(wide,"75%").w > 0.0
+        assert word_box(small,"Mint  ·  1").y > word_box(small,"25%").y
+        assert small.size.h > wide.size.h && !small.wide
+        assert !read("pie\n\"Bad\": -1",340.0).error.is_empty()
+        assert !read("pie\n\"Bad\": 0",340.0).error.is_empty()
+    }
+}

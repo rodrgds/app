@@ -1,0 +1,73 @@
+namespace diagram
+
+fn number(s: str, no: u64) -> f32 fails { Bad } {
+    let v = std.num.parse_f32(s.trim()) ?? fail bad(no,"Expected a number")
+    if !std.f32.is_finite(v) || v.abs() > 1e9 { fail bad(no,"This number is out of range") }
+    v
+}
+
+priv struct Slice { title: str, value: f32 }
+
+priv fn radial(x: f32, radius: f32, angle: f32) -> ui.canvas.Pt {
+    let (a,b) = std.f32.sin_cos(angle)
+    pt(x + radius*a, 108.0 - radius*b)
+}
+
+fn pie(src: Source, width: f32) -> Drawing needs { look.Metrics } fails { Bad } {
+    let show = src.lines[0].text.contains("showData")
+    let slices: Vec<Slice> = []
+    let total: f32 = 0.0
+    let widest: f32 = 0.0
+    for i in 1..src.lines.len() {
+        let row: view Line = src.lines[i]
+        let colon = row.text.rfind(":") ?? fail bad(row.no, "Put the value after a colon")
+        let name = unquote(row.text[..colon])
+        let raw = row.text[colon+1..].trim()
+        let value = number(raw,row.no)?
+        if value < 0.0 { fail bad(row.no,"A slice cannot be negative") }
+        if name.is_empty() || slices.len() >= 48 { fail bad(row.no,"Use up to 48 named slices") }
+        let title = if show { "$name  ·  $raw" } else { name.clone() }
+        total += value
+        widest = std.num.max(widest,look.text_width(title,14.0,ui.FACE_REGULAR))
+        slices.push(Slice { title: move title, value })
+    }
+    if total <= 0.0 { fail bad(src.lines[0].no, "Add at least one positive slice") }
+    let h = slices.len().to_f32()*26.0
+    let legend = widest+25.0
+    let stacked = width < legend+266.0
+    let w = if stacked { std.num.max(216.0,legend) } else { 246.0+legend }
+    let height = if stacked { 235.0+h } else { std.num.max(216.0,h) }
+    let x = if stacked { w*0.5 } else { 108.0 }
+    let left = if stacked { (w-legend)*0.5 } else { 246.0 }
+    let top = if stacked { 235.0 } else { (height-h)*0.5 }
+    let dy = if stacked { 0.0 } else { (height-216.0)*0.5 }
+    let d = Drawing { size: ui.Size { w, h: height } }
+    let start: f32 = 0.0
+    let origin = pt(x,108.0+dy)
+    for i in 0..slices.len() {
+        let part: view Slice = slices[i]
+        let fraction = part.value/total
+        let span = 6.2831853*fraction
+        let steps = std.num.max(1,std.f32.ceil(fraction*128.0).to_u64())
+        let ink: Ink = .Series(i)
+        let a = radial(x,106.0,start).translate(0.0,dy)
+        for j in 1..=steps {
+            let b = radial(x,106.0,start+span*j.to_f32()/steps.to_f32()).translate(0.0,dy)
+            d.triangle(origin,a,b,ink,ui.engine.TRI_SHARP_AB | ui.engine.TRI_SHARP_CA)
+            a = b
+        }
+        if fraction >= 0.065 {
+            let label = radial(x,if fraction >= 0.999 { 0.0 } else { 73.0 }, start+span*0.5)
+            let pct = std.f32.round(fraction*100.0).to_u64()
+            d.write("$pct%",center(label.x,label.y+dy,48.0,18.0),.Back,13.0,ui.FACE_SEMIBOLD)
+        }
+        let y = top + i.to_f32()*26.0
+        d.plate(ui.Rect.new(left,y+7.0,12.0,12.0), ink, .Clear, 0.0, 3.0)
+        d.write(part.title,ui.Rect.new(left+23.0,y,widest+2.0,26.0),.Text,14.0,ui.FACE_REGULAR,.Left)
+        if fraction > 0.0 && fraction < 1.0 {
+            d.line(origin, a, .Back, 1.25)
+        }
+        start += span
+    }
+    d
+}
