@@ -2,6 +2,7 @@
 import gzip
 import hashlib
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -23,6 +24,25 @@ for name in ["abi.js", "trap.js"]:
 window = replace((js / "window.js").read_text(), 'width, height, reduced) {', 'width, height, reduced, host) {')
 window = replace(window, 'WebAssembly.instantiate(bytes, {})', 'WebAssembly.instantiate(bytes, { env: host.env })')
 window = replace(window, "if (WebAssembly.Module.imports(module).length) throw Error('Unexpected imports')", 'host.memory = e.memory')
+# The app draws its own controls. Only the focused one matters, for the caret and the keyboard.
+window = replace(window, 'pull(planes.controls, wantCtrl)', 'focus ? pull(planes.controls, wantCtrl) : 0')
+window = replace(window, 'pull(planes.names, wantNames)', '0')
+window = replace(window, 'pull(planes.surfaces, wantSurf)', '0')
+window = replace(window, 'readControls(buffer, nctrl, nnames)', 'readControls(buffer, nctrl, focus)')
+start = window.index("  function readControls(")
+window = window[:start] + """  function readControls(buffer, count, focus) {
+    const d = new DataView(buffer)
+    for (let i = 0; i < count; i++) {
+      const p = planes.controls.ptr + i * STRIDE.control
+      if (d.getBigUint64(p + A11Y.id, true) !== focus) continue
+      const flags = d.getUint8(p + A11Y.flags)
+      return [{ id: focus, role: d.getUint8(p + A11Y.role), flags, overlay: !!(flags & CTRL_OVERLAY),
+        rect: new Float32Array(buffer, p + A11Y.x, 4).slice() }]
+    }
+    return []
+  }
+
+""" + window[window.index("  function readSurfaces(", start):]
 window = replace(window, '  if (!handle) throw', '  host.exports = e; host.handle = handle\n  if (!handle) throw')
 (out / "window.js").write_text(window)
 
@@ -39,16 +59,62 @@ end = render.index("  const ctx = canvas.getContext('2d')", start)
 render = render[:start] + "  const canvas = back\n" + render[end:]
 start = render.index("    const drawShapes2dLayer = ", start)
 end = render.index("  return ['Canvas 2D', draw,", start)
-render = render[:start] + """    ctx.setTransform(scale, 0, 0, scale, 0, 0)
+render = render[:start] + """    unclip(ctx)
+    fillNow = strokeNow = fontNow = alignNow = ''
+    ctx.setTransform(scale, 0, 0, scale, 0, 0)
     ctx.clearRect(0, 0, w, h)
+    ctx.textBaseline = 'middle'
     for (const overlay of [false, true]) {
       const runs = scanRuns(frame.runs, overlay)
       composite2dLayer(ctx, overlay, runs, bucketRunsByBand(frame.runs, overlay, runs))
+      unclip(ctx)
       targets.images(ctx, frame, overlay)
     }
   }
 """ + render[end:]
-(out / "render.js").write_text(render + "\nexport {clip, readClipSlot}\n")
+# The WebGPU half is never reached.
+render = render[:render.index("// Identical shader, uniforms,")]
+
+
+def function(source, name):
+    """Where a top-level function begins and ends, or None."""
+    found = re.search(rf"^(export )?function {name}\(", source, re.M)
+    return found and (found.start(), source.index("\n}\n", found.start()) + 3)
+
+
+# painter.js replaces whole functions and brings the few helpers they share.
+painter = (here / "painter.js").read_text()
+for name in re.findall(r"^(?:export )?function (\w+)\(", painter, re.M):
+    if old := function(render, name):
+        new = function(painter, name)
+        render = render[:old[0]] + painter[new[0]:new[1]] + render[old[1]:]
+        painter = painter[:new[0]] + painter[new[1]:]
+render = replace(render, """  ink.setTransform(scale, 0, 0, scale, 0, 0)
+  ink.textBaseline = 'middle'
+  for (const r of list) paintRun(ink, r, scale)""", "  for (const r of list) paintRun(ink, r, scale)")
+# Strokes keep Blood's geometry. Only the state around them changes.
+render = replace(render, """    ctx.save()
+    try {
+      reset2dPaintState(ctx)
+      if (clipIx !== NO_CLIP) {
+        const c = readClipSlot(frame.clips, fbClipCount, clipIx)
+        clip(ctx, c.rect, c.radii)
+      }
+""", """    const c = clipIx === NO_CLIP ? null : readClipSlot(frame.clips, fbClipCount, clipIx)
+    const reach = isArc ? x1 + hw : hw, bent = kind === STROKE_KIND.bezier
+    const x2 = isArc ? x0 : x1, y2 = isArc ? y0 : y1, x3 = bent ? cx : x0, y3 = bent ? cy : y0
+    if (c && !within(ctx, Math.min(x0, x2, x3) - reach, Math.min(y0, y2, y3) - reach, Math.max(x0, x2, x3) + reach,
+      Math.max(y0, y2, y3) + reach, c.rect[0], c.rect[1], c.rect[2], c.rect[3], c.radii)) return
+    if (!c) unclip(ctx)
+    try {
+""")
+start = render.index("function createStrokePainter(")
+end = render.index("\n}\n", start)
+strokes = render[start:end].replace("ctx.fillStyle = col", "fillWith(ctx, col)")
+strokes = replace(strokes, "ctx.strokeStyle = col", "strokeWith(ctx, col)")
+strokes = replace(strokes, "ctx.restore()", "if (activeDash) { ctx.setLineDash([]); ctx.lineDashOffset = 0 }")
+render = render[:start] + strokes + render[end:]
+(out / "render.js").write_text(render + painter + "\nexport {clip, readClipSlot}\n")
 
 shutil.copyfile(here.parent / "assets/fonts/GeistSerif-Regular.ttf", out / "serif.ttf")
 for name, size in [("icon", 512), ("maskable", 512), ("apple-touch-icon", 180), ("icon-192", 192)]:
