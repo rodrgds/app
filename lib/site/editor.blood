@@ -7,7 +7,7 @@ pub struct Patch {
     pub key: str
     pub value: vault.Value
     priv slug: str = ""
-    priv expected: [u8; 32]
+    priv expected: vault.Version
 }
 
 @derive(Copy, Eq)
@@ -16,7 +16,7 @@ pub enum Operation { Publish, Update, Unpublish }
 pub struct Request {
     pub path: str
     pub operation: Operation
-    priv expected: [u8; 32]
+    priv expected: vault.Version
     priv previous: Option<vault.Version>
 }
 
@@ -24,7 +24,7 @@ pub struct Request {
 pub enum Error { Changed, BadHeader, Invalid, BadMedia, NotPicture, InvalidDate }
 
 pub fn apply(patch: Patch, text: str) -> str fails { Error } {
-    if std.hash.blake3(text) != patch.expected { fail .Changed }
+    if vault.Version.of(text) != patch.expected { fail .Changed }
     let edited = vault.set_property(text, patch.key, patch.value) ?? fail .BadHeader
     if patch.slug == "" { return edited }
     vault.set_property(edited, "slug", .Text(patch.slug.clone())) ?? fail .BadHeader
@@ -34,7 +34,7 @@ priv struct Editor {
     i: u64
     fields: form.State
     path: str
-    digest: [u8; 32]
+    digest: vault.Version
     panel: bool
     error: str = ""
     confirm: Option<Operation> = .None
@@ -69,7 +69,7 @@ pub fn edit(mut s: State, path: str, text: str, in_panel: bool = false) -> u64 {
     let entry = summarize(s, i, spec, form, text)
     s.entries[i] = move entry
     let fields = properties(s, i, text, move spec, move form)
-    let ed = Editor { i, path: path.clone(), fields, digest: std.hash.blake3(text), panel: in_panel }
+    let ed = Editor { i, path: path.clone(), fields, digest: vault.Version.of(text), panel: in_panel }
     if std.mem.replace(mut s.editor, .None) is .Some(old) && old.path == path {
         ed.fields.more = old.fields.more
         if old.digest == ed.digest {

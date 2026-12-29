@@ -23,3 +23,28 @@ test "unpublish stops if the published file changed after it was read" {
         assert vault.read(s.root, path)?.text == source
     }
 }
+
+test "a pending write to a closed post cannot adopt a newer disk version" {
+    provide { std.sys.Host, ui.WindowHost, Chooser.Nothing } {
+        let t = std.r#test.TempDir.with_prefix("write")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let s = fixture(t.path())?
+        let path = "site/posts/abc.md"
+        let source = "---\nslug: abc\ntitle: Hi\npublishedAt: 2026-03-16\n---\nBody"
+        let _ = vault.create(s.root, path, source)?
+        s.refresh()
+        s.open_panel(path)
+        let actions: Vec<site.Action> = []
+        site.on(mut s.site, .Edit(.Ask(.Publish)), mut actions)
+        site.on(mut s.site, .Edit(.Confirm), mut actions)
+        let .Publish(request) = actions[0] else { assert false; return }
+        let now = std.sys.Clock.wall()
+        let writes: Vec<site.Action> = []
+        site.publication(request, source, now, std.time.utc(now), mut writes)?
+        std.sys.write_text("${s.root}/$path", "newer")?
+        let cmds = ui.Cmds.new<Msg>()
+        assert !s.do_site(writes[0], mut cmds)
+        assert s.notice == why(.Changed)
+        assert vault.read(s.root, path)?.text == "newer"
+    }
+}

@@ -19,7 +19,7 @@ pub enum Action {
     /// Return the current note to the in-place editor.
     Read(str)
     Create { path: str, text: str }
-    Write { path: str, text: str }
+    Write { path: str, text: str, expected: vault.Version }
     DeleteSnapshot { path: str, expected: vault.Version }
     Copy { from: str, to: str }
     Insert(str)

@@ -37,13 +37,13 @@ fn State.text_of(s: State, path: str) -> Option<str> needs { std.sys.Fs } {
 }
 
 /// Give a file a new text, through its editor when it is open so undo reaches it. True when saved.
-fn State.put_text(mut s: State, path: str, text: str) -> bool needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
+fn State.put_text(mut s: State, path: str, text: str, expected: vault.Version) -> bool needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
     if s.find_note(path) is .Some(i) {
+        if vault.Version.of(s.notes[i].text()) != expected { s.notice = why(.Changed); return false }
         s.notes[i].e.reload(text)
         if !s.save(i) { return false }
     } else {
-        let doc = vault.read(s.root, path) catch { e => { s.notice = why(e); return false } }
-        let _ = vault.write(s.root, path, text, doc.version) catch { e => { s.notice = why(e); return false } }
+        let _ = vault.write(s.root, path, text, expected) catch { e => { s.notice = why(e); return false } }
     }
     s.sync([path.clone()])
     true
@@ -123,8 +123,9 @@ fn State.on_form(mut s: State, i: u64, move m: form.Msg, mut cmds: ui.Cmds<Msg>)
             .Jump(_) => {}
             .OpenLink(name) => s.follow_from(path, name, false)
             .Change(patch) => {
-                let text = form.apply(patch, s.notes[i].text()) catch { _ => { s.notice = "These properties can't be changed safely"; return } }
-                let _ = s.put_text(path, text)
+                let before = s.notes[i].text()
+                let text = form.apply(patch, before) catch { _ => { s.notice = "These properties can't be changed safely"; return } }
+                let _ = s.put_text(path, text, vault.Version.of(before))
             }
             .Image(name, source) => {
                 let from = chosen(source) ?? return
@@ -158,15 +159,16 @@ fn State.do_site(mut s: State, a: site.Action, mut cmds: ui.Cmds<Msg>) -> bool
         .Insert(text) => if s.current() is .Some(i) { s.notes[i].e.insert(text); changed(mut s, mut cmds) }
         .Read(path) => s.open_panel(path)
         .Property(patch) => {
-            let text = site.apply(patch, s.text_of(patch.path) ?? return false) catch { _ => { s.notice = "This note changed. Try again."; s.reopen(patch.path); return false } }
-            if !s.put_text(patch.path, text) { return false }
+            let before = s.text_of(patch.path) ?? return false
+            let text = site.apply(patch, before) catch { _ => { s.notice = "This note changed. Try again."; s.reopen(patch.path); return false } }
+            if !s.put_text(patch.path, text, vault.Version.of(before)) { return false }
             s.reopen(patch.path)
         }
         .Create { path, text } => {
             let _ = vault.create(s.root, path, text) catch { e => { s.notice = why(e); return false } }
             s.sync([path.clone()])
         }
-        .Write { path, text } => return s.put_text(path, text)
+        .Write { path, text, expected } => return s.put_text(path, text, expected)
         .DeleteSnapshot { path, expected } => {
             vault.move_file(s.root, path, .None, expected.hex(), std.u64.MAX) catch { e => { s.notice = why(e); return false } }
             s.sync([path.clone()])
