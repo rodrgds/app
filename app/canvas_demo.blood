@@ -1,0 +1,156 @@
+/// tools/pkg app run app.canvas_demo.main --release -- COPY.canvas [SHOT_PREFIX] [bench]
+/// Use - as the prefix for the same window and camera moves without PNG capture.
+/// The demo reads the supplied copy once and never writes it. Cmd+C and Cmd+V use the system clipboard.
+namespace app.canvas_demo
+
+priv struct Demo {
+    board: canvas.State
+    host: u64 = 0
+    light: bool = false
+}
+
+priv fn handle(mut d: Demo, move msg: canvas.Msg, mut cmds: ui.Cmds<canvas.Msg>) needs { ui.WindowHost } {
+    let out: Vec<canvas.Action> = []
+    provide { look.Metrics.Host(d.host) } {
+        canvas.on(mut d.board, move msg, mut out)
+        for a in out {
+            match a {
+                .Focus(id) => cmds.focus(id)
+                .Copy(t) => { let _ = ui.engine.host_clipboard_write(d.host, t) }
+                .Paste => if ui.engine.host_clipboard_read(d.host) is .Some(t) {
+                    let edits: Vec<canvas.Action> = []
+                    canvas.on(mut d.board, .Paste(move t), mut edits)
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+priv fn synthetic() -> str {
+    let nodes = "["
+    let edges = "["
+    for i in 0..1000 {
+        if i > 0 { nodes.push(",") }
+        nodes.push("{\"id\":\"$i\",\"type\":\"text\",\"text\":\"## Card $i\\n- Plan **today**\\n- [x] First step\",\"x\":${i%40*360},\"y\":${i/40*220},\"width\":300,\"height\":160}")
+        if i % 40 == 0 { continue }
+        if edges.len() > 1 { edges.push(",") }
+        edges.push("{\"id\":\"e$i\",\"fromNode\":\"${i-1}\",\"fromSide\":\"right\",\"toNode\":\"$i\",\"toSide\":\"left\",\"color\":\"4\"}")
+    }
+    "{\"nodes\":$nodes],\"edges\":$edges]}"
+}
+
+priv fn sample(mut board: canvas.State, zoom: bool, detail: bool) needs { std.sys.Clock, std.sys.Stdio, look.Metrics } {
+    let v = ui.View.empty<canvas.Msg>(1160.0, 760.0)
+    let out: Vec<canvas.Action> = []
+    canvas.on(mut board, .Fit, mut out)
+    if detail { focus_card(mut board) }
+    let times: Vec<u64> = []
+    let sum: u64 = 0
+    let events: u64 = 0
+    for i in 0..220 {
+        let d: f32 = if i % 40 < 20 { 1.0 } else { -1.0 }
+        let event = ui.InputEvent {
+            kind: .Wheel { dx: d * 3.0, dy: d * (if zoom { 1.0 } else { 6.0 }), precise: true }
+            x: 530.0, y: 310.0, mods: ui.Mods { cmd: zoom }, rect: ui.Rect.new(0.0, 0.0, 1160.0, 760.0), time_ns: i
+        }
+        let t = std.sys.Clock.now()
+        canvas.on(mut board, .Input { event: move event, id: ui.key("canvas") }, mut out)
+        let after = std.sys.Clock.now()
+        v.begin()
+        canvas.draw(board, look.dark(), mut v) { move m => move m }
+        let elapsed = std.sys.Clock.now() - t
+        if i >= 20 { sum += elapsed; times.push(elapsed); events += after - t }
+    }
+    times.sort()
+    std.sys.Stdio.eprintln("${board.nodes.len()} nodes detail=$detail zoom=$zoom, mean event ${events/200000} us, event + draw ${sum/200000} us, p95 ${times[189]/1000} us, max ${times[199]/1000} us")
+}
+
+priv fn bench(source: str) needs { std.sys.Clock, std.sys.Stdio, look.Metrics } {
+    let t = std.sys.Clock.now()
+    let board = canvas.new(source) ?? return
+    let out: Vec<canvas.Action> = []
+    board.width = 1160.0
+    board.height = 760.0
+    canvas.on(mut board, .Fit, mut out)
+    let elapsed = std.sys.Clock.now() - t
+    std.sys.Stdio.eprintln("${board.nodes.len()} nodes ${board.edges.len()} edges, open + fit ${elapsed/1000} us")
+    let v = ui.View.empty<canvas.Msg>(1160.0, 760.0)
+    canvas.on(mut board, .Zoom(0.30), mut out)
+    let before = std.sys.Clock.now()
+    canvas.on(mut board, .Zoom(0.33), mut out)
+    canvas.draw(board, look.dark(), mut v) { move m => move m }
+    let cold = std.sys.Clock.now() - before
+    std.sys.Stdio.eprintln("First zoom across the text threshold + draw ${cold/1000} us")
+    for detail in [false, true] {
+        sample(mut board, false, detail)
+        sample(mut board, true, detail)
+    }
+}
+
+priv fn focus_card(mut board: canvas.State) needs { look.Metrics } {
+    if board.nodes.is_empty() { return }
+    // Centre a short card next to longer ones, so the detail shot includes several neighbours.
+    let index = for i in 0..board.nodes.len() {
+        let n: view canvas.Node = board.nodes[i]
+        if n.kind == "text" && n.box.w < 180.0 && n.box.h <= 80.0 && !n.color.is_empty() { break i }
+    } else { board.nodes.len()/2 }
+    let b = board.nodes[index].box
+    board.zoom = 1.0
+    board.left = (board.width - b.w)*0.5 - b.x
+    board.top = (board.height - b.h)*0.5 - b.y
+    board.settle(board.width, board.height)
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost, std.sys.Host } {
+        let args = std.os.args()
+        if args.is_empty() { std.sys.Stdio.eprintln("Pass a .canvas copy and optional screenshot prefix"); return 1 }
+        let text = std.sys.Fs.read_text(args[0]) ?? return 1
+        let board = canvas.new(text) ?? return 2
+        if canvas.text(board) != text { std.sys.Stdio.eprintln("Round trip changed the input"); return 3 }
+        std.sys.Stdio.eprintln("Byte-identical round trip, ${board.nodes.len()} nodes and ${board.edges.len()} edges")
+        let d = Demo { board: move board }
+        let r = ui.app.Runner.open<ui.app.Main, canvas.Msg>()
+        defer r.close()
+        r.set_fonts(look.faces())
+        let frames: u64 = 0
+        let names = ["dark-fit", "dark-detail", "light-detail", "light-fit"]
+        while r.next(mut d, { _d, mut sh => sh.window(ui.app.MAIN, "Tinta · Canvas", 1160.0, 760.0) },
+            { _id, d, mut v => canvas.draw(d.board, if d.light { look.light() } else { look.dark() }, mut v) { move msg => move msg } },
+            { mut d, move m, mut cmds => handle(mut d, move m, mut cmds) }) {
+            let host = r.window_handle(ui.app.MAIN)
+            if host == 0 { continue }
+            provide { look.Metrics.Host(host) } {
+                if r.window(ui.app.MAIN) is .Some(info) && (d.host != host || info.w != d.board.width || info.h != d.board.height) {
+                    d.host = host
+                    d.board.width = info.w
+                    d.board.height = info.h
+                    let out: Vec<canvas.Action> = []
+                    canvas.on(mut d.board, .Fit, mut out)
+                    r.invalidate_all()
+                }
+                if args.len() < 2 { continue }
+                frames += 1
+                if frames % 12 == 0 {
+                    let i = frames / 12 - 1
+                    if i >= names.len() { break }
+                    if args[1] != "-" {
+                        let path = "${args[1]}-${names[i]}.png"
+                        r.with_window(ui.app.MAIN) { mut w => let _ = w.screenshot(path) }
+                    }
+                    if i == 0 { focus_card(mut d.board) }
+                    if i == 1 { d.light = true }
+                    if i == 2 { let out: Vec<canvas.Action> = []; canvas.on(mut d.board, .Fit, mut out) }
+                    if i == 3 {
+                        if args.len() > 2 && args[2] == "bench" { bench(text); bench(synthetic()) }
+                        r.request_quit()
+                    }
+                    r.invalidate_all()
+                }
+                r.wake_now()
+            }
+        }
+        0
+    }
+}
