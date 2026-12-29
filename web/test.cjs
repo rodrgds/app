@@ -406,6 +406,23 @@ async function mouse(br) {
   await page.mouse.click(tab.x+10,tab.y,{button:"middle"});
   await until(async()=>!await page.evaluate(()=>window.runs.some(r=>r.text==="New tab" && r.y<40)));
   assert.equal(await place(),"notes/Long.md");
+  // A reload keeps the tabs, the place in the note and the way forward.
+  await page.keyboard.press("ControlOrMeta+t");
+  await page.goto(origin+"/#notes%2FTest.md");
+  await until(async()=>await place()==="notes/Test.md");
+  await page.goBack();
+  await until(async()=>await place()!=="notes/Test.md");
+  await page.goForward();
+  await until(async()=>await place()==="notes/Test.md");
+  await page.goBack();
+  await until(async()=>await place()!=="notes/Test.md");
+  const tabs=()=>page.evaluate(()=>window.runs.filter(r=>r.y<40).map(r=>r.text).join("|"));
+  const before=await tabs();
+  await page.reload();
+  await page.waitForSelector("body[data-ready]");
+  await until(async()=>await tabs()===before);
+  await page.goForward();
+  await until(async()=>await place()==="notes/Test.md");
   assert.deepEqual(errors,[]);
   await ctx.close();
   console.log("The wheel, eased scrolling, Back and the middle button work");

@@ -13,7 +13,7 @@ fn insets(mut s: State) needs { PageHost } {
 pub fn pointer(handle: u64, id: u32, kind: u32, x: f32, y: f32, now: f64) -> bool {
     let .Some(s) = std.hot.try_box_take<Browser>(handle) else { return false }
     defer { std.hot.box_put<Browser>(handle, move s) }
-    let used = touch(mut s.model, id, kind, x, y, now)
+    let used = provide { ui.WindowHost } { touch(mut s.model, id, kind, x, y, now) }
     if used { s.surface.win.invalidate() }
     used
 }

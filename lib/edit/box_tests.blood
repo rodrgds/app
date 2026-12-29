@@ -1,0 +1,20 @@
+namespace edit
+
+test "a letter in a checkbox changes what it says, and a click ticks or clears it" {
+    provide { look.Metrics.Fixed } {
+        let s = at("- [ ] a\n- [!] b\n- [-] c\ntext", 0, 0)
+        s.settle(500.0, 400.0)
+        let out: Vec<edit.Action> = []
+        for i in 0..3 {
+            let y = s.line_y(i) + 10.0
+            let x = s.doc.lines[i].laid.left - 15.0
+            assert s.box_at(x, y) == .Some(i)
+            edit.on(mut s, .Down { x, y, clicks: 1, shift: false, cmd: false }, mut out)
+            edit.on(mut s, .Up, mut out)
+        }
+        assert s.doc.text() == "- [x] a\n- [x] b\n- [ ] c\ntext"
+        s.set_box(1, "/")
+        s.set_box(3, "/")
+        assert s.doc.text() == "- [x] a\n- [/] b\n- [ ] c\ntext"
+    }
+}

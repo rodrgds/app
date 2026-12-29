@@ -7,6 +7,8 @@ pub enum Subject {
     Tabs
     /// A note, by its path.
     Note(str)
+    /// The checkbox on a line of the open note.
+    Box(u64)
 }
 
 pub struct Menu { of: Subject, at: look.Spot }
@@ -45,6 +47,9 @@ fn context_menu(s: State, m: Menu, p: look.Palette, mut v: ui.View<Msg>) {
                 look.menu_rule(mut v, "rule", up)
                 look.menu_row(mut v, "trash", up, "trash-2", "Move to trash", "", .Trash(path.clone()), true)
             }
+        }
+        .Box(line) => look.menu(mut v, "menu", up, m.at, edit.kinds().len(), 0, .CloseMenu, .None) { mut v =>
+            for k in edit.kinds() { look.menu_row(mut v, k.name, up, k.icon, k.name, if k.letter == " " { "" } else { "[${k.letter}]" }, .SetBox(line, k.letter.clone())) }
         }
         .Tabs => look.menu(mut v, "menu", up, m.at, s.tabs.len(), 0, .CloseMenu, .None) { mut v =>
             for i in 0..s.tabs.len() { look.menu_row(mut v, "tab$i", up, if i == s.at { "check" } else { icon_of(s.tabs[i].page) }, s.title(s.tabs[i].page), "", .PickTab(i)) }

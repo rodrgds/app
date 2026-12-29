@@ -30,8 +30,19 @@ pub fn open_surface(width: f32, height: f32, reduced: bool) -> u64 {
         model.side.collapsed = width < ROOMY
         model.side.buttons = 0.0
         insets(mut model)
+        // The tabs come back after a reload. The page in the address is the one on top.
+        let back = if (try std.json.decode<Session>(value(11))) is .Ok(old) {
+            // A narrow window hides the sidebar by itself, which says nothing about a wide one.
+            if width >= ROOMY && old.w >= ROOMY.to_f64() { model.side.collapsed = old.collapsed }
+            model.recall(old)
+        } else { false }
         let page = value(2)
-        model.show(page_for(if page == "" { TASKS } else { page.clone() }), false)
+        if !back { model.show(page_for(if page == "" { TASKS } else { page.clone() }), false) }
+        else if page != "" {
+            if (model.tabs.find_index { t => t.page == page_for(page) }) is .Some(i) {
+                if model.tabs[model.at].page != page_for(page) { model.pick_tab(i) }
+            } else { model.show(page_for(page), true) }
+        }
         let volume = std.sys.MemoryVolume.new()
         std.sys.VolumeSwap.swap(mut volume)
         let surface = webui.Surface.open<Msg>(width, height, reduced)
@@ -158,6 +169,7 @@ pub fn step_surface(handle: u64, now_ns: u64, kind: u32, mods: u32, a: i32, b: i
             let moving = animate(mut s.model, now_ns.to_f64() / 1000000.0)
             if moving { s.surface.win.invalidate() }
             if kind == 100 { s.model.flush_tasks() }
+            if kind == 100 || kind == 111 { PageHost.session(std.json.encode(s.model.session())) }
             // The page asks for this a moment after an edit, and at once when it is hidden or loses focus.
             if kind == 100 || kind == 111 {
                 let _ = s.model.save_all()

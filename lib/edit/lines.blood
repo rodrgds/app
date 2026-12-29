@@ -58,3 +58,14 @@ pub fn State.next_heading(mut s: edit.State) {
     s.caret = s.doc.clamp(caret)
     s.anchor = s.caret
 }
+
+/// The first line on screen and how far it is scrolled past, to come back to.
+pub fn State.first_line(s: edit.State) -> (u64, f32) { (s.top, s.off) }
+
+/// Show the note where it was left. The file may have changed since.
+pub fn State.go_back_to(mut s: edit.State, top: u64, off: f32, caret: edit.Pos) {
+    s.top = std.num.min(top, s.doc.lines.len() - 1)
+    s.off = if top == s.top { off } else { 0.0 }
+    s.caret = s.doc.clamp(caret)
+    s.anchor = s.caret
+}

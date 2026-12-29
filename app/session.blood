@@ -1,5 +1,5 @@
-/// What the app remembers between runs, in `~/Library/Application Support/rgo-app`. Losing these
-/// files loses nothing but the open tabs. `config.json` says where the vault is: {"vault": "/path"}.
+/// What the app remembers between runs, in `~/Library/Application Support/rgo-app`, or in the
+/// browser's storage. Losing it loses nothing but the open tabs. `config.json` says where the vault is: {"vault": "/path"}.
 /// "preview" there is the address that renders site drafts, for the live preview.
 namespace app
 
@@ -7,7 +7,12 @@ namespace app
 struct Setup { vault: str, preview: str = "" }
 
 @derive(std.Json)
-struct Session { tabs: Vec<str> = [], at: u64 = 0, dark: bool = true, collapsed: bool = false, side: f64 = 248.0, w: f64 = 1280.0, h: f64 = 820.0 }
+struct Session { tabs: Vec<str> = [], at: u64 = 0, dark: bool = true, collapsed: bool = false, side: f64 = 248.0, w: f64 = 1280.0, h: f64 = 820.0, spots: Vec<Spot> = [] }
+
+/// Where an open note was left: the first line on screen and how far it is scrolled past, and the
+/// caret. For a canvas `x`, `off` and `zoom` say what part of it is on screen.
+@derive(std.Json)
+struct Spot { path: str, top: u64 = 0, off: f64 = 0.0, line: u64 = 0, col: u64 = 0, x: f64 = 0.0, zoom: f64 = 0.0 }
 
 fn home() -> str needs { std.sys.Env } { "${std.sys.Env.var("HOME") ?? "."}/Library/Application Support/rgo-app" }
 
@@ -22,32 +27,64 @@ pub fn State.restore(mut s: State, dir: str) needs { std.sys.Fs, std.sys.Clock, 
     let old: Session = std.json.decode<Session>(text) catch { _ => return }
     s.dark = old.dark
     s.side.collapsed = old.collapsed
-    s.side.width = std.num.clamp(old.side.to_f32(), side.MIN_WIDTH, side.MAX_WIDTH)
     s.w = std.num.max(old.w, 560.0).to_f32()
     s.h = std.num.max(old.h, MIN_HEIGHT.to_f64()).to_f32()
+    let _ = s.recall(old)
+}
+
+pub fn State.remember(s: State, dir: str) needs { std.sys.Fs } {
+    std.sys.Fs.make_dir_all(dir) catch { _ => return }
+    std.sys.Fs.write_atomic("$dir/session.json", std.bytes.of_str(std.json.encode(s.session())).view_of()) catch { _ => return }
+}
+
+/// Open the tabs again, each where it was. False when there are none left.
+fn State.recall(mut s: State, old: Session) -> bool needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
+    s.side.width = std.num.clamp(old.side.to_f32(), side.MIN_WIDTH, side.MAX_WIDTH)
     let tabs: Vec<Tab> = []
-    for path in old.tabs {
+    let at: u64 = 0
+    for i in 0..old.tabs.len() {
+        if i == old.at { at = tabs.len() }
+        let path = old.tabs[i].clone()
         if vault.lookup(s.index, path) is .Some || place_name(path) is .Some { tabs.push(Tab { page: page_for(path) }) }
     }
-    if tabs.is_empty() { return }
+    if tabs.is_empty() { return false }
     s.tabs = move tabs
-    s.at = std.num.min(old.at, s.tabs.len() - 1)
+    s.at = std.num.min(at, s.tabs.len() - 1)
     let i = s.tabs.len()
     while i > 0 {
         i -= 1
         if s.tabs[i].page is .Note(path) && !s.load(path) { s.tabs[i].page = .Empty }
     }
+    for spot in old.spots {
+        let .Some(i) = s.find_note(spot.path) else { continue }
+        if move std.mem.replace(mut s.notes[i].board, .None) is .Some(b) {
+            if spot.zoom > 0.0 {
+                b.left = spot.x.to_f32()
+                b.top = spot.off.to_f32()
+                b.zoom = spot.zoom.to_f32()
+                s.notes[i].placed = true
+            }
+            s.notes[i].board = .Some(move b)
+        } else { s.notes[i].e.go_back_to(spot.top, spot.off.to_f32(), edit.Pos { line: spot.line, col: spot.col }) }
+    }
     s.arrive()
+    true
 }
 
-pub fn State.remember(s: State, dir: str) needs { std.sys.Fs } {
+fn State.session(s: State) -> Session {
     let paths: Vec<str> = []
+    let spots: Vec<Spot> = []
     let at: u64 = 0
     for i in 0..s.tabs.len() {
         if i == s.at { at = paths.len() }
         match s.tabs[i].page { .Note(p) => paths.push(p.clone()), .View(p) => paths.push(p.clone()), .Empty => {} }
     }
-    let now = Session { tabs: move paths, at, dark: s.dark, collapsed: s.side.collapsed, side: s.side.width.to_f64(), w: s.w.to_f64(), h: s.h.to_f64() }
-    std.sys.Fs.make_dir_all(dir) catch { _ => return }
-    std.sys.Fs.write_atomic("$dir/session.json", std.bytes.of_str(std.json.encode(now)).view_of()) catch { _ => return }
+    for n in s.notes {
+        if n.board is .Some(b) { if n.placed { spots.push(Spot { path: n.path.clone(), x: b.left.to_f64(), off: b.top.to_f64(), zoom: b.zoom.to_f64() }) } }
+        else {
+            let (top, off) = n.e.first_line()
+            spots.push(Spot { path: n.path.clone(), top, off: off.to_f64(), line: n.e.caret.line, col: n.e.caret.col })
+        }
+    }
+    Session { tabs: move paths, at, dark: s.dark, collapsed: s.side.collapsed, side: s.side.width.to_f64(), w: s.w.to_f64(), h: s.h.to_f64(), spots: move spots }
 }

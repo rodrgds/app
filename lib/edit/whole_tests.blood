@@ -1,0 +1,65 @@
+namespace edit
+
+test "without a selection, cut and copy take the whole line" {
+    provide { look.Metrics.Fixed } {
+        let s = at("one\ntwo\nthree", 1, 2)
+        let cmd = ui.Mods { cmd: true }
+        assert keyed(mut s, .Char { ch: 'c' }, cmd)[0] is .CopyLine(t) && t == "two\n"
+        assert s.doc.text() == "one\ntwo\nthree"
+        assert keyed(mut s, .Char { ch: 'x' }, cmd)[0] is .CopyLine(t) && t == "two\n"
+        assert s.doc.text() == "one\nthree" && s.caret == edit.Pos { line: 1, col: 2 }
+        // The last line goes with the line break before it.
+        let _ = keyed(mut s, .Char { ch: 'x' }, cmd)
+        assert s.doc.text() == "one" && s.caret == edit.Pos { line: 0, col: 2 }
+        let _ = keyed(mut s, .Char { ch: 'x' }, cmd)
+        assert s.doc.text() == ""
+        for _ in 0..3 { let _ = keyed(mut s, .Char { ch: 'z' }, cmd) }
+        assert s.doc.text() == "one\ntwo\nthree"
+        // With one, only what is selected.
+        s.anchor = edit.Pos { line: 0, col: 0 }
+        s.caret = edit.Pos { line: 0, col: 2 }
+        assert keyed(mut s, .Char { ch: 'x' }, cmd)[0] is .Copy(t) && t == "on"
+        assert s.doc.text() == "e\ntwo\nthree"
+    }
+}
+
+test "a line that was copied whole goes above the caret's line" {
+    provide { look.Metrics.Fixed } {
+        let s = at("one\ntwo", 1, 2)
+        s.insert_lines("new\n")
+        assert s.doc.text() == "one\nnew\ntwo" && s.caret == edit.Pos { line: 2, col: 2 }
+    }
+}
+
+test "Shift+Cmd+K deletes every line the selection touches, but not the hidden properties" {
+    provide { look.Metrics.Fixed } {
+        let both = ui.Mods { cmd: true, shift: true }
+        let s = at("one\ntwo\nthree\nfour", 1, 1)
+        s.anchor = edit.Pos { line: 2, col: 3 }
+        let _ = keyed(mut s, .Char { ch: 'k' }, both)
+        assert s.doc.text() == "one\nfour" && s.caret == edit.Pos { line: 1, col: 1 }
+        let n = at("---\nx: 1\n---\nonly", 3, 1)
+        n.set_head(.Some(30.0))
+        n.settle(500.0, 400.0)
+        let _ = keyed(mut n, .Char { ch: 'k' }, both)
+        assert n.doc.text() == "---\nx: 1\n---\n"
+        let _ = keyed(mut n, .Char { ch: 'x' }, ui.Mods { cmd: true })
+        assert n.doc.text() == "---\nx: 1\n---\n"
+    }
+}
+
+test "Cmd+L makes and ticks a task, Cmd+K makes a link" {
+    provide { look.Metrics.Fixed } {
+        let cmd = ui.Mods { cmd: true }
+        let s = at("milk", 0, 4)
+        let _ = keyed(mut s, .Char { ch: 'l' }, cmd)
+        assert s.doc.text() == "- [ ] milk" && s.caret.col == 10
+        let _ = keyed(mut s, .Char { ch: 'l' }, cmd)
+        assert s.doc.text() == "- [x] milk"
+        let l = at("see this", 0, 8)
+        l.anchor = edit.Pos { line: 0, col: 4 }
+        let _ = keyed(mut l, .Char { ch: 'k' }, cmd)
+        typed(mut l, "u")
+        assert l.doc.text() == "see [this](u)"
+    }
+}

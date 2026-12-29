@@ -122,6 +122,8 @@ pub struct State {
     pub placed: bool = false
     /// Where a picked `[[` or `#` suggestion goes in the current note.
     pub completing: edit.Pos = edit.Pos {}
+    /// The line that was last copied without selecting it, as it is on the clipboard.
+    pub copied_line: str = ""
     /// What the phone around the page looks like, and what a finger is doing to it.
     pub mobile: Mobile = Mobile {}
     pub hand: Hand = Hand {}

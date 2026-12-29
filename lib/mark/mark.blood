@@ -34,7 +34,8 @@ pub enum Block {
     Heading { level: u8 }
     Bullet
     Ordered
-    Task { done: bool }
+    /// `kind` is the letter between the brackets. Ticked and cancelled ones are done.
+    Task { done: bool, kind: u8 }
     Quote
     /// First line of `> [!kind] title`. The kind is `Line.kind`.
     Callout
@@ -330,7 +331,8 @@ fn block(t: str, n: u64, state: mark.State, mut out: mark.Line) -> mark.State {
         out.depth = std.num.min(depth, 20).to_u8()
         out.block = if is_digit(c) { .Ordered } else { .Bullet }
         if e + 3 <= n && t.byte(e) == '[' && t.byte(e + 2) == ']' && (e + 3 == n || is_space(t.byte(e + 3))) {
-            out.block = .Task { done: t.byte(e + 1) != ' ' }
+            let kind = t.byte(e + 1)
+            out.block = .Task { done: kind == 'x' || kind == 'X' || kind == '-', kind }
             e = if e + 3 == n { n } else { e + 4 }
         }
         out.marker_end = e.to_u32()

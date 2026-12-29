@@ -92,6 +92,7 @@ test "a session comes back with its tabs, without notes that are gone" {
         s.show(.Note("notes/A.md"), false)
         s.show(.Note("notes/B.md"), true)
         s.dark = false
+        s.notes[s.current() ?? 9].e.caret = edit.Pos { line: 0, col: 1 }
         let dir = "${s.root}/.state dir"
         s.remember(dir)
         let _ = std.sys.Fs.remove("${s.root}/notes/A.md")?
@@ -99,7 +100,7 @@ test "a session comes back with its tabs, without notes that are gone" {
         back.restore(dir)
         assert back.tabs.len() == 1
         assert back.tabs[back.at].page == Page.Note("notes/B.md")
-        assert back.current() is .Some
+        assert back.notes[back.current() ?? 9].e.caret == edit.Pos { line: 0, col: 1 }
         assert !back.dark
     }
 }

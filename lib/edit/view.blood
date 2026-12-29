@@ -33,7 +33,7 @@ fn color_of(g: edit.Seg, o: edit.Laid, p: look.Palette) -> ui.Color {
     match o.block {
         .Quote => p.muted
         .Frontmatter => p.muted
-        .Task { done } => if done { p.muted } else { p.text }
+        .Task { done, .. } => if done { p.muted } else { p.text }
         .Callout => if o.kind.starts_with("gallery") { p.muted } else { callout_color(o.kind, p) }
         .TableRow { header } => if header { p.muted } else { p.text }
         _ => p.text
@@ -116,15 +116,7 @@ fn State.paint_line<M>(s: edit.State, i: u64, x0: f32, below: f32, p: look.Palet
             let t = s.doc.lines[i].text[o.marker.to_u64()..o.from.to_u64()].trim()
             let _ = v.paint_text(t, ui.PaintText { at: rect(x - 46.0, y, 39.0, o.row_h), color: p.muted, font: ui.Font { align: .Right, ..ui.Font.sized(o.size, look.SERIF) } })
         }
-        .Task { done } => {
-            let bx = x - 22.0
-            let by = mid - 7.5
-            if done {
-                fill(mut v, bx, by, 15.0, 15.0, p.accent, 4.0)
-            } else {
-                let _ = v.paint_rect(ui.PaintRect { at: rect(bx, by, 15.0, 15.0), fill: ui.Color.clear(), radius: 4.0, border_w: 1.25, border_color: p.faint })
-            }
-        }
+        .Task { kind, .. } => paint_box(kind, x - 22.0, mid - 7.5, p, mut v)
         _ => {}
     }
     if o.block is .Callout && !gallery && o.segs.is_empty() && !o.kind.is_empty() {
@@ -157,7 +149,7 @@ fn State.paint_line<M>(s: edit.State, i: u64, x0: f32, below: f32, p: look.Palet
                 let length = if to > from && s.doc.lines[i].text.byte(to - 1) == ' ' { o.cells[j].x - o.cells[k].x } else { rw }
                 fill(mut v, rx, base, length, if hover { 1.5 } else { 1.0 }, if hover { p.accent } else { ui.Color.over_srgb(p.bg, p.accent, 0.65) }, 0.0)
             }
-            let struck = (g.flags & mark.STRIKE) != 0 || o.block is .Task { done: true }
+            let struck = (g.flags & mark.STRIKE) != 0 || o.block is .Task { done: true, .. }
             if struck { fill(mut v, rx, ry + std.f32.round(o.row_h * 0.52), rw, 1.0, p.muted, 0.0) }
             k = j + 1
         }
@@ -230,7 +222,10 @@ fn State.mark_of(s: edit.State, i: u64, p: look.Palette) -> Option<(str, ui.Rect
     }
     match o.block {
         .Embed => if o.note { .Some(("file-text", rect(11.0, mid - 8.0, 16.0, 16.0), p.muted)) } else { .None }
-        .Task { done: true } => .Some(("check", rect(o.left - 20.5, mid - 6.0, 12.0, 12.0), p.bg))
+        .Task { kind, .. } => if kind == 'x' || kind == 'X' { .Some(("check", rect(o.left - 20.5, mid - 6.0, 12.0, 12.0), p.bg)) } else {
+            let (icon, color) = box_icon(kind, p)?
+            .Some((icon, rect(o.left - 23.0, mid - 8.5, 17.0, 17.0), color))
+        }
         .Callout => if o.gallery is .None { .Some((callout_icon(o.kind), rect(o.left - CALLOUT_ICON, mid - 9.0, 18.0, 18.0), callout_color(o.kind, p))) } else { .None }
         _ => .None
     }
@@ -383,7 +378,7 @@ pub fn draw<M: std.Clone + std.Storable>(s: edit.State, p: look.Palette, mut v: 
             .Down { button: .Middle, .. } => .Send(wrap(.Middle { x: ev.x - left, y: ev.y }))
             .Down { button, clicks } => if button is .Left {
                 .Send(wrap(.Down { x: ev.x - left, y: ev.y, clicks, shift: ev.mods.shift, cmd: ev.mods.cmd, reading }))
-            } else { .Pass }
+            } else if button is .Right { .Send(wrap(.Right { x: ev.x - left, y: ev.y, at: look.spot(ev) })) } else { .Pass }
             .Move => if s.dragging() { .Send(wrap(.Drag { x: ev.x - left, y: ev.y })) } else {
                 let g = s.gallery_hover(ev.x - left, ev.y)
                 let link = s.link_under(ev.x - left, ev.y)

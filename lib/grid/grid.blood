@@ -237,7 +237,7 @@ pub fn put(mut s: State, index: vault.Index, card: Preview, text: str) {
         let shape: Shape = match out.block {
             .Frontmatter | .FrontmatterRule | .Fence | .Rule | .TableRule | .Embed | .Blank => continue
             .Heading { .. } => .Heading
-            .Task { done } => if done { .Done } else { .Task }
+            .Task { done, .. } => if done { .Done } else { .Task }
             .Bullet => .Bullet
             .Ordered => .Number
             _ => .Text

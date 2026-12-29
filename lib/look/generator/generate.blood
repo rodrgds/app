@@ -90,6 +90,21 @@ priv fn names() -> Vec<str> {
         "square-pen"
         "heading"
         "list-ordered"
+        "square-minus"
+        "square-slash"
+        "corner-up-right"
+        "calendar-clock"
+        "circle-question-mark"
+        "bookmark"
+        "map-pin"
+        "circle-dollar-sign"
+        "thumbs-up"
+        "thumbs-down"
+        "flame"
+        "key"
+        "trophy"
+        "trending-up"
+        "trending-down"
     ]
 }
 

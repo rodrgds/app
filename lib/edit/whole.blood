@@ -1,0 +1,74 @@
+/// What the keyboard does to the lines the caret or the selection is on.
+namespace edit
+
+/// The whole lines the selection touches, never the hidden properties.
+fn State.whole(s: edit.State) -> (u64, u64) {
+    let (a, b) = s.selection()
+    let first = s.below_front(a).line
+    let last = s.below_front(b).line
+    if last > first && b.col == 0 { last -= 1 }
+    (first, last)
+}
+
+/// The caret's line with its ending, for copying without a selection.
+fn State.line_text(s: edit.State) -> str {
+    let (first, _) = s.whole()
+    "${s.doc.slice(edit.Pos { line: first }, s.line_end(first))}\n"
+}
+
+/// Take the touched lines out. The caret stays in its column, on the line that moves up.
+fn State.remove_lines(mut s: edit.State) {
+    let (first, last) = s.whole()
+    let col = s.caret.col
+    let from = edit.Pos { line: first }
+    let until = s.line_end(last)
+    if last + 1 < s.doc.lines.len() { until = edit.Pos { line: last + 1 } } else if first > s.body { from = s.line_end(first - 1) }
+    s.doc.seal()
+    let _ = s.doc.replace(from, until, "", s.caret)
+    s.doc.seal()
+    s.caret = s.doc.clamp(edit.Pos { line: std.num.min(first, s.doc.lines.len() - 1), col })
+    s.anchor = s.caret
+    s.goal = .None
+    s.blink = true
+}
+
+/// Paste lines that were copied whole: above the caret's line, wherever in it the caret is.
+pub fn State.insert_lines(mut s: edit.State, text: str) {
+    let (a, b) = s.selection()
+    if a != b { s.insert(text); return }
+    let at = s.below_front(a)
+    s.doc.seal()
+    s.caret = edit.Pos { line: at.line }
+    s.anchor = s.caret
+    s.insert(text)
+    s.doc.seal()
+    s.caret = s.doc.clamp(edit.Pos { line: s.caret.line, col: at.col })
+    s.anchor = s.caret
+}
+
+/// A checkbox is ticked or cleared. A line without one becomes a task.
+fn State.check(mut s: edit.State) {
+    let (first, _) = s.whole()
+    let _ = mark.line(s.doc.lines[first].text, s.doc.lines[first].state, mut s.doc.scratch)
+    if s.doc.scratch.block is .Task { .. } { s.toggle_task(first); return }
+    s.doc.seal()
+    s.toggle_list("- [ ] ")
+    s.doc.seal()
+}
+
+/// Make the selection a link, with the caret where its address goes. An address becomes one instead.
+fn State.link_selection(mut s: edit.State) {
+    let (a, b) = s.selection()
+    a = s.below_front(a)
+    b = s.below_front(b)
+    if a.line != b.line { return }
+    let inner = s.doc.slice(a, b)
+    let url = inner.starts_with("https://") || inner.starts_with("http://")
+    s.doc.seal()
+    let _ = s.doc.replace(a, b, if url { "[]($inner)" } else { "[$inner]()" }, s.caret)
+    s.doc.seal()
+    s.caret = edit.Pos { line: a.line, col: a.col + (if url || inner.is_empty() { 1 } else { inner.len() + 3 }) }
+    s.anchor = s.caret
+    s.goal = .None
+    s.blink = true
+}

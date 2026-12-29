@@ -36,6 +36,7 @@ pub enum Msg {
     /// All but this one, or only those after it.
     CloseTabs(u64, bool)
     RenameNote(str)
+    SetBox(u64, str)
     OpenTab(str)
     Trash(str)
     Restore
@@ -331,6 +332,10 @@ fn handle(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
         .Restore => s.bring_back()
         .LetGo => s.undo = .None
         .DragTab(i, ev) => s.drag_tab(i, ev)
+        .SetBox(line, letter) => {
+            s.menu = .None
+            if s.current() is .Some(i) { s.notes[i].e.set_box(line, letter); s.fit(); changed(mut s, mut cmds) }
+        }
         .OpenMenu(of, at) => s.menu = .Some(Menu { of, at })
         .CloseMenu => {}
         .Autosave(n) => if n == s.edits { let _ = s.save_all(); s.fit() }
@@ -366,13 +371,15 @@ fn editor(mut s: State, i: u64, a: edit.Action, mut cmds: ui.Cmds<Msg>)
     needs { std.sys.Fs, std.sys.Clock, std.sys.Process, ui.WindowHost, Chooser } {
     match a {
         .Copy(text) => { let _ = ui.engine.host_clipboard_write(s.host, text) }
+        .CopyLine(text) => { let _ = ui.engine.host_clipboard_write(s.host, text); s.copied_line = text.clone() }
         .Paste => {
             let .Some(text) = ui.engine.host_clipboard_read(s.host) else { paste_picture(mut s, i, mut cmds); return }
-            s.notes[i].e.insert(text)
+            if text == s.copied_line { s.notes[i].e.insert_lines(text) } else { s.notes[i].e.insert(text) }
             provide { look.Metrics.Host(s.host) } { s.notes[i].e.reveal() }
             changed(mut s, mut cmds)
         }
         .Changed => changed(mut s, mut cmds)
+        .ChooseBox { line, at } => s.menu = .Some(Menu { of: .Box(line), at })
         .OpenLink { target, new_tab } => s.follow(target, new_tab)
         .OpenUrl(url) => browse(mut s, url)
         .Title => run(mut s, .Rename)

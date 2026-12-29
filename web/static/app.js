@@ -238,8 +238,11 @@ function save() {
 }
 // Every page is a step in the browser's history, so its Back, a mouse's side buttons and a swipe from
 // the edge of a phone go where they should. `trail` is what those steps are.
-const trail=[current()];
-let step=0, going=0;
+// A reload stays on its step and keeps the others, so Forward still knows where it goes.
+const kept = key => { try { return JSON.parse(sessionStorage.getItem(key)); } catch { return null; } };
+let step=history.state?.step ?? 0, going=0;
+const trail=history.state && kept("trail") || [];
+trail[step]=current();
 function visit(next) {
   const url=next ? "/#"+encodeURIComponent(next) : "/";
   if (page===undefined) { history.replaceState({step},"",next!==current() ? url : location.href); trail[step]=next; return; }
@@ -393,12 +396,19 @@ async function main() {
     ...preview(vault),
     rgo_choose:choose,
     rgo_inset:n=>host.insets[n],
+    // The tabs, for a reload here and for the next window.
+    rgo_session:(p,n)=>{
+      const text=read(p,n);
+      sessionStorage.setItem("session",text);
+      sessionStorage.setItem("trail",JSON.stringify(trail));
+      localStorage.setItem("session",text);
+    },
     rgo_wall:()=>BigInt(Date.now())*1000000n,
     rgo_offset:ns=>BigInt(-new Date(Number(ns/1000000n)).getTimezoneOffset()*60),
     rgo_now:()=>BigInt(Math.floor(performance.now()*1e6)),
     rgo_take:(p,n)=>take(vault,p,n),
     rgo_info:(p,n,k)=>vault.info(read(p,n),k),
-    rgo_field:(k,p,n)=>write(p,n,k>=5 && k<=7 ? host.picked?.[k-5] || "" : k===8 ? host.at : k===9 ? location.search : k===4 ? host.text : k===2 ? current() : k===3 ? color() : vault.field(k)),
+    rgo_field:(k,p,n)=>write(p,n,k>=5 && k<=7 ? host.picked?.[k-5] || "" : k===8 ? host.at : k===9 ? location.search : k===11 ? sessionStorage.getItem("session") ?? localStorage.getItem("session") ?? "" : k===4 ? host.text : k===2 ? current() : k===3 ? color() : vault.field(k)),
     rgo_queue:(op,p,n,q,m)=>vault.enqueue(op,read(p,n),read(q,m)),
     rgo_link:(p,n)=>{ const url=read(p,n); if(!/^(https?:\/\/|mailto:)/.test(url)) return false; window.open(url,"_blank","noopener,noreferrer"); return true; },
     rgo_status:status,

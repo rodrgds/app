@@ -89,7 +89,7 @@ fn Layout.line(mut l: Layout, t: str, m: mark.Line, offset: u64) needs { look.Me
     if m.block is .Blank { l.y += 10.0; return }
     if list {
         let marker = if m.block is .Ordered { t[m.marker_start.to_u64()..m.marker_end.to_u64()].trim() } else { "•" }
-        let task: Option<bool> = match m.block { .Task { done } => .Some(done), _ => .None }
+        let task: Option<bool> = match m.block { .Task { done, .. } => .Some(done), _ => .None }
         l.runs.push(Run { box: ui.Rect.new(l.x - 21.0, l.y, 20.0, l.h), text: move marker, size, face: look.SERIF, flags: 0, task, source: offset + m.marker_start.to_u64() })
     }
     for g in m.spans {
@@ -99,7 +99,7 @@ fn Layout.line(mut l: Layout, t: str, m: mark.Line, offset: u64) needs { look.Me
         let bold = (g.flags & mark.BOLD) != 0 || m.block is .Heading { .. }
         let face = if code { look.MONO } else if bold { look.SERIF_BOLD } else if (g.flags & mark.ITALIC) != 0 { look.SERIF_ITALIC } else { look.SERIF }
         let target = m.targets.get(g.target.to_u64()) ?? ""
-        let done = m.block is .Task { done: true }
+        let done = m.block is .Task { done: true, .. }
         let flags = if done { g.flags | mark.STRIKE } else { g.flags }
         l.span(t[g.start.to_u64()..g.end.to_u64()], if code { size * 0.9 } else { size }, face, flags, target, done, offset)
     }

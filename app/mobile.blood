@@ -272,7 +272,7 @@ fn rest_of(x: f32, v: f32) -> f32 { x + v * 0.25 }
 /// Give way less and less, never more than `most`.
 fn rubber(x: f32, most: f32) -> f32 { (1.0 - 1.0 / (x * 0.55 / most + 1.0)) * most }
 
-pub fn touch(mut s: State, id: u32, kind: u32, x: f32, y: f32, time_ms: f64) -> bool {
+pub fn touch(mut s: State, id: u32, kind: u32, x: f32, y: f32, time_ms: f64) -> bool needs { ui.WindowHost } {
     if !s.phone() { return false }
     if s.viewer is .Some { return s.touch_viewer(id, kind, x, y, time_ms) }
     if kind == 1 { return s.press(id, x, y, time_ms) }
@@ -308,7 +308,7 @@ pub fn touch(mut s: State, id: u32, kind: u32, x: f32, y: f32, time_ms: f64) -> 
 }
 
 /// What a finger that stays put opens, if anything.
-fn State.held_down(mut s: State, x: f32, y: f32) -> bool {
+fn State.held_down(mut s: State, x: f32, y: f32) -> bool needs { ui.WindowHost } {
     match s.place() {
         "quarters" => s.quarters.hold(x, y)
         "notes" | "people" => {
@@ -316,7 +316,14 @@ fn State.held_down(mut s: State, x: f32, y: f32) -> bool {
             s.menu = .Some(Menu { of: .Note(path), at: look.Spot { x, y } })
             true
         }
-        _ => false
+        _ => {
+            let .Some(i) = s.current() else { return false }
+            if s.notes[i].board is .Some { return false }
+            let left = s.notes[i].e.left
+            let line = provide { look.Metrics.Host(s.host) } { s.notes[i].e.box_at(x - left, y) }
+            if line is .Some(l) { s.menu = .Some(Menu { of: .Box(l), at: look.Spot { x, y } }) }
+            line is .Some
+        }
     }
 }
 

@@ -13,7 +13,7 @@ fn phone_rig(move s: State) -> Phone {
     Phone { r: move r }
 }
 
-fn Phone.finger(mut f: Phone, kind: u32, x: f32, y: f32, after: f64) -> bool { f.now += after; touch(mut f.r.s, 1, kind, x, y, f.now) }
+fn Phone.finger(mut f: Phone, kind: u32, x: f32, y: f32, after: f64) -> bool needs { ui.WindowHost } { f.now += after; touch(mut f.r.s, 1, kind, x, y, f.now) }
 
 /// Where something is on the screen right now.
 fn Phone.spot(mut f: Phone, id: ui.Id) -> ui.Rect {

@@ -73,6 +73,8 @@ pub enum Msg {
     Cancel
     Hover(Option<u64>, Option<edit.Pos>)
     Middle { x: f32, y: f32 }
+    /// A right click, at this spot in the window.
+    Right { x: f32, y: f32, at: look.Spot }
     Gallery(u64, edit.GalleryCommand)
     /// `dx` moves a wide diagram under `y` sideways.
     Wheel { dy: f32, dx: f32 = 0.0, y: f32 = 0.0 }
@@ -85,6 +87,8 @@ pub enum Msg {
 
 pub enum Action {
     Copy(str)
+    /// A whole line with its ending. Pasted again it goes to `insert_lines`.
+    CopyLine(str)
     /// The app reads the clipboard and calls `insert`.
     Paste
     OpenLink { target: str, new_tab: bool }
@@ -92,6 +96,8 @@ pub enum Action {
     OpenTag(str)
     /// A picture was clicked, to be seen large.
     OpenPicture(str)
+    /// A checkbox asks what it should say.
+    ChooseBox { line: u64, at: look.Spot }
     /// The title was clicked, to give the note another name.
     Title
     Changed
@@ -485,16 +491,6 @@ fn State.wrap(mut s: edit.State, m: str) {
     s.doc.seal()
 }
 
-/// Swap `[ ]` and `[x]` on a line.
-pub fn State.toggle_task(mut s: edit.State, line: u64) {
-    let _ = mark.line(s.doc.lines[line].text, s.doc.lines[line].state, mut s.doc.scratch)
-    let .Task { done } = s.doc.scratch.block else { return }
-    let at = s.doc.lines[line].text.find("[") catch { NotFound {} => return }
-    s.doc.seal()
-    let _ = s.doc.replace(edit.Pos { line, col: at + 1 }, edit.Pos { line, col: at + 2 }, if done { " " } else { "x" }, s.caret)
-    s.doc.seal()
-}
-
 /// What a new line after this one starts with, such as the next bullet or number.
 fn State.continuation(mut s: edit.State, line: u64) -> str {
     let _ = mark.line(s.doc.lines[line].text, s.doc.lines[line].state, mut s.doc.scratch)
@@ -643,6 +639,11 @@ pub fn on(mut s: edit.State, move msg: edit.Msg, mut out: Vec<edit.Action>) need
         .Focus => { s.focused = true; s.blink = true; s.suggesting = check; s.settle(s.width, s.height); return }
         .Blur => { s.focused = false; s.composing = ""; moved = false }
         .Hover(g, link) => { s.suggesting = check; s.hovered = g; s.pointed = link; return }
+        .Right { x, y, at } => {
+            s.suggesting = check
+            if s.box_at(x, y) is .Some(line) { out.push(.ChooseBox { line, at }) }
+            return
+        }
         .Middle { x, y } => {
             s.suggesting = check
             if s.link_under(x, y) is .Some(p) && s.link_at(p) is .Some(hit) {
@@ -820,6 +821,7 @@ fn State.press(mut s: edit.State, key: ui.KeyIn, m: ui.Mods, mut out: Vec<edit.A
         }
         .Space => { s.insert(" "); s.doc.seal() }
         .Char { ch } => {
+            if swapped(ch, m) { return s.press(key, ui.Mods { cmd: true, shift: m.shift }, mut out) }
             if m.ctrl && !m.cmd {
                 if ch == 'a' { return s.press(.Left, ui.Mods { cmd: true, shift: m.shift }, mut out) }
                 if ch == 'e' { return s.press(.Right, ui.Mods { cmd: true, shift: m.shift }, mut out) }
@@ -828,20 +830,29 @@ fn State.press(mut s: edit.State, key: ui.KeyIn, m: ui.Mods, mut out: Vec<edit.A
             if !m.cmd { return false }
             if ch == 'a' { s.anchor = edit.Pos {}; s.caret = s.doc.end(); return false }
             else if ch == 'c' || ch == 'x' {
-                if a == b { return false }
+                if a == b {
+                    out.push(.CopyLine(s.line_text()))
+                    if ch == 'c' { return false }
+                    s.remove_lines()
+                    return true
+                }
                 out.push(.Copy(s.doc.slice(a, b)))
                 if ch == 'c' { return false }
                 s.insert("")
                 s.doc.seal()
             } else if ch == 'v' { out.push(.Paste); return false }
-            else if ch == 'z' {
-                if s.doc.travel(!m.shift) is .Some(p) {
+            else if ch == 'z' || ch == 'y' {
+                if s.doc.travel(ch == 'z' && !m.shift) is .Some(p) {
                     s.caret = s.doc.clamp(p)
                     s.anchor = s.caret
                 } else { return false }
             }
             else if ch == 'b' { s.wrap("**") }
             else if ch == 'i' { s.wrap("*") }
+            else if ch == '/' { s.wrap("%%") }
+            else if ch == 'l' { s.check() }
+            else if ch == 'k' && m.shift { s.remove_lines() }
+            else if ch == 'k' { s.link_selection() }
             else { return false }
         }
         _ => return false
@@ -852,10 +863,20 @@ fn State.press(mut s: edit.State, key: ui.KeyIn, m: ui.Mods, mut out: Vec<edit.A
 /// Shortcuts the editor claims while focused. Everything else goes to the app.
 pub fn claims(key: ui.KeyIn, m: ui.Mods) -> bool {
     match key {
-        .Char { ch } => if m.cmd { !m.opt && !m.ctrl && (ch == 'z' || (!m.shift && (ch == 'a' || ch == 'c' || ch == 'x' || ch == 'v' || ch == 'b' || ch == 'i'))) } else { m.ctrl && !m.shift && (ch == 'a' || ch == 'e') }
+        .Char { ch } => if m.opt { false } else if m.cmd {
+            !m.ctrl && any_of(if m.shift { "zvk" } else { "acxvbizylk/" }, ch)
+        } else { swapped(ch, m) || (m.ctrl && !m.shift && (ch == 'a' || ch == 'e')) }
         .Escape | .F { .. } | .Hotkey { .. } | .Insert => false
         .Tab => !m.ctrl && !m.cmd
         .Left | .Right => !(m.cmd && m.opt)
         _ => true
     }
+}
+
+/// Ctrl works like Cmd for these, as on his other machines.
+fn swapped(ch: u32, m: ui.Mods) -> bool { m.ctrl && !m.cmd && !m.opt && (ch == 'x' || ch == 'c' || ch == 'v' || ch == 'z') }
+
+fn any_of(letters: str, ch: u32) -> bool {
+    for i in 0..letters.len() { if letters.byte(i).to_u32() == ch { return true } }
+    false
 }

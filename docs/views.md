@@ -50,6 +50,17 @@ Ctrl works in place of Cmd for these. Cmd+F finds in the open note, Cmd+Shift+A 
 anywhere, Cmd+; adds a property, Cmd+E shows the page on the website, Cmd+Option+Left and Right
 step through daily notes. Everything else is in `app/features.blood`.
 
+While writing: Cmd+X and Cmd+C without a selection take the whole line, which pastes above the line
+the caret is on. Cmd+Shift+K deletes lines, Option+Up and Down move them (with Shift, copy them),
+Cmd+L makes or ticks a checkbox, Cmd+K makes a link, Cmd+/ hides text in a comment. They live in
+`lib/edit/whole.blood` and `press`.
+
+## Checkboxes
+
+The letter between the brackets says what a box is, as in the Minimal theme: `[/]` half done, `[-]`
+cancelled, `[>]` moved, `[<]` scheduled, `[!]` important, `[?]` question, `[*]` star and more. The list
+is in `lib/edit/box.blood`. A right click or a long press on a box offers the common ones.
+
 ## Phone
 
 Below 680 pt with a touch screen the app has its own layout: a header, a drawer, a round button at the

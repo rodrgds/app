@@ -3,6 +3,7 @@ namespace app
 shareable extern service PageHost {
     fn choose(key: [u8], site: bool, paste: bool) = "rgo_choose"
     fn inset(n: u32) -> f32 = "rgo_inset"
+    fn session(text: [u8]) = "rgo_session"
     fn draft(body: [u8]) = "rgo_draft"
     fn preview(active: bool, x: f32, y: f32, w: f32, h: f32) = "rgo_preview"
     fn wall() -> i64 = "rgo_wall"

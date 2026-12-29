@@ -1,0 +1,88 @@
+/// Checkboxes, and the other things a letter between the brackets can say, as the Minimal theme has them.
+namespace edit
+
+pub struct Kind { pub letter: str, pub name: str, pub icon: str }
+
+/// The ones a menu offers. The others are there for who types them.
+pub fn kinds() -> [Kind; 12] {
+    [
+        Kind { letter: " ", name: "To do", icon: "square" }
+        Kind { letter: "x", name: "Done", icon: "square-check" }
+        Kind { letter: "/", name: "Half done", icon: "square-slash" }
+        Kind { letter: "-", name: "Cancelled", icon: "square-minus" }
+        Kind { letter: ">", name: "Moved", icon: "corner-up-right" }
+        Kind { letter: "<", name: "Scheduled", icon: "calendar-clock" }
+        Kind { letter: "!", name: "Important", icon: "triangle-alert" }
+        Kind { letter: "?", name: "Question", icon: "circle-question-mark" }
+        Kind { letter: "*", name: "Star", icon: "star" }
+        Kind { letter: "I", name: "Idea", icon: "lightbulb" }
+        Kind { letter: "i", name: "Info", icon: "info" }
+        Kind { letter: "b", name: "Bookmark", icon: "bookmark" }
+    ]
+}
+
+/// What stands in the place of the box.
+fn box_icon(kind: u8, p: look.Palette) -> Option<(str, ui.Color)> {
+    let (name, color) = if kind == '>' { ("corner-up-right", p.muted) }
+        else if kind == '<' { ("calendar-clock", p.muted) }
+        else if kind == '!' { ("triangle-alert", p.accent) }
+        else if kind == '?' { ("circle-question-mark", p.yellow) }
+        else if kind == '*' { ("star", p.yellow) }
+        else if kind == '"' { ("quote", p.cyan) }
+        else if kind == 'i' { ("info", p.blue) }
+        else if kind == 'I' { ("lightbulb", p.yellow) }
+        else if kind == 'b' { ("bookmark", p.accent) }
+        else if kind == 'l' { ("map-pin", p.red) }
+        else if kind == 'S' { ("circle-dollar-sign", p.green) }
+        else if kind == 'p' { ("thumbs-up", p.green) }
+        else if kind == 'c' { ("thumbs-down", p.accent) }
+        else if kind == 'f' { ("flame", p.red) }
+        else if kind == 'k' { ("key", p.yellow) }
+        else if kind == 'w' { ("trophy", p.purple) }
+        else if kind == 'u' { ("trending-up", p.green) }
+        else if kind == 'd' { ("trending-down", p.red) }
+        else { return .None }
+    .Some((name, color))
+}
+
+const BOX: f32 = 15.0
+
+fn paint_box<M>(kind: u8, x: f32, y: f32, p: look.Palette, mut v: ui.View<M>) {
+    if kind == 'x' || kind == 'X' { fill(mut v, x, y, BOX, BOX, p.accent, 4.0); return }
+    if box_icon(kind, p) is .Some { return }
+    let _ = v.paint_rect(ui.PaintRect { at: rect(x, y, BOX, BOX), fill: ui.Color.clear(), radius: 4.0, border_w: 1.25, border_color: if kind == '/' { p.accent } else { p.faint } })
+    if kind == '/' { fill(mut v, x + 3.0, y + 3.0, 4.5, BOX - 6.0, p.accent, 1.5) }
+    else if kind == '-' { fill(mut v, x + 4.0, y + 6.75, BOX - 8.0, 1.5, p.muted, 0.75) }
+    else if kind > ' ' && kind < 127 {
+        let letter = ""
+        letter.push_char(std.text.Char(kind.to_u32()))
+        let _ = v.paint_text(letter, ui.PaintText { at: rect(x, y, BOX, BOX), color: p.muted, font: ui.Font { align: .Center, ..ui.Font.sized(10.0, ui.FACE_SEMIBOLD) } })
+    }
+}
+
+/// The line whose box is at a place in the page, measured from the column.
+pub fn State.box_at(mut s: edit.State, x: f32, y: f32) -> Option<u64> needs { look.Metrics } {
+    let line = s.hit(x, y).line
+    let top = s.line_y(line)
+    let o: view edit.Laid = s.doc.lines[line].laid
+    let lx = x - o.left
+    if o.block is .Task { .. } && lx < -2.0 && lx > -LIST_STEP - 4.0 && y >= top && y < top + o.h { .Some(line) } else { .None }
+}
+
+/// Put another letter in a line's box.
+pub fn State.set_box(mut s: edit.State, line: u64, letter: str) {
+    if line >= s.doc.lines.len() { return }
+    let _ = mark.line(s.doc.lines[line].text, s.doc.lines[line].state, mut s.doc.scratch)
+    if !(s.doc.scratch.block is .Task { .. }) { return }
+    let at = s.doc.lines[line].text.find("[") catch { NotFound {} => return }
+    s.doc.seal()
+    let _ = s.doc.replace(edit.Pos { line, col: at + 1 }, edit.Pos { line, col: at + 2 }, letter, s.caret)
+    s.doc.seal()
+}
+
+/// Tick a checkbox, or clear it.
+pub fn State.toggle_task(mut s: edit.State, line: u64) {
+    let _ = mark.line(s.doc.lines[line].text, s.doc.lines[line].state, mut s.doc.scratch)
+    let .Task { done, .. } = s.doc.scratch.block else { return }
+    s.set_box(line, if done { " " } else { "x" })
+}

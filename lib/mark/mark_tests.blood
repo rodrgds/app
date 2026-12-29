@@ -60,8 +60,10 @@ test "blocks" {
     assert block_of("#tag", .Body) == .Paragraph
     assert block_of("- a", .Body) == .Bullet
     assert block_of("12. a", .Body) == .Ordered
-    assert block_of("- [x] a", .Body) == .Task { done: true }
-    assert block_of("- [ ]", .Body) == .Task { done: false }
+    assert block_of("- [x] a", .Body) == .Task { done: true, kind: 'x' }
+    assert block_of("- [ ]", .Body) == .Task { done: false, kind: ' ' }
+    assert block_of("- [!] a", .Body) == .Task { done: false, kind: '!' }
+    assert block_of("- [-] a", .Body) == .Task { done: true, kind: '-' }
     assert block_of("---", .Body) == .Rule
     assert block_of("---", .Start) == .FrontmatterRule
     assert block_of("![[a.png]]", .Body) == .Embed
