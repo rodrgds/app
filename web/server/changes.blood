@@ -1,13 +1,14 @@
 namespace server
 
 // The cursor hashes a sorted listing. Retain a short trail of path changes,
-// never note bodies. A client older than the trail requests a fresh bundle.
+// plus one gzip bundle for the latest cursor. A client older than the trail requests a fresh bundle.
 const MAX_DELTA: u64 = 64
 struct Batch { from: str, paths: Vec<str> }
 struct History {
     latest: str = ""
     stamps: Map<str, str>
     trail: Vec<Batch> = []
+    compressed: Vec<u8> = []
 }
 
 fn snapshot(index: vault.Index) -> Map<str, str> {
@@ -41,6 +42,7 @@ fn History.record(mut h: History, index: vault.Index) {
         if paths.contains("") { h.trail.clear() }
         else { h.trail.push(Batch { from: h.latest.clone(), paths: move paths }) }
     }
+    h.compressed.clear()
     h.latest = move stamp
     h.stamps = move current
 }

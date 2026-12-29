@@ -50,7 +50,14 @@ async function api() {
   assert.equal(raw.headers.get("content-encoding"),null);
   assert.notEqual(raw.headers.get("etag"),tag);
   await raw.arrayBuffer();
+  assert.equal(response.headers.get("content-encoding"),"gzip");
   const rows=await response.json();
+  const repeat=await post("bundle");
+  assert.equal(repeat.headers.get("X-Cursor"),response.headers.get("X-Cursor"));
+  assert.deepEqual(await repeat.json(),rows);
+  const identity=await post("bundle","",{...headers,"Accept-Encoding":"gzip;q=0"});
+  assert.equal(identity.headers.get("content-encoding"),null);
+  assert.deepEqual(await identity.json(),rows);
   assert.ok(rows.every(r=>!r.path.startsWith(".") && !r.path.includes("/.") && !r.path.includes("escape")));
   assert.ok(rows.some(r=>r.path==="notes/Test.md" && r.text===contents()));
   for (const name of ["../out.md","/out.md","a/../../out.md",".git/a.md","notes/.obsidian/a.md",".trash/a.md","escape/out.md"]) {
@@ -76,6 +83,9 @@ async function api() {
   assert.equal(write.status,200);
   const next=await write.text();
   assert.equal(write.headers.get("X-Prev-Cursor"),created);
+  const updated=await post("bundle");
+  assert.equal(updated.headers.get("X-Cursor"),write.headers.get("X-Cursor"));
+  assert.ok((await updated.json()).some(r=>r.path==="notes/Other.md" && r.text==="Second"));
   for (const op of ["write","trash","rename"]) {
     const target=op==="rename"?"notes/New.md":"";
     assert.equal((await change(op,"notes/Other.md","No",version,target)).status,409);
@@ -217,7 +227,10 @@ async function sync(br) {
       window.fetch=async (url,args)=>{
         const route=url.split("/").pop();
         calls.push(route);
-        if (route==="changes") args.signal?.addEventListener("abort",()=>aborted++);
+        if (route==="changes") {
+          args.signal?.addEventListener("abort",()=>aborted++);
+          if (window.hideNext) { window.hideNext=false; queueMicrotask(()=>hide(true)); }
+        }
         const r=await real(url,args);
         if (route===window.hold) {
           window.hold=null;
@@ -293,7 +306,10 @@ async function sync(br) {
   fs.writeFileSync(path.join(vault,path2),"While hidden");
   await sees(q,path2,"While hidden");
   assert.equal(await count(p,"changes"),hidden);
-  assert.ok(await p.evaluate(()=>aborted>0));
+  // A local write can finish the previous poll before the page hides.
+  // Hide during a known outstanding request to test abort deterministically.
+  await p.evaluate(()=>{window.aborted=0;window.hideNext=true;hide(false);});
+  await until(()=>p.evaluate(()=>aborted===1 && document.hidden));
   await p.evaluate(()=>hide(false));
   await sees(p,path2,"While hidden");
   await p.evaluate(()=>bridge.enqueue(3,"v/notes/Sync.md","v/notes/Moved.md"));

@@ -26,7 +26,7 @@ fn allowed(path: str) -> bool {
 
 fn file_stamp(e: vault.Entry) -> str { "${e.inode}:${e.modified_ns}:${e.changed_ns}:${e.size}" }
 
-/// Hash the metadata seen by this request, without keeping any server-side index.
+/// Hash the visible metadata in listing order.
 fn cursor(index: vault.Index) -> str {
     let buf = std.bytes.Bytes.new()
     for e in index.entries {
@@ -39,9 +39,17 @@ fn cursor(index: vault.Index) -> str {
     std.enc.hex_32(std.hash.blake3(buf.view_of()))
 }
 
-fn bundle(root: str, paths: Vec<str>, mut h: History) -> http.Response needs { std.sys.Fs } fails { vault.Error } {
+fn zipped(move bytes: Vec<u8>, stamp: str) -> http.Response {
+    http.Response.bytes(200, move bytes).with_header("Content-Encoding", "gzip")
+        .with_header("Vary", "Accept-Encoding").with_content_type("application/json").with_header("X-Cursor", stamp)
+}
+
+fn bundle(root: str, paths: Vec<str>, mut h: History, gzip: bool) -> http.Response needs { std.sys.Fs } fails { vault.Error } {
     let index = vault.list(root)?
     h.record(index)
+    if gzip && paths.is_empty() && !h.compressed.is_empty() {
+        return zipped(h.compressed.clone(), h.latest)
+    }
     let result = "["
     for e in index.entries {
         if !(note(e.ext) || picture(e.ext)) || !allowed(e.path) { continue }
@@ -58,7 +66,13 @@ fn bundle(root: str, paths: Vec<str>, mut h: History) -> http.Response needs { s
         if result.len() > MAX_BUNDLE { return http.Response.status(413) }
     }
     result.push("]")
+    if gzip && (paths.is_empty() || result.len() > 1024) {
+        let bytes = std.compress.gzip.compress_level(result, 3u8)
+        if paths.is_empty() { h.compressed = bytes.clone() }
+        return zipped(move bytes, h.latest)
+    }
     http.Response.ok(move result).with_content_type("application/json").with_header("X-Cursor", h.latest)
+        .with_header("Vary", "Accept-Encoding")
 }
 
 @derive(std.Json)
