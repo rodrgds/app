@@ -1,0 +1,17 @@
+namespace edit
+
+test "multiline bold preserves list, quote and heading markers and toggles off" {
+    provide { look.Metrics.Fixed } {
+        let text = "## Heading\r\n- [ ] Walk\r\n  - hills\r\n\r\n> Read books"
+        let s = at(text, 4, 6)
+        s.anchor = edit.Pos {}
+        let _ = keyed(mut s, .Char { ch: 'b' }, ui.Mods { cmd: true })
+        assert s.doc.text() == "## **Heading**\r\n- [ ] **Walk**\r\n  - **hills**\r\n\r\n> **Read** books"
+        let _ = keyed(mut s, .Char { ch: 'b' }, ui.Mods { cmd: true })
+        assert s.doc.text() == text
+        let _ = keyed(mut s, .Char { ch: 'i' }, ui.Mods { cmd: true })
+        assert s.doc.lines[0].text == "## *Heading*"
+        let _ = keyed(mut s, .Char { ch: 'z' }, ui.Mods { cmd: true })
+        assert s.doc.text() == text
+    }
+}

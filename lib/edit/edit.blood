@@ -434,7 +434,7 @@ pub fn State.reload(mut s: edit.State, text: str) {
 
 fn State.wrap(mut s: edit.State, m: str) {
     let (a, b) = s.selection()
-    if a.line != b.line { return }
+    if a.line != b.line { s.wrap_lines(m); return }
     if a == b {
         let (x, y) = s.doc.word_at(a)
         a = x

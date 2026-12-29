@@ -1,0 +1,40 @@
+namespace edit
+
+@derive(Copy)
+struct Portion { line: u64, from: u64, to: u64, wrapped: bool }
+
+/// Each selected line is a separate Markdown run. Keep structural prefixes,
+/// block IDs and whitespace in place, even on a partially selected line.
+fn State.wrap_lines(mut s: edit.State, marker: str) {
+    let (a, b) = s.selection()
+    let reverse = s.caret < s.anchor
+    let parts: Vec<edit.Portion> = []
+    let remove = true
+    for i in std.num.max(a.line, s.body)..=b.line {
+        let t: view str = s.doc.lines[i].text
+        let _ = mark.line(t, s.doc.lines[i].state, mut s.doc.scratch)
+        let from = s.doc.scratch.marker_end.to_u64()
+        if i == a.line { from = std.num.max(from, a.col) }
+        let to = mark.block_id(t, 0, t.len())
+        if i == b.line { to = std.num.min(to, b.col) }
+        while from < to && std.text.is_ascii_space(t.byte(from)) { from += 1 }
+        while to > from && std.text.is_ascii_space(t.byte(to - 1)) { to -= 1 }
+        if from >= to { continue }
+        let wrapped = to - from >= 2 * marker.len() && t[from..to].starts_with(marker) && t[from..to].ends_with(marker)
+        if !wrapped { remove = false }
+        parts.push(edit.Portion { line: i, from, to, wrapped })
+    }
+    s.doc.seal()
+    for part in parts {
+        if part.wrapped && !remove { continue }
+        let i = part.line
+        let inner: view str = s.doc.lines[i].text[part.from..part.to]
+        let k = marker.len()
+        let text = if remove { inner[k..inner.len() - k].clone() } else { "$marker$inner$marker" }
+        let _ = s.doc.replace(edit.Pos { line: i, col: part.from }, edit.Pos { line: i, col: part.to }, text, s.caret)
+        if i == b.line { b.col = if remove { b.col - 2 * k } else { b.col + 2 * k } }
+    }
+    s.anchor = if reverse { b } else { a }
+    s.caret = if reverse { a } else { b }
+    s.doc.seal()
+}
