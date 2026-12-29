@@ -1,0 +1,94 @@
+/// Finding text inside the open note.
+namespace edit
+
+@derive(Copy)
+struct Hit { line: u64, from: u64, to: u64 }
+
+pub struct Seek {
+    query: str = ""
+    hits: Vec<edit.Hit> = []
+    at: u64 = 0
+    /// The text the hits were found in.
+    rev: u64 = 0
+}
+
+/// Look for text and select the first match from the caret on.
+pub fn State.seek(mut s: edit.State, query: str) needs { look.Metrics } {
+    let (from, _) = s.selection()
+    s.seeking = .Some(edit.Seek { query: std.text.lower(query) })
+    s.find_hits()
+    let .Some(k) = std.mem.replace(mut s.seeking, .None) else { return }
+    k.at = 0
+    while k.at < k.hits.len() && (k.hits[k.at].line < from.line || (k.hits[k.at].line == from.line && k.hits[k.at].from < from.col)) { k.at += 1 }
+    if k.at == k.hits.len() { k.at = 0 }
+    s.seeking = .Some(move k)
+    s.to_hit()
+}
+
+pub fn State.seek_next(mut s: edit.State, back: bool) needs { look.Metrics } {
+    let .Some(k) = std.mem.replace(mut s.seeking, .None) else { return }
+    let n = k.hits.len()
+    if n > 0 { k.at = (k.at + (if back { n - 1 } else { 1 })) % n }
+    s.seeking = .Some(move k)
+    s.to_hit()
+}
+
+pub fn State.stop_seeking(mut s: edit.State) { s.seeking = .None }
+
+/// The selection, if it is within one line.
+pub fn State.selected_word(s: edit.State) -> str {
+    let (a, b) = s.selection()
+    if a.line == b.line { s.doc.lines[a.line].text[a.col..b.col].clone() } else { "" }
+}
+
+/// Which match is selected, from 1, and how many there are.
+pub fn State.seek_count(s: edit.State) -> (u64, u64) {
+    let .Some(k) = s.seeking else { return (0, 0) }
+    (if k.hits.is_empty() { 0 } else { k.at + 1 }, k.hits.len())
+}
+
+fn State.to_hit(mut s: edit.State) needs { look.Metrics } {
+    let .Some(k) = s.seeking else { return }
+    if k.at >= k.hits.len() { return }
+    let h = k.hits[k.at]
+    s.anchor = edit.Pos { line: h.line, col: h.from }
+    s.caret = edit.Pos { line: h.line, col: h.to }
+    s.goal = .None
+    s.doc.seal()
+    s.reveal()
+}
+
+/// Find the matches again if the text changed.
+fn State.find_hits(mut s: edit.State) {
+    let .Some(k) = std.mem.replace(mut s.seeking, .None) else { return }
+    if k.rev != s.doc.rev + 1 {
+        k.rev = s.doc.rev + 1
+        k.hits.clear()
+        if !k.query.is_empty() {
+            for i in s.body..s.doc.lines.len() {
+                let low = std.text.lower(s.doc.lines[i].text)
+                // A few letters change length in lowercase; such a line is searched as it is.
+                if low.len() != s.doc.lines[i].text.len() { low = s.doc.lines[i].text.clone() }
+                let from: u64 = 0
+                while from < low.len() {
+                    let at = low[from..].find(k.query) ?? break
+                    k.hits.push(edit.Hit { line: i, from: from + at, to: from + at + k.query.len() })
+                    from += at + k.query.len()
+                }
+            }
+        }
+        k.at = std.num.min(k.at, k.hits.len().saturating_sub(1))
+    }
+    s.seeking = .Some(move k)
+}
+
+/// The first match on a line or after it.
+fn Seek.first_on(k: edit.Seek, line: u64) -> u64 {
+    let lo: u64 = 0
+    let hi = k.hits.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if k.hits[mid].line < line { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}

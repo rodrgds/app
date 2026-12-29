@@ -1,0 +1,91 @@
+/// Small things reachable from any page: find in the note, a new task, a first property, the days
+/// around a daily note.
+namespace app
+
+pub enum SeekMsg { Typed(ui.FieldChange), Next(bool), Close }
+
+const SEEK_W: f32 = 340.0
+
+fn State.start_seek(mut s: State) {
+    let field = ui.TextField {}
+    // What is selected is most likely what one looks for.
+    if s.current() is .Some(i) { field.set(s.notes[i].e.selected_word()) }
+    field.select_all()
+    s.seek = .Some(move field)
+}
+
+fn State.on_seek(mut s: State, move m: SeekMsg) needs { ui.WindowHost } {
+    let .Some(i) = s.current() else { s.seek = .None; return }
+    provide { look.Metrics.Host(s.host) } {
+        match move m {
+            .Typed(change) => {
+                let .Some(f) = std.mem.replace(mut s.seek, .None) else { return }
+                let _ = f.apply_change(change)
+                s.notes[i].e.seek(f.value)
+                s.seek = .Some(move f)
+            }
+            .Next(back) => s.notes[i].e.seek_next(back)
+            .Close => s.stop_seek()
+        }
+    }
+}
+
+fn State.stop_seek(mut s: State) {
+    s.seek = .None
+    for i in 0..s.notes.len() { s.notes[i].e.stop_seeking() }
+}
+
+/// The find bar in the corner of a note `width` wide.
+fn seek_bar(f: ui.TextField, e: edit.State, width: f32, p: look.Palette, mut v: ui.View<Msg>) {
+    let w = std.num.min(SEEK_W, width - 24.0)
+    v.col("seek", ui.Box { w: .Fixed(width - 14.0), h: .Fixed(50.0), pad: ui.Insets { left: width - 14.0 - w, top: 8.0 } }) { mut v =>
+        let st = v.style(ui.Style { bg: .Some(p.raised), border: .Some(p.active), border_w: 1.0, radius: 9.0, shadow_blur: 14.0, shadow_dy: 3.0, shadow_alpha: if p.dark { 0.3 } else { 0.1 } })
+        v.row("bar", ui.Box { h: .Fixed(42.0), gap: 2.0, align: .Center, pad: ui.Insets { left: 6.0, right: 7.0 }, style: st }) { mut v =>
+            let ink = v.style(ui.Style { bg: .Some(p.raised), caret_ink: .Some(p.accent), color: .Some(if f.value.is_empty() { p.muted } else { p.text }), font: ui.Font.sized(look.UI_PT, ui.FACE_REGULAR) })
+            v.text_field("query", "Find in note", f, ui.FieldSpec { h: .Fixed(28.0), style: ink }) { move change => Msg.Seek(.Typed(move change)) }
+            v.on_key(.Enter, ui.Mods {}, .Seek(.Next(false)))
+            v.on_key(.Enter, ui.Mods { shift: true }, .Seek(.Next(true)))
+            v.on_key(.Escape, ui.Mods {}, .Seek(.Close))
+            let (at, all) = e.seek_count()
+            if !f.value.is_empty() { look.shortcut(mut v, "count", p, if all == 0 { "None" } else { "$at of $all" }) }
+            v.rect("space", ui.Box { w: .Fixed(4.0), h: .Fixed(1.0) })
+            v.decorative()
+            look.icon_button(mut v, "back", p, "chevron-up", "Previous match", .Seek(.Next(true)))
+            look.icon_button(mut v, "next", p, "chevron-down", "Next match", .Seek(.Next(false)))
+            look.icon_button(mut v, "close", p, "x", "Close", .Seek(.Close))
+        }
+    }
+}
+
+fn capture_root() -> ui.Id { ui.key("window") }
+
+/// Whether the window for a new task is open over the page.
+pub fn State.capturing(s: State) -> bool { if s.planner is .Some(pl) { board.capturing(pl.board, capture_root()) } else { false } }
+
+/// Open the daily note before or after this one. Only days that have one count.
+fn State.step_day(mut s: State, forward: bool) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
+    let from = s.today()
+    if s.current() is .Some(i) && s.notes[i].path.starts_with("daily/") { from = name_of(s.notes[i].path) }
+    let best = ""
+    for e in s.index.entries {
+        if e.folder != "daily" || (try std.time.parse_date(e.name)) is .Err(_) { continue }
+        if if forward { e.name > from && (best.is_empty() || e.name < best) } else { e.name < from && e.name > best } { best = e.name.clone() }
+    }
+    if best.is_empty() { s.notice = if forward { "There is no later daily note" } else { "There is no earlier daily note" }; return }
+    s.show(.Note("daily/$best.md"), false)
+}
+
+/// Start typing the name of a new property of this note.
+fn State.add_property(mut s: State, mut cmds: ui.Cmds<Msg>)
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, ui.WindowHost, Chooser } {
+    let .Some(i) = s.current() else { return }
+    if s.notes[i].board is .Some || site.kind(s.notes[i].path) is .Some { return }
+    s.notes[i].naming_property = true
+    s.notes[i].head_rev = .None
+    s.notes[i].e.rewind()
+    s.fit()
+    let id = s.page_id().child("note").child("head").child("fields").child("properties").child("fields").child("add").child("input")
+    s.refocus = false
+    s.notes[i].e.focused = false
+    s.on_form(i, .Begin("", id, .Add), mut cmds)
+}

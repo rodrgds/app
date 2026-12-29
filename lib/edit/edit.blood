@@ -43,6 +43,7 @@ pub struct State {
     top: u64 = 0
     off: f32 = 0.0
     goal: Option<f32> = .None
+    seeking: Option<edit.Seek> = .None
     drag: edit.Drag = .None
     ats: Vec<u64> = []
     xs: Vec<f32> = []
@@ -149,6 +150,7 @@ pub fn State.settle(mut s: edit.State, width: f32, height: f32) needs { look.Met
     s.width = width
     s.height = height
     s.hide_front()
+    s.find_hits()
     if !s.title.is_empty() && (s.title_w != width || s.title_of != s.title) {
         let was = head_h(s)
         s.title_rows = look.wrap(s.title, s.text_pt * 2.0, look.SERIF, width, 4)

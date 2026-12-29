@@ -21,6 +21,9 @@ pub enum Msg {
     /// Open the previewed page on the live site.
     OpenLive
     OpenPath(str)
+    Seek(SeekMsg)
+    AddTask
+    AddProperty
     /// A link from the site's edit buttons.
     Link(str)
     StepPicture(i64)
@@ -63,6 +66,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
         if s.phone() { phone(s, p, mut v) } else { page(s, p, mut v) }
         find.draw(s.find, p, mut v) { move m => Msg.Find(move m) }
         if s.naming is .Some(n) && !n.here { rename_window(n, p, mut v) }
+        if s.capturing() && s.planner is .Some(pl) { board.draw_capture(pl.board, p, mut v) { move m => Msg.Board(move m) } }
         if s.viewer is .Some(o) { viewer(o, mut v) }
     }
     for c in commands() {
@@ -97,6 +101,7 @@ fn body(s: State, page: Page, p: look.Palette, mut v: ui.View<Msg>) {
                     edit.draw(s.notes[i].e, p, mut v) { move m => Msg.Edit(move m) }
                     head(s, s.notes[i], p, mut v)
                     if s.naming is .Some(n) && n.here && s.notes[i].e.title_box() is .Some(r) { title_field(n, r, p, mut v) }
+                    if s.seek is .Some(f) { seek_bar(f, s.notes[i].e, s.page_width(), p, mut v) }
                 }
             }
         }
@@ -145,11 +150,17 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
     // Doing something else keeps the name typed so far.
     if s.naming is .Some(n) && n.here && (msg is .Edit(.Down { .. }) || msg is .PickTab(_) || msg is .Side(_) || msg is .Run(_)) { handle(mut s, .Rename, mut cmds) }
     let naming = s.naming is .Some
+    let seeking = s.seek is .Some
+    let capturing = s.capturing()
     let covered = s.cover()
     handle(mut s, move msg, mut cmds)
     s.meet_sheet()
+    if s.seek is .Some && !seeking { cmds.focus(s.page_id().child("note").child("seek").child("bar").child("query")); s.refocus = false }
+    if s.capturing() { s.refocus = false }
+    // Another field has the keyboard, so the note shows no caret.
+    if (s.seek is .Some && !seeking) || (s.capturing() && !capturing) || (s.naming is .Some && !naming) { if s.current() is .Some(i) { s.notes[i].e.focused = false } }
     if s.naming is .Some(n) {
-        if !naming && n.here { cmds.focus(ui.key("window").child("root").child("main").child("note").child("title").child("name")) }
+        if !naming && n.here { cmds.focus(s.page_id().child("note").child("title").child("name")) }
         else if !naming { cmds.focus(ui.key("window").child("rename").child("frame").child("card").child("body").child("name")) }
     } else if s.finding() {
         if !searching { cmds.focus(find.field_id(ui.key("window"))) }
@@ -158,9 +169,9 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
         // Opening a note to read it doesn't bring up the keyboard.
         s.refocus = false
         if !(covered is .None) && s.cover() is .None { cmds.focus(ui.NO_KEY) }
-    } else if s.refocus || searching || naming {
+    } else if s.refocus || searching || naming || (seeking && s.seek is .None) || (capturing && !s.capturing()) {
         s.refocus = false
-        let main = ui.key("window").child("root").child("main")
+        let main = s.page_id()
         if s.current() is .Some(i) { cmds.focus(if s.notes[i].board is .Some { main.child("canvas") } else { main.child("note").child("editor") }) }
     }
     s.hand.write = false
@@ -236,7 +247,7 @@ fn handle(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
                 match a {
                     .OpenNote { path, line, new_tab } => s.show_line(path, line, new_tab)
                     .Create(name) => s.open_or_create("notes/${name.trim()}.md")
-                    .Run(i) => run(mut s, commands()[i].cmd)
+                    .Run(i) => handle(mut s, .Run(commands()[i].cmd), mut cmds)
                     .Accept(text) => {
                         let .Some(i) = s.current() else { continue }
                         s.notes[i].e.accept(s.completing, text)
@@ -250,12 +261,22 @@ fn handle(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
         }
         .WidenPreview => s.widen_preview()
         .OpenLive => if s.preview is .Some(pv) && pv.at != "" { browse(mut s, "${site.SITE_URL}${pv.at}") }
+        .Seek(m) => s.on_seek(move m)
+        .AddTask => {
+            if s.planner is .None { s.load_tasks() }
+            handle(mut s, .Board(board.capture(capture_root())), mut cmds)
+        }
+        .AddProperty => s.add_property(mut cmds)
         .OpenPath(path) => s.show(page_for(path), false)
         .Link(url) => s.open_link(url, mut cmds)
         .StepPicture(by) => s.step_picture(by)
         .CloseViewer => { s.close_viewer(); s.refocus = true }
         .Settle => if std.mem.replace(mut s.hand.due, .None) is .Some(m) { s.refocus = false; handle(mut s, m.clone(), mut cmds) }
-        .Run(cmd) => run(mut s, cmd)
+        .Run(cmd) => match cmd {
+            .AddTask => handle(mut s, .AddTask, mut cmds)
+            .AddProperty => handle(mut s, .AddProperty, mut cmds)
+            _ => run(mut s, cmd)
+        }
         .PickTab(i) => s.pick_tab(i)
         .CloseTab(i) => s.close_tab(i)
         .Autosave(n) => if n == s.edits { let _ = s.save_all(); s.fit() }

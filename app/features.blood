@@ -52,6 +52,11 @@ pub enum Command {
     ToggleTheme
     Preview
     Save
+    Find
+    AddTask
+    AddProperty
+    PreviousDay
+    NextDay
 }
 
 pub struct Entry { pub cmd: Command, pub name: str, pub key: ui.KeyIn, pub mods: ui.Mods }
@@ -63,6 +68,8 @@ pub fn commands() -> Vec<Entry> {
         Entry { cmd: .Switch, name: "Go to note", key: .Char { ch: 'p' }, mods: cmd }
         Entry { cmd: .Palette, name: "Run a command", key: .Char { ch: 'p' }, mods: shift }
         Entry { cmd: .Search, name: "Search everywhere", key: .Char { ch: 'f' }, mods: shift }
+        Entry { cmd: .Find, name: "Find in this note", key: .Char { ch: 'f' }, mods: cmd }
+        Entry { cmd: .AddTask, name: "Add a task", key: .Char { ch: 'a' }, mods: shift }
         Entry { cmd: .Tasks, name: "Open tasks", key: .Char { ch: 't' }, mods: shift }
         Entry { cmd: .Today, name: "Open today's note", key: .Char { ch: 'd' }, mods: cmd }
         Entry { cmd: .NewNote, name: "New note", key: .Char { ch: 'n' }, mods: cmd }
@@ -75,6 +82,9 @@ pub fn commands() -> Vec<Entry> {
         Entry { cmd: .ToggleSidebar, name: "Toggle sidebar", key: .Char { ch: 'e' }, mods: shift }
         Entry { cmd: .ToggleTheme, name: "Toggle light and dark", key: .Char { ch: 'l' }, mods: shift }
         Entry { cmd: .Preview, name: "Preview on the site", key: .Char { ch: 'e' }, mods: cmd }
+        Entry { cmd: .AddProperty, name: "Add a property", key: .Char { ch: ';' }, mods: cmd }
+        Entry { cmd: .PreviousDay, name: "Previous daily note", key: .Left, mods: ui.Mods { cmd: true, opt: true } }
+        Entry { cmd: .NextDay, name: "Next daily note", key: .Right, mods: ui.Mods { cmd: true, opt: true } }
         Entry { cmd: .Save, name: "Save", key: .Char { ch: 's' }, mods: cmd }
     ]
 }
@@ -106,6 +116,11 @@ pub fn run(mut s: State, cmd: Command) needs { std.sys.Fs, std.sys.Clock, ui.Win
         .ToggleTheme => s.dark = !s.dark
         .Preview => s.toggle_preview()
         .Save => { let _ = s.save_all() }
+        .Find => if s.current() is .Some(i) && s.notes[i].board is .None { s.start_seek() } else { run(mut s, .Search) }
+        .PreviousDay => s.step_day(false)
+        .NextDay => s.step_day(true)
+        // These need more than the state: the shell does them.
+        .AddTask | .AddProperty => {}
     }
 }
 
@@ -115,7 +130,9 @@ pub fn ctrl_too(e: Entry) -> bool { e.mods.shift || e.cmd is .Switch }
 
 /// A shortcut as macOS writes it, like ⇧⌘P.
 fn keys(e: Entry) -> str {
-    let out = if e.mods.shift { "⇧⌘" } else { "⌘" }
+    let out = if e.mods.shift { "⇧⌘" } else if e.mods.opt { "⌥⌘" } else { "⌘" }
+    if e.key is .Left { out.push("←") }
+    if e.key is .Right { out.push("→") }
     if e.key is .Char { ch } { out.push_char(std.text.Char(if ch >= 'a' && ch <= 'z' { ch - 32 } else { ch })) }
     out
 }

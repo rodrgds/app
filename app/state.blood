@@ -96,6 +96,8 @@ pub struct State {
     pub preview: Option<Preview> = .None
     /// The note being given a new name.
     pub naming: Option<Naming> = .None
+    /// What is typed in the find bar of the note, while it is open.
+    pub seek: Option<ui.TextField> = .None
     /// The picture shown large over the page.
     pub viewer: Option<Viewer> = .None
     /// A saved note may hold tasks the Tasks page hasn't read.
@@ -330,11 +332,15 @@ pub fn State.show_line(mut s: State, path: str, line: u64, new_tab: bool) needs 
     provide { look.Metrics.Host(s.host) } { s.notes[i].e.scroll_to_line(line) }
 }
 
+/// The part of the window that shows the current page.
+pub fn State.page_id(s: State) -> ui.Id { ui.key("window").child("root").child("main") }
+
 /// The current tab changed.
 fn State.arrive(mut s: State) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
     let path = match s.tabs[s.at].page { .Note(p) => p.clone(), .View(p) => p.clone(), .Empty => "" }
     s.side.active = path.clone()
     let _ = s.stop_naming()
+    s.stop_seek()
     if s.find.mode is .Suggest { find.dismiss(mut s.find) }
     if path.starts_with("daily/") && (try std.time.parse_date(name_of(path))) is .Ok(d) {
         s.side.calendar.selected = .Some(d)

@@ -1,0 +1,20 @@
+/// Adding a task without leaving the page one is on.
+namespace board
+
+/// The message that opens the window. `root` is where `draw_capture` is drawn.
+pub fn capture(root: ui.Id) -> Msg { .Add(root.child("capture").child("page"), true, "") }
+
+pub fn capturing(s: State, root: ui.Id) -> bool { s.quick is .Some(q) && q.root == root.child("capture").child("page") }
+
+pub fn draw_capture<M: std.Clone + std.Storable>(s: State, p: look.Palette, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    v.scope("capture", |move msg: Msg| -> M { wrap(move msg) }) { mut v =>
+        v.stack("page", ui.Box.fill()) { mut v =>
+            if s.quick is .Some(q) { capture_window(mut v, s, q, p) }
+        }
+    }
+}
+
+priv fn capture_window(mut v: ui.View<Msg>, s: State, q: Quick, p: look.Palette) {
+    let width = std.num.min(560.0, v.width() - 32.0)
+    look.modal(mut v, "quick", p, 560.0, .Dismiss) { mut v => composer(mut v, s, q, width, p) }
+}

@@ -311,3 +311,20 @@ test "a long title takes the rows it needs" {
         assert s.line_y(0) == PAD_TOP + TITLE_H + 42.0
     }
 }
+
+test "finding text walks the matches, whatever their case, and follows edits" {
+    provide { look.Metrics.Fixed } {
+        let s = at("Lisbon and lisbon\nPorto\nLISBON", 1, 0)
+        s.settle(600.0, 600.0)
+        s.seek("lisbon")
+        assert s.seek_count() == (3, 3)
+        assert s.caret == edit.Pos { line: 2, col: 6 }
+        s.seek_next(false)
+        assert s.anchor == edit.Pos { line: 0, col: 0 } && s.caret.col == 6
+        s.insert("Faro")
+        s.settle(600.0, 600.0)
+        assert s.seek_count() == (1, 2)
+        s.seek("nowhere")
+        assert s.seek_count() == (0, 0)
+    }
+}

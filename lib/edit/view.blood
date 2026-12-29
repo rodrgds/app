@@ -83,13 +83,13 @@ fn State.paint_line<M>(s: edit.State, i: u64, x0: f32, below: f32, p: look.Palet
     if a != b && i >= a.line && i <= b.line {
         let from = if i == a.line { a.col } else { 0 }
         let to = if i == b.line { b.col } else { s.doc.lines[i].text.len() }
-        let c0 = o.cell(from)
-        let c1 = o.cell(to)
-        for r in c0.row..=c1.row {
-            let l = if r == c0.row { c0.x } else { 0.0 }
-            let e = if r == c1.row { c1.x } else { o.row_end(r) }
-            let more = i < b.line && r == c1.row
-            fill(mut v, x + l, y + r.to_f32() * o.row_h, std.num.max(e - l, 0.0) + (if more { 6.0 } else { 0.0 }), o.row_h, ui.Color.over_srgb(p.bg, p.accent, 0.28), 2.0)
+        o.paint_range(from, to, x, y, if i < b.line { 6.0 } else { 0.0 }, ui.Color.over_srgb(p.bg, p.accent, 0.28), mut v)
+    }
+    if s.seeking is .Some(k) {
+        let n = k.first_on(i)
+        while n < k.hits.len() && k.hits[n].line == i {
+            o.paint_range(k.hits[n].from, k.hits[n].to, x, y, 0.0, if n == k.at { ui.Color.over_srgb(p.bg, p.accent, 0.5) } else { p.highlight }, mut v)
+            n += 1
         }
     }
     // Markers.
@@ -140,6 +140,17 @@ fn State.paint_line<M>(s: edit.State, i: u64, x0: f32, below: f32, p: look.Palet
             if struck { fill(mut v, rx, ry + std.f32.round(o.row_h * 0.52), rw, 1.0, p.muted, 0.0) }
             k = j + 1
         }
+    }
+}
+
+/// A background from one byte to another over the rows between them, `more` wider at the end.
+fn Laid.paint_range<M>(o: edit.Laid, from: u64, to: u64, x: f32, y: f32, more: f32, color: ui.Color, mut v: ui.View<M>) {
+    let c0 = o.cell(from)
+    let c1 = o.cell(to)
+    for r in c0.row..=c1.row {
+        let l = if r == c0.row { c0.x } else { 0.0 }
+        let e = if r == c1.row { c1.x + more } else { o.row_end(r) }
+        fill(mut v, x + l, y + r.to_f32() * o.row_h, std.num.max(e - l, 0.0), o.row_h, color, 2.0)
     }
 }
 

@@ -145,3 +145,26 @@ test "a note is renamed in its title, and clicking elsewhere keeps the name" {
         assert vault.lookup(r.s.index, "notes/E.md") is .Some
     }
 }
+
+test "find and a new task work from the keyboard" {
+    provide { std.sys.Host, ui.WindowHost, Chooser.Nothing } {
+        let t = std.r#test.TempDir.with_prefix("rgo-app")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let r = rig(fixture(t.path())?)
+        r.s.show(.Note("notes/B.md"), false)
+        key(mut r, 'f')
+        send(mut r, .Commit { text: "OL" })
+        assert r.s.notes[0].e.seek_count() == (1, 1)
+        // Escape gives the keyboard back, with the match selected.
+        send(mut r, .Key { key: .Escape })
+        send(mut r, .Commit { text: "new" })
+        assert r.s.notes[0].e.doc.text() == "newd\n"
+        key(mut r, 'a', true)
+        assert r.s.capturing()
+        send(mut r, .Commit { text: "Buy bread tomorrow" })
+        send(mut r, .Key { key: .Enter })
+        assert !r.s.capturing()
+        let .Some(pl) = r.s.planner else { assert false; return }
+        assert pl.store.tasks.any { task => task.title == "Buy bread" }
+    }
+}

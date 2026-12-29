@@ -287,7 +287,7 @@ pub fn draw<M: std.Clone + std.Storable>(s: State, store: tasks.Store, today: st
             } else if s.detail is .Some(d) {
                 detail_modal(mut v, s, d, std.num.min(width, 628.0), p)
             }
-            if s.quick is .Some(q) && q.modal {
+            if s.quick is .Some(q) && q.modal && q.root == root {
                 look.modal(mut v, "quick", p, 560.0, .Dismiss) { mut v =>
                     composer(mut v, s, q, std.num.min(width, 560.0), p)
                 }
