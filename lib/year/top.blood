@@ -1,0 +1,5 @@
+namespace year
+
+pub fn Quarters.at_top(s: Quarters) -> bool { s.off <= 0.0 }
+
+pub fn Days.at_top(s: Days) -> bool { s.off <= 0.0 }
