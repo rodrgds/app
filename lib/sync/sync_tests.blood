@@ -1,0 +1,232 @@
+namespace sync
+
+test "disjoint phone and laptop edits converge and overlapping edits preserve a local conflict copy" {
+    provide { std.sys.Host, Fake } {
+        let t = std.r#test.TempDir.with_prefix("sync")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let c = setup(t.path())?
+        phone("a\r\nb\r\nc")?
+        let _ = run(c, .Apply)?
+        edit(c, "L\r\nb\r\nc")?
+        phone("a\r\nb\r\nR")?
+        assert run(c, .Apply)?.actions[0].kind == .Merge
+        assert vault.read(c.root, "A.md")?.text == "L\r\nb\r\nR"
+        assert assemble(c.database, decode<Meta>(Mock.inspect("a.md"))?)? == "L\r\nb\r\nR"
+        edit(c, "local")?
+        phone("phone")?
+        let report = run(c, .Apply)?
+        assert report.conflicts == 1
+        assert report.actions[0].kind == .Conflict
+        assert vault.read(c.root, "A (conflict local 1).md")?.text == "local"
+        assert vault.read(c.root, "A.md")?.text == "phone"
+    }
+}
+
+test "initial divergence preserves both even with an occupied copy name" {
+    provide { std.sys.Host, Fake } {
+        let t = std.r#test.TempDir.with_prefix("sync")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let c = setup(t.path())?
+        let _ = vault.create(c.root, "A.md", "other")?
+        let _ = vault.create(c.root, "A (conflict local 1).md", "earlier")?
+        phone("phone")?
+        assert run(c, .Apply)?.conflicts == 1
+        assert vault.read(c.root, "A (conflict local 1).md")?.text == "earlier"
+        assert vault.read(c.root, "A (conflict local 2).md")?.text == "other"
+        assert vault.read(c.root, "A.md")?.text == "phone"
+    }
+}
+
+test "deletion cannot win over an unseen edit in either direction" {
+    provide { std.sys.Host, Fake } {
+        let t = std.r#test.TempDir.with_prefix("sync")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let c = setup(t.path())?
+        phone("base")?
+        let _ = run(c, .Apply)?
+        edit(c, "keep")?
+        phone("base", true)?
+        assert run(c, .Apply)?.actions[0].kind == .RestoreRemote
+        assert vault.read(c.root, "A.md")?.text == "keep"
+        let restored = decode<Meta>(Mock.inspect("a.md"))?
+        assert !restored.deleted && assemble(c.database, restored)? == "keep"
+        vault.trash(c.root, "A.md")?
+        c.push_deletions = true
+        phone("phone edit")?
+        assert run(c, .Apply)?.actions[0].kind == .RestoreLocal
+        assert vault.read(c.root, "A.md")?.text == "phone edit"
+        phone("phone edit", true)?
+        assert run(c, .Apply)?.actions[0].kind == .Trash
+        assert optional_read(c.root, "A.md")?.is_none()
+        assert vault.read(c.root, ".trash/A 1.md")?.text == "phone edit"
+    }
+}
+
+test "local deletion requires opt in and keeps remote metadata and unknown fields" {
+    provide { std.sys.Host, Fake } {
+        let t = std.r#test.TempDir.with_prefix("sync")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let c = setup(t.path())?
+        Mock.seed("a.md", r#"{"type":"plain","path":"A.md","ctime":5,"mtime":7,"size":5,"children":["h:3ib61aczsst77"],"eden":{"h:3ib61aczsst77":{"data":"hello","epoch":7}},"phone":"extra"}"#)?
+        let _ = run(c, .Apply)?
+        assert vault.read(c.root, "A.md")?.text == "hello"
+        vault.trash(c.root, "A.md")?
+        assert run(c, .Apply)?.actions[0].kind == .KeepDeleted
+        assert !decode<Meta>(Mock.inspect("a.md"))?.deleted
+        c.push_deletions = true
+        assert run(c, .Apply)?.actions[0].kind == .Delete
+        let doc = decode<Meta>(Mock.inspect("a.md"))?
+        assert doc.deleted && doc.children == ["h:3ib61aczsst77"] && doc.size == 5
+        assert Mock.inspect("a.md").contains("extra")
+        assert Mock.inspect("a.md").contains("epoch")
+    }
+}
+
+test "missing and corrupt leaves leave file and checkpoint intact until repaired" {
+    provide { std.sys.Host, Fake } {
+        let t = std.r#test.TempDir.with_prefix("sync")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let c = setup(t.path())?
+        phone("old")?
+        let _ = run(c, .Apply)?
+        let saved = vault.read(c.home, state_path(c))?.text
+        Mock.seed("a.md", r#"{"type":"plain","path":"A.md","ctime":5,"mtime":7,"size":5,"children":["h:3ib61aczsst77"]}"#)?
+        assert (try run(c, .Apply)) is .Err(.Http(404))
+        Mock.seed("h:3ib61aczsst77", r#"{"type":"leaf","data":"wrong"}"#)?
+        assert (try run(c, .Apply)) is .Err(.Invalid(_))
+        assert vault.read(c.root, "A.md")?.text == "old"
+        assert vault.read(c.home, state_path(c))?.text == saved
+        Mock.seed("h:3ib61aczsst77", r#"{"type":"leaf","data":"hello"}"#)?
+        let _ = run(c, .Apply)?
+        assert vault.read(c.root, "A.md")?.text == "hello"
+    }
+}
+
+test "mass-change refusal is preflight, plan remains available" {
+    provide { std.sys.Host, Fake } {
+        let t = std.r#test.TempDir.with_prefix("sync")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let c = setup(t.path())?
+        for i in 0..10 { let _ = vault.create(c.root, "Note $i.md", "test")? }
+        let preview = run(c)?
+        assert preview.blocked && preview.actions.len() == 10
+        assert (try run(c, .Apply)) is .Err(.MassChange)
+        assert optional_read(c.home, state_path(c))?.is_none()
+        for call in Mock.requests() { assert !call.starts_with("PUT") }
+    }
+}
+
+test "guards reject disabled sync, Obsidian, unsafe endpoints and future or encrypted databases" {
+    provide { std.sys.Host, Fake } {
+        let t = std.r#test.TempDir.with_prefix("sync")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let c = setup(t.path())?
+        c.enabled = false
+        assert (try run(c, .Apply)).is_err()
+        assert (try check_database("http://mock.invalid/db")).is_err()
+        assert (try check_database("https://x:y@mock.invalid/db")).is_err()
+        assert Mock.requests().is_empty()
+        Mock.seed(VERSION_ID, r#"{"type":"versioninfo","version":14}"#)?
+        assert (try run(c)) is .Err(.Invalid(_))
+        Mock.seed(VERSION_ID, r#"{"type":"versioninfo","version":12}"#)?
+        Mock.seed(MILESTONE, r#"{"type":"milestoneinfo","tweak_values":{"PREFERRED":{"encrypt":true,"usePathObfuscation":false}}}"#)?
+        assert (try run(c)) is .Err(.Invalid(_))
+        Mock.seed(MILESTONE, r#"{"type":"milestoneinfo","tweak_values":{"PREFERRED":{"encrypt":false,"usePathObfuscation":true}}}"#)?
+        assert (try run(c)) is .Err(.Invalid(_))
+        Mock.busy()
+        assert (try run(c)) is .Err(.Busy)
+    }
+}
+
+test "a UTF-8 base uses the binary wire format and reads back byte for byte" {
+    provide { std.sys.Host, Fake } {
+        let t = std.r#test.TempDir.with_prefix("sync")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let c = setup(t.path())?
+        let _ = vault.create(c.root, "X.base", "abc")?
+        let _ = run(c, .Apply)?
+        let meta = decode<Meta>(Mock.inspect("x.base"))?
+        assert meta.kind == "newnote" && meta.children == ["h:3v73mlmhaejwb"]
+        assert decode<Leaf>(Mock.inspect(meta.children[0]))?.data == "YWJj"
+        assert assemble(c.database, meta)? == "abc"
+    }
+}
+
+test "a revision change during planning cannot replace a newer phone edit or a concurrent local save" {
+    provide { std.sys.Host, Fake } {
+        let t = std.r#test.TempDir.with_prefix("sync")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let c = setup(t.path())?
+        phone("base")?
+        let _ = run(c, .Apply)?
+        edit(c, "local")?
+        let batch = load(c)?
+        plan(c, mut batch, changes(c.database, batch.state.since, false)?)?
+        phone("late phone edit")?
+        let work = batch.work.pop()?
+        assert (try apply_one(c, mut batch.state, move work)) is .Err(.Changed)
+        assert assemble(c.database, decode<Meta>(Mock.inspect("a.md"))?)? == "late phone edit"
+        edit(c, "base")?
+        let new_batch = load(c)?
+        plan(c, mut new_batch, changes(c.database, new_batch.state.since, false)?)?
+        edit(c, "late local edit")?
+        let pull = new_batch.work.pop()?
+        assert (try apply_one(c, mut new_batch.state, move pull)) is .Err(.Changed)
+        assert vault.read(c.root, "A.md")?.text == "late local edit"
+    }
+}
+
+test "metadata cannot redirect reads to internal documents or escape the vault" {
+    provide { std.sys.Host, Fake } {
+        let t = std.r#test.TempDir.with_prefix("sync")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let c = setup(t.path())?
+        Mock.seed("a.md", r#"{"type":"plain","path":"A.md","ctime":5,"mtime":7,"size":1,"children":["i:settings.md"]}"#)?
+        assert (try run(c, .Apply)) is .Err(.Invalid(_))
+        for call in Mock.requests() { assert !call.contains("i%3A") }
+        Mock.seed("a.md", r#"{"type":"plain","path":"../A.md","ctime":5,"mtime":7,"size":0,"children":[]}"#)?
+        assert (try run(c, .Apply)) is .Err(.Invalid(_))
+        assert vault.list(c.root)?.entries.is_empty()
+        assert optional_read(c.home, "A.md")?.is_none()
+    }
+}
+
+test "a group of remote deletions is refused even below the general change threshold" {
+    provide { std.sys.Host, Fake } {
+        let t = std.r#test.TempDir.with_prefix("sync")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let c = setup(t.path())?
+        for i in 0..8 {
+            let _ = vault.create(c.root, "$i.md", "")?
+            Mock.seed("$i.md", std.json.encode(Meta { _id: "$i.md", path: "$i.md", kind: "plain",
+                size: 0, ctime: 1, mtime: 2, children: [] }))?
+        }
+        let _ = run(c, .Apply)?
+        for i in 0..2 {
+            Mock.seed("$i.md", std.json.encode(Meta { _id: "$i.md", path: "$i.md", kind: "plain",
+                size: 0, ctime: 1, mtime: 3, children: [], deleted: true }))?
+        }
+        let report = run(c)?
+        assert report.blocked && report.actions.len() == 2
+        assert (try run(c, .Apply)) is .Err(.MassChange)
+        assert vault.list(c.root)?.entries.len() == 8
+    }
+}
+
+test "reconstruct an unchanged leaf from the ancestor and fetch only the changed tail" {
+    provide { std.sys.Host, Fake } {
+        let t = std.r#test.TempDir.with_prefix("sync")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let c = setup(t.path())?
+        let prefix = std.text.repeat("A", 1024)
+        let _ = vault.create(c.root, "A.md", "${prefix}old")?
+        let _ = run(c, .Apply)?
+        Mock.seed("h:3ib61aczsst77", r#"{"type":"leaf","data":"hello"}"#)?
+        Mock.seed("a.md", r#"{"type":"plain","path":"A.md","ctime":5,"mtime":7,"size":1029,"children":["h:3sizv2fq5zmt7","h:3ib61aczsst77"]}"#)?
+        let _ = run(c, .Apply)?
+        assert vault.read(c.root, "A.md")?.text == "${prefix}hello"
+        let calls = Mock.requests()
+        assert calls.contains("GET /h%3A3ib61aczsst77")
+        assert !calls.contains("GET /h%3A3sizv2fq5zmt7")
+    }
+}

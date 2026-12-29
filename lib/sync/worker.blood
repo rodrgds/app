@@ -1,0 +1,74 @@
+namespace sync
+
+@derive(Show, Eq)
+pub enum Status {
+    Idle
+    Syncing { done: u64, total: u64 }
+    Offline
+    Conflict(u64)
+    Error(str)
+}
+
+pub fn message(error: Error) -> str {
+    match error {
+        .Offline => "Cannot reach the database",
+        .Invalid(reason) => reason.clone(),
+        .Busy => "Close this vault in Obsidian first",
+        .Changed => "A file changed during sync",
+        .MassChange => "Too many changes. Run a plan to review them",
+        .Http(code) => "Database returned HTTP $code",
+        .Storage(cause) => "Vault access failed ($cause)"
+    }
+}
+
+pub fn status(progress: std.sync.Mutex<Status>) -> Status {
+    progress.with { mut value => value.clone() }
+}
+
+priv fn live(c: Config, progress: std.sync.Mutex<Status>, stop: std.sync.Atomic<bool>)
+    needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks, Transport, Guard } {
+    if !c.enabled { return }
+    let wait = false
+    let delay: i64 = 500
+    while !stop.load(.Acquire) {
+        match try cycle(c, .Apply, wait, progress) {
+            .Ok(report) => {
+                progress.with { mut value =>
+                    value = if report.conflicts > 0 { Status.Conflict(report.conflicts) } else { Status.Idle }
+                }
+                wait = true
+                delay = 500
+            },
+            .Err(e) => {
+                // A leaf may arrive after its parent. A revision race needs
+                // a fresh plan, never a blind repeat of the rejected PUT.
+                let next = match e {
+                    .Offline => Status.Offline,
+                    .Changed => Status.Conflict(1),
+                    _ => Status.Error(message(e))
+                }
+                progress.with { mut value => value = next.clone() }
+                if !(e is .Offline || e is .Changed || e is .Http(404)) { return }
+                std.tasks.sleep(std.time.millis(delay)) catch { std.tasks.Cancelled {} => return }
+                delay = std.num.min(delay * 2, 30000)
+                wait = false
+            }
+        }
+    }
+}
+
+/// Provide PoolTasks at the app root. The caller's event loop stays on its
+/// original thread. Returning from it cancels and joins the polling worker.
+@inline
+pub fn with_worker(c: Config, ui: |std.sync.Mutex<Status>| -> ())
+    needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks, Transport, Guard } {
+    let progress = std.sync.Mutex.new<Status>(.Idle)
+    defer { let _ = std.sync.Mutex.into_inner(move progress) }
+    let stop = std.sync.Atomic.new<bool>(false)
+    scope {
+        let task = fork { live(c, progress, stop) }
+        ui(progress)
+        stop.store(true, .Release)
+        std.tasks.Task.cancel(move task)
+    }
+}

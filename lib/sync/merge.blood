@@ -1,0 +1,82 @@
+namespace sync
+
+// Keep line endings, including an unterminated final line.
+priv fn lines(text: str) -> Vec<str> {
+    let result: Vec<str> = []
+    let start: u64 = 0
+    while start < text.len() {
+        let stop = (text.find_from("\n", start) ?? (text.len() - 1)) + 1
+        result.push(text[start..stop].clone())
+        start = stop
+    }
+    result
+}
+
+priv struct Change { priv start: u64, priv stop: u64, priv text: str }
+
+// LCS over just the changed region. Fall back to a single replacement
+// for large edits to bound memory and prefer a conflict over a guess.
+priv fn edits(base: Vec<str>, side: Vec<str>) -> Vec<Change> {
+    let lo: u64 = 0
+    let a = base.len()
+    let b = side.len()
+    while lo < a && lo < b && base[lo] == side[lo] { lo += 1 }
+    while a > lo && b > lo && base[a - 1] == side[b - 1] { a -= 1; b -= 1 }
+    let width = b - lo + 1
+    let cells = (a - lo + 1) * width
+    if cells > 1000000 {
+        return [Change { start: lo, stop: a, text: std.text.join(side.slice(lo, b), "") }]
+    }
+    let lengths = Vec.filled<u64>(cells, 0)
+    let i = a
+    while i > lo {
+        i -= 1
+        let j = b
+        while j > lo {
+            j -= 1
+            let k = (i - lo) * width + (j - lo)
+            lengths[k] = if base[i] == side[j] { lengths[k + width + 1] + 1 }
+                else { std.num.max(lengths[k + 1], lengths[k + width]) }
+        }
+    }
+    let out: Vec<Change> = []
+    i = lo
+    let j = lo
+    while i < a || j < b {
+        if i < a && j < b && base[i] == side[j] { i += 1; j += 1; continue }
+        let start = i
+        let text = ""
+        while i < a || j < b {
+            if i < a && j < b && base[i] == side[j] { break }
+            let k = (i - lo) * width + (j - lo)
+            if j < b && (i == a || lengths[k + 1] > lengths[k + width]) {
+                text.push(side[j])
+                j += 1
+            } else { i += 1 }
+        }
+        out.push(Change { start, stop: i, text: move text })
+    }
+    out
+}
+
+priv fn merge(ancestor: str, local: str, remote: str) -> Option<str> {
+    let base = lines(ancestor)
+    let changes = edits(base, lines(local))
+    changes.append_move(edits(base, lines(remote)))
+    changes.sort_by { a, b => a.start.cmp(b.start) }
+    let pos: u64 = 0
+    let merged = ""
+    for i in 0..changes.len() {
+        let c = changes[i]
+        if i > 0 && c.start == changes[i - 1].start {
+            if c.stop == changes[i - 1].stop && c.text == changes[i - 1].text { continue }
+            return .None
+        }
+        if c.start < pos { return .None }
+        for j in pos..c.start { merged.push(base[j]) }
+        merged.push(c.text)
+        pos = c.stop
+    }
+    for j in pos..base.len() { merged.push(base[j]) }
+    .Some(move merged)
+}

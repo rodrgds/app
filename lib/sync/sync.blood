@@ -1,3 +1,271 @@
 namespace sync
 
 pub const VERSION: u8 = 0
+
+@derive(Show, Eq)
+pub enum Error {
+    Offline
+    Invalid(str)
+    Busy
+    Changed
+    MassChange
+    Http(u16)
+    Storage(vault.Error)
+}
+
+/// Supply absolute, canonical directories. Home is separate so tests can
+/// use an isolated application-support tree. Never put credentials in the URL.
+pub struct Config {
+    pub root: str
+    pub database: str
+    pub home: str
+    pub enabled: bool = false
+    pub push_deletions: bool = false
+}
+
+/// Must fail closed if exclusive use of this vault cannot be established.
+pub shareable service Guard {
+    fn obsidian_open(root: str) -> bool
+}
+
+@derive(Copy, Eq)
+pub enum Mode { Plan, Apply }
+
+@derive(Copy, Eq, Show)
+pub enum Kind { Pull, Push, Trash, Delete, Merge, Conflict, RestoreLocal, RestoreRemote, KeepDeleted }
+
+@derive(Show)
+pub struct Action { pub path: str, pub kind: Kind, pub copy: str = "" }
+
+pub struct Report {
+    pub actions: Vec<Action> = []
+    pub skipped: Vec<str> = []
+    pub blocked: bool = false
+    pub conflicts: u64 = 0
+}
+
+@derive(std.Json)
+priv struct Record {
+    priv path: str
+    priv rev: str
+    priv text: Option<str>
+    priv hard: bool = false
+}
+
+@derive(std.Json)
+priv struct State {
+    priv format: u64
+    priv since: str
+    priv files: Map<str, Record>
+}
+
+priv struct Work {
+    priv action: Action
+    priv expected: Option<vault.Version>
+    priv text: str = ""
+    priv id: str
+    priv ctime: i64 = 0
+    priv mtime: i64 = 0
+}
+
+priv struct Batch {
+    priv state: State
+    priv version: Option<vault.Version>
+    priv work: Vec<Work> = []
+    priv report: Report = Report {}
+}
+
+priv const SUPPORT: str = "Library/Application Support/rgo-app/sync"
+
+priv fn state_path(c: Config) -> str {
+    let key = std.enc.hex_32(std.hash.blake3("${c.root}\x00${c.database}"))
+    "$SUPPORT/$key.json"
+}
+
+priv fn guard(root: str) needs { Guard } fails { Error } {
+    if Guard.obsidian_open(root) { fail .Busy }
+}
+
+priv fn validate(c: Config) needs { Guard } fails { Error } {
+    let state_dir = std.text.lower("${c.home}/$SUPPORT")
+    let root = std.text.lower(c.root)
+    if !c.root.starts_with("/") || !c.home.starts_with("/") || c.root != std.path.normalize(c.root) ||
+        c.home != std.path.normalize(c.home) || root == "/" || root == state_dir ||
+        root.starts_with("$state_dir/") || state_dir.starts_with("$root/") {
+        fail .Invalid("Require a vault separate from application state")
+    }
+    check_database(c.database)?
+    guard(c.root)?
+}
+
+priv fn optional_read(root: str, path: str) -> Option<vault.Document> needs { std.sys.Fs } fails { Error } {
+    let doc = vault.read(root, path) catch {
+        vault.Error.Io(e) => {
+            if e.kind is .NotFound { return .None }
+            fail .Storage(.Io(e.clone()))
+        },
+        e => fail .Storage(e)
+    }
+    .Some(move doc)
+}
+
+priv fn load(c: Config) -> Batch needs { std.sys.Fs } fails { Error } {
+    let .Some(doc) = optional_read(c.home, state_path(c))? else {
+        return Batch { state: State { format: 1, since: "0", files: Map.new() }, version: .None }
+    }
+    let state = decode<State>(doc.text)?
+    if state.format != 1 || state.since == "" { fail .Invalid("Unknown sync state") }
+    for id in state.files.keys_view() {
+        let .Some(file) = state.files.get_view(id) else { fail .Invalid("Missing base") }
+        if !safe(file.path) || !in_scope(file.path) || path_id(file.path) != id || file.rev == "" {
+            fail .Invalid("Invalid sync state")
+        }
+    }
+    Batch { state: move state, version: .Some(doc.version) }
+}
+
+priv fn save(c: Config, batch: Batch) needs { std.sys.Fs } fails { Error } {
+    let json = std.json.encode(batch.state)
+    let name = state_path(c)
+    if batch.version is .Some(ver) {
+        let _ = vault.write(c.home, name, json, ver) catch { e => fail .Storage(e) }
+    } else {
+        let _ = vault.create(c.home, name, json) catch { e => fail .Storage(e) }
+    }
+}
+
+priv fn remote(database: str, row: Row, old: Option<Record>) -> Record needs { Transport } fails { Error } {
+    let rev = row.changes[0].rev
+    if row.deleted {
+        let path = if old is .Some(base) { base.path.clone() }
+            else if row.id.starts_with("/_") { row.id[1..].clone() } else { row.id.clone() }
+        if !safe(path) || path_id(path) != row.id { fail .Invalid("Unsafe deleted path") }
+        return Record { path, rev: rev.clone(), text: .None, hard: true }
+    }
+    let (doc, _) = metadata(database, row.id, rev)?
+    let text: Option<str> = if doc.deleted { .None } else { .Some(assemble(database, doc, old)?) }
+    Record { path: doc.path, rev: rev.clone(), text }
+}
+
+priv fn conflict_name(path: str, occupied: Set<str>) -> str {
+    let dot = path.rfind(".") ?? path.len()
+    let n: u64 = 1
+    loop {
+        let name = "${path[..dot]} (conflict local $n)${path[dot..]}"
+        if !occupied.contains(path_id(name)) { return name }
+        n += 1
+    }
+}
+
+priv fn decide(path: str, old: Option<Record>, current: Option<Record>, local: Option<vault.Document>,
+    push_deletions: bool, occupied: Set<str>) -> Option<Work> {
+    let id = path_id(path)
+    let before: Option<str> = if old is .Some(base) { base.text.clone() } else { .None }
+    let after: Option<str> = if current is .Some(file) { file.text.clone() } else { .None }
+    let work = Work { action: Action { path: path.clone(), kind: .Pull }, expected: .None, id }
+    if local is .Some(note) {
+        work.expected = .Some(note.version)
+        if after is .Some(theirs) {
+            if theirs == note.text { return .None }
+            if before is .Some(base) {
+                if base == note.text { work.text = theirs.clone(); return .Some(move work) }
+                if base == theirs {
+                    work.action.kind = .Push
+                    work.text = note.text.clone()
+                    return .Some(move work)
+                }
+                if plain(path) && merge(base, note.text, theirs) is .Some(merged) {
+                    work.action.kind = .Merge
+                    work.text = merged.clone()
+                    return .Some(move work)
+                }
+            }
+            work.action.kind = .Conflict
+            work.action.copy = conflict_name(path, occupied)
+            work.text = theirs.clone()
+        } else if before is .Some(base) && base == note.text {
+            work.action.kind = .Trash
+        } else {
+            work.action.kind = if current.is_some() { .RestoreRemote } else { .Push }
+            work.text = note.text.clone()
+        }
+    } else if after is .Some(theirs) {
+        if before is .Some(base) && base == theirs {
+            work.action.kind = if push_deletions { .Delete } else { .KeepDeleted }
+        } else {
+            if before.is_some() { work.action.kind = .RestoreLocal }
+            work.text = theirs.clone()
+        }
+    } else { return .None }
+    .Some(move work)
+}
+
+priv fn plan(c: Config, mut batch: Batch, feed: Feed) needs { std.sys.Fs, Transport } fails { Error } {
+    let index = vault.list(c.root) catch { e => fail .Storage(e) }
+    let local: Map<str, u64> = Map.new()
+    let ids = Set.new<str>()
+    for i in 0..index.entries.len() {
+        let entry = index.entries[i]
+        if !in_scope(entry.path) { batch.report.skipped.push(entry.path.clone()); continue }
+        if !safe(entry.path) || entry.size > MAX_SIZE { fail .Invalid("Unsafe or oversized local file") }
+        let id = path_id(entry.path)
+        if !ids.insert(id.clone()) { fail .Invalid("Case-insensitive path collision") }
+        local.insert(move id, i)
+    }
+    for id in batch.state.files.keys_view() { let _ = ids.insert(id.clone()) }
+    for id in feed.rows.keys_view() { let _ = ids.insert(id.clone()) }
+    let occupied = ids.clone()
+    let total: u64 = 0
+    let changed: u64 = 0
+    let deleted: u64 = 0
+    for id in ids.items_view() {
+        let path = ""
+        let note: Option<vault.Document> = .None
+        let pos = local.lookup(id)
+        if pos is .Some(i) {
+            path = index.entries[i].path.clone()
+            note = .Some(vault.read(c.root, path) catch { e => fail .Storage(e) })
+        }
+        if batch.state.files.get_view(id) is .Some(prior) &&
+            !(feed.rows.get_view(id) is .Some(row) && row.changes[0].rev != prior.rev) {
+            if note is .Some(n) && prior.text is .Some(previous) && n.text == previous {
+                total += 1
+                continue
+            }
+            if note.is_none() && prior.text.is_none() { continue }
+        }
+        let old = batch.state.files.lookup(id)
+        let current = old.clone()
+        if feed.rows.get_view(id) is .Some(row) {
+            if !(old is .Some(base) && base.rev == row.changes[0].rev) {
+                current = .Some(remote(c.database, row, old)?)
+            }
+        }
+        if path == "" && current is .Some(file) { path = file.path.clone() }
+        if note.is_some() || (current is .Some(f) && f.text.is_some()) ||
+            (old is .Some(b) && b.text.is_some()) { total += 1 }
+        if decide(path, old, current, note, c.push_deletions, occupied) is .Some(w) {
+            if w.text.len() > MAX_SIZE { fail .Invalid("Merged note exceeds the file size limit") }
+            let kind = w.action.kind
+            if kind != .KeepDeleted { changed += 1 }
+            if kind == .Delete || kind == .Trash { deleted += 1 }
+            if kind == .Conflict || kind == .RestoreLocal || kind == .RestoreRemote {
+                batch.report.conflicts += 1
+            }
+            if kind == .Conflict { let _ = occupied.insert(path_id(w.action.copy)) }
+            batch.report.actions.push(w.action.clone())
+            let item = w.clone()
+            if pos is .Some(i) {
+                item.ctime = index.entries[i].ctime_ms
+                item.mtime = index.entries[i].mtime_ms
+            }
+            batch.work.push(move item)
+        }
+        if current is .Some(file) { batch.state.files.insert(id.clone(), file.clone()) }
+    }
+    batch.state.since = feed.since.clone()
+    batch.report.skipped.append_cloned(feed.skipped)
+    // Permit single-note work even in an empty vault. Check the entire
+    // batch, never each changes page individually. Tombstones don't dilute it.
+    batch.report.blocked = (changed >= 5 && changed * 3 > total) || (deleted >= 2 && deleted * 10 > total)
+}

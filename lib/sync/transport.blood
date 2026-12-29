@@ -1,0 +1,93 @@
+namespace sync
+
+pub struct Response { pub status: u16, pub body: str }
+
+/// A single request, no redirect following. None means GET, Some means PUT.
+/// Implementations own credentials and must never return them in errors.
+pub shareable service Transport {
+    fn request(database: str, target: str, body: Option<str>) -> Response fails { Error }
+}
+
+priv fn check_database(database: str) fails { Error } {
+    let url = std.url.parse(database) ?? fail .Invalid("Invalid database URL")
+    if database != url.text || url.host == "" || url.userinfo != "" || url.query.is_some() ||
+        url.fragment.is_some() || url.path.ends_with("/") || database.contains("@") ||
+        (url.scheme != "https" && !(url.scheme == "http" && url.host == "127.0.0.1")) {
+        fail .Invalid("Use a canonical HTTPS database URL without credentials, query or trailing slash")
+    }
+}
+
+priv fn component(value: str) -> str {
+    let out = ""
+    std.enc.push_percent(mut out, value, .Component)
+    out
+}
+
+priv fn read_output(mut child: std.sys.PipeChild) -> str needs { std.sys.Process } fails { Error } {
+    let bytes = std.bytes.Bytes.new()
+    while (child.read_some(mut bytes) ?? fail .Offline) > 0 {
+        if bytes.len() > 16777220 { fail .Invalid("Response too large") }
+    }
+    bytes.to_str() ?? fail .Invalid("Non-UTF-8 response")
+}
+
+// No shell, curlrc, proxies, redirects, cookies or ambient auth. Use the
+// platform trust store. Only the child's stdin sees Basic auth and JSON.
+priv fn curl(database: str, target: str, body: Option<str>, auth: str) -> Response
+    needs { std.sys.Process } fails { Error } {
+    check_database(database)?
+    if !target.starts_with("/") || target.contains("\x00") || target.contains("\r") || target.contains("\n") {
+        fail .Invalid("Invalid request target")
+    }
+    let cmd = std.sys.command("/usr/bin/curl")
+    cmd.env = .Some([])
+    cmd.args = ["-q", "--silent", "--globoff", "--path-as-is", "--connect-timeout", "6",
+        "--max-time", "25", "--max-filesize", "16777216", "--write-out", "%{http_code}",
+        "--url", "$database$target", "--config", "-"]
+    cmd.timeout_ns = 27000000000
+    let config = ""
+    defer std.text.zeroize(mut config)
+    if auth != "" { config.push("header = \"Authorization: Basic $auth\"\n") }
+    if body is .Some(json) {
+        if !json.starts_with("{") { fail .Invalid("Expected a CouchDB document") }
+        config.push("request = \"PUT\"\nheader = \"Content-Type: application/json\"\ndata-binary = ")
+        config.push(std.json.encode(json))
+        config.push("\n")
+    }
+    let child = std.sys.spawn_stdin(cmd) ?? fail .Offline
+    child.write_all(config) catch {
+        _ => { std.sys.PipeChild.abort(move child); fail .Offline }
+    }
+    child.close_stdin()
+    let output = read_output(mut child) catch {
+        err => { std.sys.PipeChild.abort(move child); fail err }
+    }
+    let exit = std.sys.PipeChild.close_exit(move child) ?? fail .Offline
+    if exit is .Code { code: 60 } || exit is .Code { code: 77 } {
+        fail .Invalid("Could not verify the HTTPS certificate")
+    }
+    if exit is .Code { code: 63 } { fail .Invalid("Response too large") }
+    if !(exit is .Code { code: 0 }) || output.len() < 3 { fail .Offline }
+    let n = output.len() - 3
+    if !output.is_char_boundary(n) { fail .Invalid("Invalid HTTP status") }
+    let code = std.num.parse_u64(output[n..]) ?? fail .Invalid("Invalid HTTP status")
+    Response { status: code.to_u16(), body: output[..n].clone() }
+}
+
+priv fn credentials(user: str, password: str) -> str {
+    if user == "" && password == "" { return "" }
+    let pair = "$user:$password"
+    defer std.text.zeroize(mut pair)
+    std.enc.base64_str(pair, .Standard)
+}
+
+priv fn wipe(move secret: str) { std.text.zeroize(mut secret) }
+
+pub layer Curl(user: str, password: str): Transport needs { std.sys.Process } {
+    let auth: str = credentials(user, password)
+    defer wipe(move auth)
+
+    fn request(database: str, target: str, body: Option<str>) -> Response fails { Error } {
+        curl(database, target, body, auth)?
+    }
+}

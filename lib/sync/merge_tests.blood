@@ -1,0 +1,9 @@
+namespace sync
+
+test "disjoint and convergent changes preserve line endings and overlapping changes conflict" {
+    let ancestor = "a\r\nb\r\nc\r\nd"
+    assert merge(ancestor, "A\r\nb\r\nC\r\nd", "a\r\nB\r\nc\r\nd") == .Some("A\r\nB\r\nC\r\nd")
+    assert merge(ancestor, "a\r\nb\r\nc\r\nD", "a\r\nb\r\nc\r\nE").is_none()
+    assert merge("x\ny\nz", "a\ny\nz", "a\ny\nZ") == .Some("a\ny\nZ")
+    assert merge("", "a", "b").is_none()
+}

@@ -1,0 +1,245 @@
+namespace sync
+
+priv const VERSION_ID: str = "obsydian_livesync_version"
+priv const MILESTONE: str = "_local/obsydian_livesync_milestone"
+priv const NODE: str = "_local/obsydian_livesync_nodeinfo"
+priv const MAX_SIZE: u64 = 52428800
+
+priv fn decode<T: std.Json>(json: str) -> T fails { Error } {
+    std.json.decode<T>(json) ?? fail .Invalid("Malformed LiveSync data")
+}
+
+priv fn request(database: str, target: str, body: Option<str>) -> Response
+    needs { Transport } fails { Error } {
+    let reply = Transport.request(database, target, body)?
+    if reply.status >= 500 || reply.status == 408 || reply.status == 429 { fail .Offline }
+    reply
+}
+
+priv fn get(database: str, target: str) -> str needs { Transport } fails { Error } {
+    let reply = request(database, target, .None)?
+    if reply.status != 200 { fail .Http(reply.status) }
+    reply.body
+}
+
+@derive(std.Json)
+priv struct Control {
+    priv _id: str
+    @std.Json(rename: "type") priv kind: str
+    priv _deleted: bool = false
+    priv _conflicts: Vec<str> = []
+    priv version: u64 = 0
+    priv used_features: Option<Vec<str>> = .None
+    priv locked: bool = false
+    priv encrypt: bool = false
+    priv usePathObfuscation: bool = false
+    priv settingVersion: u64 = 10
+    priv nodeid: str = ""
+    priv tweak_values: Map<str, Settings> = Map.new()
+}
+
+@derive(std.Json)
+priv struct Settings {
+    priv encrypt: bool
+    priv usePathObfuscation: bool
+    priv enableCompression: bool = false
+    priv encryptInternalMetadata: bool = false
+    priv handleFilenameCaseSensitive: bool = false
+    priv idDerivationVersion: u64 = 0
+    priv pathNormalizationVersion: u64 = 0
+    priv settingVersion: u64 = 10
+    priv hashAlg: str = "xxhash64"
+}
+
+priv fn control(json: str, id: str, kind: str) -> Control fails { Error } {
+    let doc = decode<Control>(json)?
+    if doc._id != id || doc.kind != kind || doc._deleted || !doc._conflicts.is_empty() ||
+        doc.encrypt || doc.usePathObfuscation || doc.settingVersion != 10 {
+        fail .Invalid("Unexpected LiveSync control document")
+    }
+    doc
+}
+
+// Never register a node, acknowledge a database reset or change shared settings.
+priv fn preflight(database: str) needs { Transport } fails { Error } {
+    let info = control(get(database, "/$VERSION_ID?conflicts=true")?, VERSION_ID, "versioninfo")?
+    if !(info.version == 12 && info.used_features.is_none()) &&
+        !(info.version == 13 && info.used_features is .Some(features) && features.is_empty()) {
+        fail .Invalid("Unsupported LiveSync version or features")
+    }
+    let milestone = control(get(database, "/$MILESTONE")?, MILESTONE, "milestoneinfo")?
+    if milestone.locked || !milestone.tweak_values.contains("PREFERRED") {
+        fail .Invalid("Locked database or missing preferred settings")
+    }
+    for key in milestone.tweak_values.keys_view() {
+        let s = milestone.tweak_values.get(key) ?? fail .Invalid("Missing settings")
+        if s.encrypt || s.encryptInternalMetadata || s.usePathObfuscation || s.enableCompression || s.handleFilenameCaseSensitive ||
+            s.pathNormalizationVersion != 0 || s.idDerivationVersion != 0 ||
+            s.settingVersion != 10 || s.hashAlg != "xxhash64" {
+            fail .Invalid("Incompatible LiveSync settings")
+        }
+    }
+    let node = request(database, "/$NODE", .None)?
+    if node.status != 404 {
+        if node.status != 200 { fail .Http(node.status) }
+        if control(node.body, NODE, "nodeinfo")?.nodeid == "" { fail .Invalid("Missing node identity") }
+    }
+}
+
+@derive(std.Json)
+priv struct Head { priv rev: str }
+
+@derive(std.Json)
+priv struct Row { priv id: str, priv changes: Vec<Head>, priv deleted: bool = false }
+
+@derive(std.Json)
+priv struct Page { priv results: Vec<Row>, priv last_seq: std.json.Value, priv pending: u64 = 0 }
+
+priv struct Feed { priv rows: Map<str, Row>, priv since: str, priv skipped: Vec<str> }
+
+priv fn sequence(value: std.json.Value) -> str fails { Error } {
+    if value.as_str() is .Some(s) && s != "" { return s.clone() }
+    if value.as_u64() is .Some(n) { return "$n" }
+    fail .Invalid("Invalid changes checkpoint")
+}
+
+// Never request include_docs. Even with internal-file sync enabled on other
+// devices this client never downloads an i: body. Drain pages before planning.
+priv fn changes(database: str, since: str, wait: bool) -> Feed needs { Transport } fails { Error } {
+    let feed = Feed { rows: Map.new(), since: since.clone(), skipped: [] }
+    let poll = wait
+    loop {
+        let target = "/_changes?style=all_docs&limit=1000&since=${component(feed.since)}"
+        if poll { target.push("&feed=longpoll&timeout=10000") }
+        let page = decode<Page>(get(database, target)?)?
+        for row in page.results {
+            let id = row.id
+            if id.starts_with("f:") || id.starts_with("h:+") { fail .Invalid("Encrypted or obfuscated data") }
+            if id.starts_with("i:") || id.starts_with("h:") || id.starts_with("_") ||
+                id == VERSION_ID || id == "syncinfo" || id.contains(":") { continue }
+            if !in_scope(id) { feed.skipped.push(id.clone()); continue }
+            if row.changes.len() != 1 || row.changes[0].rev == "" {
+                fail .Invalid("Unresolved CouchDB revision branches")
+            }
+            feed.rows.insert(id.clone(), row.clone())
+        }
+        let next = sequence(page.last_seq)?
+        if page.pending == 0 && page.results.len() < 1000 { feed.since = next; break }
+        if next == feed.since { fail .Invalid("Changes feed did not advance") }
+        feed.since = next
+        poll = false
+    }
+    feed
+}
+
+@derive(std.Json)
+priv struct Leaf {
+    priv _id: str
+    @std.Json(rename: "type") priv kind: str
+    priv data: str
+}
+
+@derive(std.Json)
+priv struct Inline { priv data: str }
+
+@derive(std.Json)
+priv struct Meta {
+    priv _id: str
+    @std.Json(omit_empty: true) priv _rev: str = ""
+    @std.Json(rename: "type") priv kind: str
+    priv path: str
+    priv ctime: i64
+    priv mtime: i64
+    priv size: u64
+    priv children: Vec<str>
+    priv deleted: bool = false
+    priv eden: Map<str, Inline> = Map.new()
+    @std.Json(omit_empty: true) priv _conflicts: Vec<str> = []
+    @std.Json(omit_empty: true) priv _deleted: Option<bool> = .None
+}
+
+priv fn metadata(database: str, id: str, rev: str) -> (Meta, str) needs { Transport } fails { Error } {
+    let json = get(database, "/${component(id)}?conflicts=true")?
+    let doc = decode<Meta>(json)?
+    if doc._id != id || doc._rev != rev || !doc._conflicts.is_empty() || doc._deleted == .Some(true) { fail .Changed }
+    if !safe(doc.path) || !in_scope(doc.path) || path_id(doc.path) != id ||
+        (doc.kind != "plain" && doc.kind != "newnote") || doc.size > MAX_SIZE {
+        fail .Invalid("Unsafe or unsupported file metadata")
+    }
+    for key in doc.eden.keys_view() {
+        if key.starts_with("h:+") { fail .Invalid("Encrypted inline chunk") }
+    }
+    (move doc, move json)
+}
+
+priv fn leaf(database: str, id: str) -> str needs { Transport } fails { Error } {
+    let doc = decode<Leaf>(get(database, "/${component(id)}")?)?
+    if doc._id != id || doc.kind != "leaf" { fail .Invalid("Invalid leaf") }
+    doc.data
+}
+
+priv fn assemble(database: str, doc: Meta, previous: Option<Record> = .None) -> str needs { Transport } fails { Error } {
+    let bytes = std.bytes.Bytes.new()
+    let cache: Map<str, str> = Map.new()
+    // A verified ancestor is also a local source for unchanged chunks.
+    if previous is .Some(file) && file.text is .Some(old) {
+        for chunk in split(old, doc.kind == "plain")? {
+            cache.insert(chunk.id.clone(), chunk.data.clone())
+        }
+    }
+    for id in doc.children {
+        if !id.starts_with("h:") || id.starts_with("h:+") || id.len() > 15 {
+            fail .Invalid("Invalid chunk reference")
+        }
+        if !cache.contains(id) {
+            let data = if doc.eden.get_view(id) is .Some(inline) { inline.data.clone() }
+                else { leaf(database, id)? }
+            if chunk_id(data) != id { fail .Invalid("Corrupt chunk") }
+            cache.insert(id.clone(), move data)
+        }
+        let .Some(data) = cache.get_view(id) else { fail .Invalid("Missing chunk") }
+        if doc.kind == "plain" { bytes.push_str(data) }
+        else {
+            let raw = std.enc.base64_decode_vec(data, .Standard) ?? fail .Invalid("Invalid base64")
+            bytes.push_bytes(raw.view_of())
+        }
+        if bytes.len() > doc.size { fail .Invalid("Chunk size mismatch") }
+    }
+    if bytes.len() != doc.size { fail .Invalid("Incomplete file") }
+    bytes.to_str() ?? fail .Invalid("Vault requires UTF-8")
+}
+
+@derive(std.Json)
+priv struct Receipt { priv ok: bool, priv id: str, priv rev: str }
+
+priv fn put(database: str, id: str, json: str) -> str needs { Transport } fails { Error } {
+    let reply = request(database, "/${component(id)}", .Some(json.clone()))?
+    if reply.status == 409 { fail .Changed }
+    if reply.status != 201 { fail .Http(reply.status) }
+    let receipt = decode<Receipt>(reply.body)?
+    if !receipt.ok || receipt.id != id || receipt.rev == "" { fail .Invalid("Unconfirmed write") }
+    receipt.rev
+}
+
+priv fn send_chunks(database: str, text: str, is_text: bool) -> Vec<str> needs { Transport } fails { Error } {
+    let ids: Vec<str> = []
+    let sent: Map<str, str> = Map.new()
+    for chunk in split(text, is_text)? {
+        let id = chunk.id
+        if sent.get_view(id) is .Some(previous) {
+            if previous != chunk.data { fail .Invalid("Chunk collision") }
+        } else {
+            let doc = Leaf { _id: id.clone(), kind: "leaf", data: chunk.data.clone() }
+            let _ = put(database, id, std.json.encode(doc)) catch {
+                Error.Changed => {
+                    if leaf(database, id)? != chunk.data { fail .Invalid("Chunk collision") }
+                    ""
+                },
+                _ => ?
+            }
+            sent.insert(id.clone(), chunk.data.clone())
+        }
+        ids.push(id.clone())
+    }
+    ids
+}
