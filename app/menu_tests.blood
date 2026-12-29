@@ -30,7 +30,7 @@ test "a right click offers what fits the thing under it" {
         on(mut r.s, .OpenPath("notes/B.md"), mut cmds)
         // The open note has nothing to open, and its title is where it gets another name.
         on(mut r.s, .OpenMenu(.Note("notes/B.md"), at), mut cmds)
-        assert labels(r.s) == "Copy link, Rename |, Move to trash"
+        assert labels(r.s) == "Pin, Color and background, Copy link, Rename |, Move to trash"
         on(mut r.s, .Act(.OpenLink { target: "Fresh", new_tab: true }), mut cmds)
         assert r.s.menu.is_none() && r.s.tabs.len() == 2 && r.s.tabs[r.s.at].page == Page.Note("notes/Fresh.md")
         // The pointer leaves the calendar for the menu that opened over it.

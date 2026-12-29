@@ -44,6 +44,8 @@ pub enum Msg {
     LetGo
     DragTab(u64, ui.DragEvent)
     OpenMenu(Subject, look.Spot)
+    /// Set the color, the drawing or the pin of a note, or take it away when the value is empty.
+    Paint(str, str, str)
     /// What the editor asks for, picked from its menu.
     Act(edit.Action)
     Create(str)
@@ -130,8 +132,10 @@ fn body(s: State, page: Page, p: look.Palette, mut v: ui.View<Msg>) {
             let .Some(i) = s.find_note(path) else { return }
             if s.notes[i].conflict { conflict(s.phone(), s.strip_h(), p, mut v) }
             if s.notes[i].board is .Some(b) { canvas.draw(b, p, mut v) { move m => Msg.Canvas(move m) } } else {
-                let clip = v.style(ui.Style { clip_children: true })
+                let p = s.sheet_of(page, p)
+                let clip = v.style(ui.Style { bg: .Some(p.bg), clip_children: true })
                 v.stack("note", ui.Box { w: .Fill, h: .Fill, style: clip }) { mut v =>
+                    s.scene_behind(path, p, mut v)
                     edit.draw(s.notes[i].e, p, mut v) { move m => Msg.Edit(move m) }
                     head(s, s.notes[i], p, mut v)
                     if s.naming is .Some(n) && n.here && s.notes[i].e.title_box() is .Some(r) { title_field(n, r, p, mut v) }
@@ -188,7 +192,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
     if msg is .Edit(.Down { .. }) || msg is .PickTab(_) || msg is .CloseTab(_) || msg is .Side(_) || msg is .Run(_) || msg is .AddTask { s.leave_form(mut cmds) }
     let menu = s.menu is .Some
     // Whatever is picked from a menu closes it. Clocks, saves and letting go of the button don't.
-    if s.menu is .Some && !(msg is .Edit(.Up | .Cancel | .Blur | .Hover(_, _)) || msg is .Days(.Point(_, _) | .Leave) || msg is .Blink | .Look | .Autosave(_) | .Settle | .Keep(_) | .Peek | .LetGo) { s.menu = .None }
+    if s.menu is .Some && !(msg is .Edit(.Up | .Cancel | .Blur | .Hover(_, _)) || msg is .Days(.Point(_, _) | .Leave) || msg is .Blink | .Look | .Autosave(_) | .Settle | .Keep(_) | .Peek | .LetGo || msg is .Paint(_, "color" | "background", _)) { s.menu = .None }
     let picked = msg is .PickTab(_) | .Run(.NewTab)
     let closing = s.menu is .None && menu
     let naming = s.naming is .Some
@@ -271,7 +275,9 @@ fn handle(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
         }
         .Grid(m) => {
             let out: Vec<grid.Action> = []
+            let was = grid.offset(s.grid)
             grid.on(mut s.grid, move m, mut out)
+            s.tuck(grid.offset(s.grid) - was)
             for a in out { s.on_grid(a, mut cmds) }
         }
         .Days(.Menu(x, y, at)) => if s.days.day_at(x, y) is .Some(d) { s.menu = .Some(Menu { of: .Note("daily/$d.md"), at }) }
@@ -353,7 +359,8 @@ fn handle(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
             if s.current() is .Some(i) { s.notes[i].e.set_box(line, letter); s.fit(); changed(mut s, mut cmds) }
         }
         .OpenMenu(of, at) => s.menu = .Some(Menu { of, at })
-        .CloseMenu => {}
+        .Paint(path, name, value) => s.set_property(path, name, if value.is_empty() { .None } else if value == "true" { .Some(.Bool(true)) } else { .Some(.Text(value)) })
+        .CloseMenu => s.menu = .None
         .Act(a) => if s.current() is .Some(i) { editor(mut s, i, a, mut cmds) } else if a is .Copy(text) { let _ = ui.engine.host_clipboard_write(s.host, text) }
         .Create(path) => s.open_or_create(path)
         .Autosave(n) => if n == s.edits { let _ = s.save_all(); s.fit() }

@@ -16,7 +16,7 @@ shareable extern service PageHost {
     fn info(path: [u8], which: u32) -> i64 = "rgo_info"
     fn queue(op: u32, path: [u8], data: [u8]) -> bool = "rgo_queue"
     fn link(url: [u8]) -> bool = "rgo_link"
-    fn status(path: [u8], dark: bool, typing: bool, more: bool, blocked: bool, unsaved: bool, covered: bool) = "rgo_status"
+    fn status(path: [u8], dark: bool, typing: bool, more: bool, blocked: bool, unsaved: bool, covered: bool, paper: u32) = "rgo_status"
 }
 
 layer WebClock: std.sys.Clock needs { PageHost } {

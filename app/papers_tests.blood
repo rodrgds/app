@@ -1,0 +1,83 @@
+namespace app
+
+test "choosing a color and a drawing writes just those properties, and the panel stays for the next choice" {
+    provide { std.sys.Host, ui.WindowHost, Chooser.Nothing } {
+        let t = std.r#test.TempDir.with_prefix("rgo-app")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let r = rig(fixture(t.path())?)
+        dispatch(mut r, .Side(.Open("notes")))
+        dispatch(mut r, .OpenMenu(.Paper("notes/B.md"), look.Spot { x: 200.0, y: 200.0 }))
+        dispatch(mut r, .Paint("notes/B.md", "color", "red"))
+        dispatch(mut r, .Paint("notes/B.md", "background", "night"))
+        assert r.s.menu is .Some
+        assert vault.read(r.s.root, "notes/B.md")?.text == "---\ncolor: red\nbackground: night\n---\nold\n"
+        dispatch(mut r, .Paint("notes/B.md", "color", ""))
+        dispatch(mut r, .Paint("notes/B.md", "background", ""))
+        assert !vault.read(r.s.root, "notes/B.md")?.text.contains("red") && !vault.read(r.s.root, "notes/B.md")?.text.contains("night")
+        dispatch(mut r, .CloseMenu)
+        assert r.s.menu is .None
+    }
+}
+
+test "an open note takes its color, and lists only the properties that say something else" {
+    provide { std.sys.Host, ui.WindowHost, Chooser.Nothing } {
+        let t = std.r#test.TempDir.with_prefix("rgo-app")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let _ = vault.create(t.path(), "notes/Red.md", "---\ncolor: red\npinned: true\n---\nText\n")?
+        let _ = vault.create(t.path(), "notes/Odd.md", "---\ncolor: sparkling\nrating: 4\nbackground: sea\n---\nText\n")?
+        let _ = vault.create(t.path(), "daily/2026-12-29.md", "---\ncolor: red\n---\nText\n")?
+        let r = rig(fixture(t.path())?)
+        r.s.host = 1
+        dispatch(mut r, .OpenPath("notes/Red.md"))
+        r.s.fit()
+        let i = r.s.current() ?? { assert false; return }
+        assert r.s.notes[i].form is .None && r.s.notes[i].worn
+        assert r.s.status_rgb() == 0x76202F
+        // The text is still all there, so saving it loses nothing.
+        assert r.s.notes[i].text() == "---\ncolor: red\npinned: true\n---\nText\n"
+        dispatch(mut r, .OpenPath("notes/Odd.md"))
+        r.s.fit()
+        let k = r.s.current() ?? { assert false; return }
+        let .Some(f) = r.s.notes[k].form else { assert false; return }
+        assert f.fields.map { q => q.key.clone() } == ["color", "rating"]
+        // Only what has a card has a sheet.
+        dispatch(mut r, .OpenPath("daily/2026-12-29.md"))
+        assert r.s.status_rgb() == 0
+    }
+}
+
+test "the header over the cards leaves exactly as far as they scroll, and never stops half way" {
+    provide { std.sys.Host, ui.WindowHost, Chooser.Nothing } {
+        let t = std.r#test.TempDir.with_prefix("rgo-app")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        for i in 0..40 { let _ = vault.create(t.path(), "notes/N$i.md", "One\n\nTwo\n\nThree\n")? }
+        let f = phone_rig(fixture(t.path())?)
+        dispatch(mut f.r, .Side(.Open("notes")))
+        f.r.s.host = 1
+        f.r.s.fit()
+        dispatch(mut f.r, .Grid(.Wheel(-20.0)))
+        assert f.r.s.hand.bar.x == 20.0
+        // Nearer to being there than gone.
+        f.rest()
+        assert f.r.s.hand.bar.x == 0.0
+        dispatch(mut f.r, .Grid(.Wheel(-300.0)))
+        assert f.r.s.hand.bar.x == CARDS_HEADER
+        dispatch(mut f.r, .Grid(.Wheel(20.0)))
+        assert f.r.s.hand.bar.x == CARDS_HEADER - 20.0
+        f.rest()
+        assert f.r.s.hand.bar.x == CARDS_HEADER
+        // At the top of the page it is always there.
+        dispatch(mut f.r, .Grid(.Scroll(0.0)))
+        assert f.r.s.hand.bar.x == 0.0
+    }
+}
+
+test "every drawing can be drawn, on its own sheet and on a colored one" {
+    for name in look.SCENES { for color in ["", "yellow"] {
+        let got = svg.render(std.bytes.of_str(look.scene(name, color, true)).view_of(), 64, 48)?
+        let solid: u64 = 0
+        for i in 0..64 * 48 { if got.pixels[i * 4 + 3] > 200 { solid += 1 } }
+        // It fills the bottom and leaves the top to the text.
+        assert solid > 64 * 48 / 10 && solid < 64 * 48 * 7 / 10
+    } }
+}

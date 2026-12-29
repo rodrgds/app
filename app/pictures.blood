@@ -14,13 +14,15 @@ pub layer Thumbnails.Portable: Thumbnails {
 pub fn State.next_picture(mut s: State) -> bool needs { std.sys.Fs, ui.WindowHost, Thumbnails } {
     if s.host == 0 { return false }
     if s.viewer is .Some(o) && o.pending { s.load_viewer(); return true }
+    if s.next_art() { return true }
     let id = s.place()
+    s.grid.dark = s.dark
     if id == "notes" || id == "people" {
         if s.next_cards() { s.fit_place(); return true }
         let .Some(want) = s.grid.wanted() else { return false }
         if s.grid.images.len() >= 32 { release(s.host, s.grid.evict()) }
         // One that can't be read stays an empty frame.
-        let (id, size) = s.upload(want.path, want.room) ?? (ui.ImageId { raw: 0 }, ui.Size { w: 16.0, h: 10.0 })
+        let (id, size) = s.upload(if want.art.is_empty() { want.path } else { want.art }, want.room) ?? (ui.ImageId { raw: 0 }, ui.Size { w: 16.0, h: 10.0 })
         s.grid.add_image(grid.Image { path: want.path.clone(), id, w: size.w, h: size.h })
         s.fit()
         return true
@@ -54,6 +56,7 @@ pub fn release(host: u64, ids: Vec<ui.ImageId>) needs { ui.WindowHost } {
 /// Decode a picture no larger than `room` needs and give it to the window. The size is in points:
 /// screenshots are saved at twice their size on this display.
 fn State.upload(mut s: State, path: str, room: ui.Size) -> Option<(ui.ImageId, ui.Size)> needs { std.sys.Fs, ui.WindowHost, Thumbnails } {
+    if path.starts_with("<svg") { return s.upload_drawing(path, room) }
     let ext = std.text.lower(std.path.extension(path) ?? "")
     if ext == "svg" { return s.upload_svg(path, room) }
     if !(ext == "png" || ext == "jpg" || ext == "jpeg" || ext == "webp") { return .None }
@@ -69,6 +72,15 @@ fn State.upload(mut s: State, path: str, room: ui.Size) -> Option<(ui.ImageId, u
     let id = ui.WindowHost.image(s.host, 0, picture.pixels.view_of(), picture.w.to_u64(), picture.h.to_u64()).to_u32()
     if id == 0 { return .None }
     .Some((ui.ImageId { raw: id }, ui.Size { w: w * k / 2.0, h: h * k / 2.0 }))
+}
+
+/// One of the app's own drawings.
+fn State.upload_drawing(mut s: State, art: str, room: ui.Size) -> Option<(ui.ImageId, ui.Size)> needs { ui.WindowHost } {
+    let w = std.num.clamp((room.w * 2.0).to_u64(), 16, 1024)
+    let h = (w.to_f32() * room.h / room.w).to_u64()
+    let got = svg.render(std.bytes.of_str(art).view_of(), w, h) catch { _ => return .None }
+    let id = ui.WindowHost.image(s.host, 0, got.pixels.view_of(), w, h).to_u32()
+    if id == 0 { .None } else { .Some((ui.ImageId { raw: id }, room)) }
 }
 
 fn State.upload_svg(mut s: State, path: str, room: ui.Size) -> Option<(ui.ImageId, ui.Size)> needs { std.sys.Fs, ui.WindowHost } {

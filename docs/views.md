@@ -15,7 +15,12 @@ bar and stays there when the sidebar is hidden.
 
 - **Notes** (`lib/grid`): a mosaic of cards like Google Keep, over `notes/` and `inbox/`. Pinned
   first, then most recently changed. A card shows the title, a real preview of the text, checkboxes
-  and its first picture, and can have a background color or picture. New note is one key.
+  and its first picture. New note is one key.
+- A note's **sheet** has one of the colors in `lib/look/paper.blood` and one of the drawings in
+  `lib/look/scene.blood`, or neither. The open note has the same sheet as its card, and the panel that
+  chooses it (`app/papers.blood`) stays open while trying. Draw everything on a sheet with the palette
+  from `look.note_palette`, never with the page's. `app/scene_demo.blood` writes the drawings to a
+  folder to look at.
 - **People** (`lib/grid`): a grid of portraits and names, from notes tagged `person`. Initials until
   there is a picture.
 - **Daily** (`lib/year`): one large scrolling calendar of every month of every year. A dot for a day
@@ -40,7 +45,7 @@ Undo for a few seconds.
 ## Metadata
 
 Pins, card backgrounds and portraits live in the note's own frontmatter (`pinned: true`,
-`color: orange`, `cover: "[[picture.jpg]]"`), so they sync and stay readable anywhere. Edit them with
+`color: orange`, `background: night`, `cover: "[[picture.jpg]]"`), so they sync and stay readable anywhere. Edit them with
 `vault.set_property`, which leaves every other byte alone.
 
 ## Shortcuts
@@ -66,6 +71,8 @@ is in `lib/edit/box.blood`. A right click or a long press on a box offers the co
 Below 680 pt with a touch screen the app has its own layout: a header, a drawer, a round button at the
 bottom right and sheets. The gesture rules are written at the top of `app/mobile.blood`.
 
+- Notes and People run under their header. It leaves exactly as far as they scroll, comes back with the
+  first look up, and finishes its move when it is left half way.
 - `look.modal` turns into a sheet by itself. Contents that need a height take it from
   `p.sheet.room(v.height())`.
 - Ask `p.sheet.on` before giving something to press less than `look.TOUCH` (44 pt).

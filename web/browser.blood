@@ -198,7 +198,7 @@ pub fn step_surface(handle: u64, now_ns: u64, kind: u32, mods: u32, a: i32, b: i
             if s.model.preview_box() is .Some(box) {
                 PageHost.preview(true, box.x, box.y, box.w, box.h)
             } else { PageHost.preview(s.model.preview is .Some, 0.0, 0.0, 0.0, 0.0) }
-            PageHost.status(path, s.model.dark, typing, more || moving || s.model.find.pending, s.model.notes.any { n => n.conflict }, s.saved != s.model.edits, s.model.covering() is .Some)
+            PageHost.status(path, s.model.dark, typing, more || moving || s.model.find.pending, s.model.notes.any { n => n.conflict }, s.saved != s.model.edits, s.model.covering() is .Some, s.model.status_rgb())
             webui.write_header(h, mut header)
         }
         if picked is .Some(path) { let _ = try std.sys.Fs.remove(path) }

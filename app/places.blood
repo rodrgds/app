@@ -30,7 +30,7 @@ pub fn State.fit_place(mut s: State) needs { ui.WindowHost } {
     provide { look.Metrics.Host(s.host) } {
         match s.place() {
             "tasks" => s.fit_tasks(w)
-            "notes" | "people" => s.grid.settle(w, h)
+            "notes" | "people" => if s.phone() { s.grid.settle(w, s.h - s.foot(), s.lid()) } else { s.grid.settle(w, h) }
             "daily" => s.days.settle(w, h)
             "quarters" => s.quarters.settle(w, h)
             id => if is_site(id) { site.resize(mut s.site, w, h) }
@@ -81,6 +81,7 @@ fn State.on_grid(mut s: State, a: grid.Action, mut cmds: ui.Cmds<Msg>) needs { s
         .New => if s.grid.kind is .People { s.create("notes/New person", "---\ntags:\n  - person\n---\n") } else { s.create("notes/Untitled", "") }
         .Set { path, name, value } => if ends_in(path, "md") { s.set_property(path, name, value) }
         .Trash(path) => trash(mut s, path)
+        .Colors(path, at) => s.menu = .Some(Menu { of: .Paper(path.clone()), at })
         .Menu(path, at) => s.menu = .Some(Menu { of: .Note(path.clone()), at })
         .Fit => s.fit()
         .Focus(id) => cmds.focus(id)

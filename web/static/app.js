@@ -125,7 +125,8 @@ const waiting = [];
 let decoding = 0;
 async function thumbnail(id,path,width) {
   textures.set(id,null);
-  waiting.push([id,picture(path).catch(()=>null),width]);
+  // One of the app's own drawings comes as its text.
+  waiting.push([id,path.startsWith("<svg") ? new Blob([path],{type:"image/svg+xml"}) : picture(path).catch(()=>null),width]);
   if (decoding === 2) return;
   decoding++;
   while (waiting.length) await decode(...waiting.shift());
@@ -282,7 +283,7 @@ function cover(on) {
   watcher=new CloseWatcher();
   watcher.onclose=()=>{ watcher=null; send(112); };
 }
-function status(p,n,dark,typing,more,blocked,unsaved,covered) {
+function status(p,n,dark,typing,more,blocked,unsaved,covered,paper) {
   if (covered!==!!watcher) cover(covered);
   host.covered = covered; host.more = more; host.typing = typing; host.blocked = blocked; host.unsaved = unsaved;
   if (unsaved) saving ||= setTimeout(save,SAVE_MS);
@@ -297,8 +298,10 @@ function status(p,n,dark,typing,more,blocked,unsaved,covered) {
     if (themeName && name!==color()) localStorage.setItem("theme", name);
     themeName = name;
     document.documentElement.classList.toggle("light",!dark);
-    theme.content = dark ? "#100f0f" : "#fffcf0";
   }
+  // The phone's status bar goes with the page, also when that is a note on colored paper.
+  const back = paper ? "#"+paper.toString(16).padStart(6,"0") : dark ? "#100f0f" : "#fffcf0";
+  if (theme.content !== back) theme.content = back;
 }
 // A new version downloads in the background. The page moves to it by reloading, which keeps the tabs,
 // the places in them and unsent edits. It waits until the window is hidden or nobody has touched it for

@@ -59,7 +59,7 @@ pub enum Panel { None, Menu, Tabs }
 
 /// Whose sheet is on screen.
 @derive(Copy, Eq)
-enum Cover { None, Find, Name, Task, Board, Menu, Tabs }
+enum Cover { None, Find, Name, Task, Board, Menu, Tabs, Context }
 
 pub struct Hand {
     hold: Hold = .None
@@ -94,6 +94,10 @@ pub struct Hand {
     pick: Option<u64> = .None
     /// 0 in its place, 1 slid away.
     fab: motion.Value = motion.Value { x: 0.0, v: 0.0, to: 0.0 }
+    /// How much of the header of a page of cards is scrolled away, and since when nothing moved it.
+    bar: motion.Value = motion.Value { x: 0.0, v: 0.0, to: 0.0 }
+    stirred: bool = false
+    calm: f64 = 0.0
     /// The highest or lowest the finger got while scrolling this way.
     turn: f32 = 0.0
     row: motion.Value = motion.Value { x: 0.0, v: 0.0, to: 0.0 }
@@ -112,6 +116,10 @@ const SLOP: f32 = 8.0
 const EDGE_W: f32 = 28.0
 const GLIDE: motion.Spring = motion.Spring { duration: 0.34, bounce: 0.0 }
 const HEADER: f32 = 44.0
+/// The header over cards: a search as wide as the page.
+const CARDS_HEADER: f32 = 60.0
+/// A header left half way finishes its move after this long.
+const CALM_MS: f64 = 90.0
 pub const FAB: f32 = 56.0
 const FAB_GAP: f32 = 16.0
 const MENU_ROW: f32 = 52.0
@@ -126,6 +134,20 @@ pub fn State.phone(s: State) -> bool { s.mobile.touch && s.w < NARROW }
 
 /// The bar at the top of the page.
 pub fn State.bar(s: State) -> f32 { if s.phone() { s.mobile.top + HEADER } else { BAR } }
+
+/// Whether a page is cards under a header that scrolls away with them.
+fn cards(page: Page) -> bool { page is .View(id) && (id == "notes" || id == "people") }
+
+/// What that header covers of the page.
+fn State.lid(s: State) -> f32 { s.mobile.top + CARDS_HEADER }
+
+/// The cards moved this far under their header, and it moves with them.
+fn State.tuck(mut s: State, by: f32) {
+    if !s.phone() || by == 0.0 { return }
+    // Near the top it is never further away than the page itself.
+    s.hand.bar = motion.rest(std.num.min(std.num.clamp(s.hand.bar.x + by, 0.0, CARDS_HEADER), std.num.max(grid.offset(s.grid), 0.0)))
+    s.hand.stirred = true
+}
 
 /// How high a message over the page is. A finger needs more room for its buttons.
 fn State.strip_h(s: State) -> f32 { if s.phone() { 52.0 } else { 40.0 } }
@@ -152,6 +174,7 @@ pub fn State.typing(s: State) -> bool {
 fn State.drawer_width(s: State) -> f32 { std.num.min(320.0, s.w - 56.0) }
 
 fn State.cover(s: State) -> Cover {
+    if s.menu is .Some(m) && (m.of is .Paper(_) || !s.items(m.of).is_empty()) { return .Context }
     if s.finding() { return .Find }
     if s.naming is .Some(n) && !n.here { return .Name }
     if s.capturing() { return .Task }
@@ -172,8 +195,17 @@ fn State.sheet_height(s: State, c: Cover) -> f32 {
         .Task => foot + 130.0
         .Menu => foot + MENU_ROW * menu().len().to_f32()
         .Tabs => foot + TAB_ROW + s.tab_room()
+        .Context => foot + s.menu_height()
         .Board => if s.planner is .Some(pl) { std.num.min(foot + board.sheet_height(pl.board), s.h - s.sheet_top()) } else { 0.0 }
     }
+}
+
+fn State.menu_height(s: State) -> f32 {
+    let .Some(m) = s.menu else { return 0.0 }
+    if m.of is .Paper(_) { return papers_height(papers_room(s.w), true) }
+    let high: f32 = 0.0
+    for item in s.items(m.of) { high += if item is .Rule { 9.0 } else { look.TOUCH } }
+    high
 }
 
 /// Where the highest sheet ends.
@@ -193,7 +225,9 @@ fn State.sheet(s: State) -> look.Sheet {
     let height = std.num.max(s.sheet_height(c), 1.0)
     // One that just opened hasn't been placed yet.
     let y = if s.reduced { 0.0 } else if c != s.hand.cover { height } else { s.hand.sheet.x }
-    look.Sheet { on: true, y, shade: 1.0 - std.num.clamp(y / height, 0.0, 1.0), top: s.mobile.top, bottom: s.sheet_foot(), inset: s.sheet_inset(), tall: c is .Find }
+    // While choosing its color, the note itself has to be seen.
+    let most: f32 = if s.menu is .Some(m) && m.of is .Paper(_) { 0.3 } else { 1.0 }
+    look.Sheet { on: true, y, shade: most * (1.0 - std.num.clamp(y / height, 0.0, 1.0)), top: s.mobile.top, bottom: s.sheet_foot(), inset: s.sheet_inset(), tall: c is .Find }
 }
 
 /// Bring a sheet that just opened up from the bottom. Called after every message.
@@ -224,7 +258,7 @@ pub fn State.covering(s: State) -> Option<Msg> {
     if s.viewer is .Some { return .Some(.CloseViewer) }
     if s.phone() && s.hand.drawer.to > 0.0 { return .Some(.Run(.ToggleSidebar)) }
     let c = s.cover()
-    if c is .None { .None } else { .Some(closing(c)) }
+    if c is .None { if s.phone() && cards(s.tabs[s.at].page) && grid.filtering(s.grid) { .Some(.Grid(.CloseFilter)) } else { .None } } else { .Some(closing(c)) }
 }
 
 fn closing(c: Cover) -> Msg {
@@ -232,6 +266,7 @@ fn closing(c: Cover) -> Msg {
         .Find => .Find(.Dismiss)
         .Board | .Task => .Board(.Dismiss)
         .Name => .Dismiss
+        .Context => .CloseMenu
         _ => .Panel(.None)
     }
 }
@@ -244,6 +279,7 @@ fn State.dismisses(s: State, msg: Msg) -> bool {
         .Find => msg is .Find(.Dismiss)
         .Board | .Task => msg is .Board(.Dismiss)
         .Name => msg is .Dismiss
+        .Context => msg is .CloseMenu
         _ => msg is .Panel(.None)
     }
 }
@@ -304,7 +340,7 @@ pub fn touch(mut s: State, id: u32, kind: u32, x: f32, y: f32, time_ms: f64) -> 
     if kind == 5 {
         let top = s.bar() + (if s.notice.is_empty() { 0.0 } else { s.strip_h() })
         if s.hand.hold is .Undecided && s.hand.drawer.x == 0.0 && s.cover() is .None && s.menu.is_none() &&
-            s.held_down(x, y - top) { s.hand.hold = .Spent }
+            s.held_down(x, if cards(s.tabs[s.at].page) { y } else { y - top }) { s.hand.hold = .Spent }
         return s.holding()
     }
     // A finger that stopped before lifting throws nothing.
@@ -321,6 +357,7 @@ fn State.held_down(mut s: State, x: f32, y: f32) -> bool needs { ui.WindowHost }
     match s.place() {
         "quarters" => s.quarters.hold(x, y)
         "notes" | "people" => {
+            if y < s.lid() - s.hand.bar.x { return false }
             let .Some(path) = s.grid.note_at(x, y) else { return false }
             s.menu = .Some(Menu { of: .Note(path), at: look.Spot { x, y } })
             true
@@ -518,6 +555,7 @@ fn State.land(mut s: State) {
     s.hand.back = motion.rest(0.0)
     s.hand.under = .None
     s.hand.fab.to = 0.0
+    s.hand.bar = motion.rest(0.0)
     if s.hand.drawer.to > 0.0 { s.move_drawer(false) }
 }
 
@@ -531,12 +569,19 @@ pub fn animate(mut s: State, time_ms: f64) -> bool {
         if time_ms - s.hand.t0 > HOLD_MS { s.hand.panel = .Menu; s.meet_sheet() }
         return true
     }
+    let part = s.hand.bar.x > 0.0 && s.hand.bar.x < CARDS_HEADER && s.hand.bar.to == s.hand.bar.x
+    if s.hand.stirred { s.hand.stirred = false; s.hand.calm = time_ms }
+    else if part && s.hand.hold is .None && time_ms - s.hand.calm > CALM_MS {
+        // Cards that begin under the header have no room to lose it.
+        s.hand.bar.to = if s.hand.bar.x > CARDS_HEADER / 2.0 && grid.offset(s.grid) >= CARDS_HEADER { CARDS_HEADER } else { 0.0 }
+        part = false
+    }
     // The first frame after a rest has no past to catch up on.
     let dt = if s.hand.clock > 0.0 { std.num.clamp(((time_ms - s.hand.clock) / 1000.0).to_f32(), 0.0, 0.05) } else { 0.0 }
     s.hand.clock = time_ms
     let more = s.advance(dt)
     if !more { s.hand.clock = 0.0 }
-    more || s.holding() || s.hand.due is .Some
+    more || part || s.holding() || s.hand.due is .Some
 }
 
 fn State.advance(mut s: State, dt: f32) -> bool {
@@ -560,6 +605,7 @@ fn State.advance(mut s: State, dt: f32) -> bool {
     }
     if motion.moving(s.hand.pull) { let _ = motion.advance(mut s.hand.pull, GLIDE, quick, 0.5); more = true }
     if motion.moving(s.hand.tools) { let _ = motion.advance(mut s.hand.tools, GLIDE, quick, 0.5); more = true }
+    if motion.moving(s.hand.bar) { let _ = motion.advance(mut s.hand.bar, GLIDE, quick, 0.5); more = true }
     if motion.moving(s.hand.fab) { let _ = motion.advance(mut s.hand.fab, GLIDE, quick, 0.004); more = true }
     if s.advance_viewer(quick) { more = true }
     more

@@ -102,7 +102,7 @@ fn phone(s: State, p: look.Palette, mut v: ui.View<Msg>) {
             // The page behind moves a third as far, so it seems to lie deeper.
             let x = (back - s.w) / 3.0
             v.row("under", look.over(x, 0.0, s.w, s.h)) { mut v =>
-                v.col("page", ui.Box { w: .Fixed(s.w), h: .Fill }) { mut v => header(s, under, p, mut v); body(s, under, p, mut v) }
+                v.col("page", ui.Box { w: .Fixed(s.w), h: .Fill }) { mut v => leaf(s, under, p, mut v) }
             }
         }
         shade(mut v, "behind", 0.0, 0.3 * (1.0 - back / s.w), .None)
@@ -113,9 +113,7 @@ fn phone(s: State, p: look.Palette, mut v: ui.View<Msg>) {
     v.row("root", ui.Box { w: .Fixed(s.w + x), h: .Fill, pad: ui.Insets { left: x } }) { mut v =>
         let st = v.style(ui.Style { bg: .Some(p.bg), overlay: back > 0.0, blocks_input: false, clip_children: true })
         v.col("main", ui.Box { w: .Fixed(s.w), h: .Fill, style: st }) { mut v =>
-            header(s, s.tabs[s.at].page, p, mut v)
-            pulled(s, p, mut v)
-            body(s, s.tabs[s.at].page, p, mut v)
+            leaf(s, s.tabs[s.at].page, p, mut v)
             if s.tooling() { toolbar(s, p, mut v) }
             if s.mobile.keyboard > 0.0 { v.spacer("keyboard", .Fill, .Fixed(s.mobile.keyboard)) }
         }
@@ -145,6 +143,54 @@ fn phone(s: State, p: look.Palette, mut v: ui.View<Msg>) {
     }
 }
 
+/// A page with its header. Cards run under theirs, which moves away with them.
+fn leaf(s: State, page: Page, p: look.Palette, mut v: ui.View<Msg>) {
+    if !cards(page) { header(s, page, s.sheet_of(page, p), mut v); pulled(s, p, mut v); body(s, page, p, mut v); return }
+    let .View(id) = page else { return }
+    v.stack("leaf", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        v.col("cards", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            if s.hand.pull.x > 0.0 { v.spacer("pulled", .Fill, .Fixed(s.hand.pull.x)) }
+            place(s, id, p, mut v)
+        }
+        if s.hand.pull.x > 0.0 { v.col("pulling", ui.Box { pad: ui.Insets { top: s.lid() } }) { mut v => pulled(s, p, mut v) } }
+        lid(s, p, mut v)
+    }
+}
+
+/// The header over cards: one search as wide as the page, with the sidebar and the tabs in it.
+fn lid(s: State, p: look.Palette, mut v: ui.View<Msg>) {
+    let y = -s.hand.bar.x
+    let high = s.lid()
+    let under = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(p.bg) })
+    let fade = v.style(ui.Style { overlay: true, blocks_input: false, gradient: .Some(ui.Gradient { from: p.bg, to: p.bg.with_alpha(0.0), vertical: true }) })
+    let up = look.on_raised(p)
+    v.col("lid", look.over(0.0, y, s.w, high + 14.0)) { mut v =>
+        v.col("bar", ui.Box { w: .Fixed(s.w), h: .Fixed(high), justify: .End, pad: ui.Insets { left: 10.0 + s.mobile.left, right: 10.0 + s.mobile.right, bottom: 10.0 }, style: under }) { mut v =>
+            let pill = v.style(ui.Style { bg: .Some(p.raised), radius: 24.0 })
+            v.row("pill", ui.Box { h: .Fixed(48.0), align: .Center, pad: ui.Insets.xy(2.0, 0.0), style: pill }) { mut v =>
+                press(mut v, "menu", up, "menu", "Show sidebar", p.side_muted, .Run(.ToggleSidebar))
+                v.row("search", ui.Box { w: .Fill, h: .Fixed(look.TOUCH), align: .Center }) { mut v => grid.search(s.grid, p, mut v) { move m => Msg.Grid(move m) } }
+                if !grid.filtering(s.grid) { tab_count(s, up, mut v) }
+            }
+        }
+        if grid.offset(s.grid) > 0.0 { v.rect("fade", ui.Box { w: .Fixed(s.w), h: .Fixed(14.0), style: fade }) } else { v.spacer("fade", .Fill, .Fixed(14.0)) }
+    }
+    // What the status bar covers stays readable once the header is gone.
+    if s.mobile.top > 0.0 { v.rect("status", ui.Box { h: .Fixed(s.mobile.top), style: v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(p.bg.with_alpha(0.82)) }) }) }
+}
+
+fn tab_count(s: State, p: look.Palette, mut v: ui.View<Msg>) {
+    let st = v.style(ui.Style { radius: 10.0, bg: .Some(ui.Color.clear()), pressed_bg: .Some(p.active) })
+    v.row("tabs", ui.Box { w: .Fixed(look.TOUCH), h: .Fixed(look.TOUCH), align: .Center, justify: .Center, style: st }) { mut v =>
+        let box = v.style(ui.Style { radius: 6.0, border: .Some(p.side_muted), border_w: 1.75 })
+        v.row("count", ui.Box { w: .Fixed(21.0), h: .Fixed(21.0), align: .Center, justify: .Center, style: box }) { mut v =>
+            v.text("n", "${s.tabs.len()}", v.style(face(p.side_muted, 12.0, ui.FACE_SEMIBOLD)))
+        }
+    }
+    v.on_click(.Panel(.Tabs))
+    v.describe_label("Open tabs")
+}
+
 fn header(s: State, page: Page, p: look.Palette, mut v: ui.View<Msg>) {
     let bg = v.style(ui.Style { bg: .Some(p.bg) })
     v.row("header", ui.Box { h: .Fixed(s.bar()), align: .Center, pad: ui.Insets { left: 4.0 + s.mobile.left, right: 4.0 + s.mobile.right, top: s.mobile.top }, style: bg }) { mut v =>
@@ -153,15 +199,8 @@ fn header(s: State, page: Page, p: look.Palette, mut v: ui.View<Msg>) {
         // A page says its own name large, right below.
         let name = if page is .Note(_) { s.title(page) } else { "" }
         v.text_box("title", name, .Fill, .Fixed(look.TOUCH), v.style(ui.Style { pad: ui.Insets.xy(6.0, 0.0), ..face(p.text, TITLE_PT, ui.FACE_SEMIBOLD) }))
-        let st = v.style(ui.Style { radius: 10.0, bg: .Some(ui.Color.clear()), pressed_bg: .Some(p.active) })
-        v.row("tabs", ui.Box { w: .Fixed(look.TOUCH), h: .Fixed(look.TOUCH), align: .Center, justify: .Center, style: st }) { mut v =>
-            let box = v.style(ui.Style { radius: 6.0, border: .Some(p.side_muted), border_w: 1.75 })
-            v.row("count", ui.Box { w: .Fixed(21.0), h: .Fixed(21.0), align: .Center, justify: .Center, style: box }) { mut v =>
-                v.text("n", "${s.tabs.len()}", v.style(face(p.side_muted, 12.0, ui.FACE_SEMIBOLD)))
-            }
-        }
-        v.on_click(.Panel(.Tabs))
-        v.describe_label("Open tabs")
+        if page is .Note(path) && dresses(path) { press(mut v, "colors", p, "palette", "Color and background", p.side_muted, .OpenMenu(.Paper(path.clone()), look.Spot {})) }
+        tab_count(s, p, mut v)
         press(mut v, "search", p, "search", "Go to note", p.side_muted, .Run(.Switch))
     }
 }

@@ -13,6 +13,8 @@ pub enum Subject {
     Text { under: edit.Under, picked: bool }
     /// The checkbox on a line of the open note.
     Box(u64)
+    /// The color and drawing of a note, by its path.
+    Paper(str)
 }
 
 pub struct Menu { of: Subject, at: look.Spot }
@@ -56,10 +58,10 @@ fn State.items(s: State, of: Subject) -> Vec<Item> {
                 all.push(row("open", "file-text", "Open", "", .OpenPath(path.clone())))
                 all.push(row("tab", "plus", "Open in new tab", "", .OpenTab(path.clone())))
             }
-            if !here && e.ext == "md" && s.place() == "notes" {
+            if e.ext == "md" && dresses(path) && (here || s.place() == "notes") {
                 let pinned = e.props.any { q => q.name == "pinned" && q.value is .Bool(true) }
-                all.push(row("pin", "pin", if pinned { "Unpin" } else { "Pin" }, "", .Grid(.Pin(path.clone()))))
-                all.push(row("color", "palette", "Color", "", .Grid(.Colors(path.clone()))))
+                all.push(row("pin", "pin", if pinned { "Unpin" } else { "Pin" }, "", .Paint(path.clone(), "pinned", if pinned { "" } else { "true" })))
+                all.push(row("color", "palette", "Color and background", "", .OpenMenu(.Paper(path.clone()), if s.menu is .Some(m) { m.at } else { look.Spot {} })))
             }
             all.push(row("copy", "link", "Copy link", "", .Act(.Copy("[[${name_of(path)}]]"))))
             if renames(path) { all.push(row("rename", "pencil", "Rename", if here { "⌘R" } else { "" }, .RenameNote(path.clone()))) }
@@ -105,6 +107,7 @@ fn State.items(s: State, of: Subject) -> Vec<Item> {
             for k in edit.kinds() { all.push(row(k.name, k.icon, k.name, if k.letter == " " { "" } else { "[${k.letter}]" }, .SetBox(line, k.letter.clone()))) }
             all
         }
+        .Paper(_) => []
         .Tabs => {
             let all: Vec<Item> = []
             for i in 0..s.tabs.len() { all.push(row("tab$i", if i == s.at { "check" } else { icon_of(s.tabs[i].page) }, s.title(s.tabs[i].page), "", .PickTab(i))) }
@@ -118,6 +121,7 @@ fn renames(path: str) -> bool { !path.starts_with("site/") }
 
 fn context_menu(s: State, m: Menu, p: look.Palette, mut v: ui.View<Msg>) {
     let up = look.on_raised(p)
+    if m.of is .Paper(path) { papers(s, path, m.at, up, mut v); return }
     let all = s.items(m.of)
     if all.is_empty() { return }
     let rules = all.filter { x => x is .Rule }.len()

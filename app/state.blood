@@ -29,6 +29,8 @@ pub struct Note {
     /// The properties of an ordinary note, and the revision the form was made from.
     pub form: Option<form.State> = .None
     pub head_rev: Option<u64> = .None
+    /// All its properties are about its sheet, so there are no fields above the text.
+    worn: bool = false
     /// A note without properties is getting its first.
     pub naming_property: bool = false
 }
@@ -104,6 +106,8 @@ pub struct State {
     pub hints: Option<Hints> = .None
     /// The small pictures beside the ones on offer for a property, while they are.
     pub small: Map<str, form.Thumbnail> = Map.new()
+    /// The drawings on screen that aren't on a card: behind the open note and in the panel of colors.
+    pub arts: Map<str, ui.ImageId> = Map.new()
     /// The rendered page beside the note, following what is typed.
     pub preview: Option<Preview> = .None
     /// The note being given a new name.

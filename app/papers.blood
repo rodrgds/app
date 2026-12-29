@@ -1,0 +1,175 @@
+/// The color and the drawing of a note's sheet: where the open note gets them from, and the panel that
+/// chooses them. Both are properties of the note. A choice shows at once and leaves the panel open.
+namespace app
+
+/// Colors in a row of the panel, and drawings. The first of each is none.
+const ACROSS: u64 = 6
+const SCENES_ACROSS: u64 = 5
+const LABEL: f32 = 32.0
+
+fn State.dress(s: State, path: str) -> (str, str) { if vault.lookup(s.index, path) is .Some(e) { grid.dress(e) } else { ("", "") } }
+
+/// Whether a note can have a sheet: those with a card on the Notes page.
+fn dresses(path: str) -> bool { (path.starts_with("notes/") || path.starts_with("inbox/")) && ends_in(path, "md") }
+
+/// The palette of a page: a note's own sheet, or the app's.
+fn State.sheet_of(s: State, page: Page, p: look.Palette) -> look.Palette {
+    if !(page is .Note(_)) { return p }
+    let .Note(path) = page else { return p }
+    let (color, scene) = s.dress(path)
+    look.note_palette(p, color, scene)
+}
+
+/// The sheet of the page on screen as 0xRRGGBB, or 0. The phone's status bar takes it.
+pub fn State.status_rgb(s: State) -> u32 {
+    let .Note(path) = s.tabs[s.at].page else { return 0 }
+    let (color, scene) = s.dress(path)
+    look.sheet_rgb(color, scene, s.dark) ?? 0
+}
+
+struct Art { key: str, scene: str, color: str, w: f32 }
+
+fn State.scene_width(s: State) -> f32 { if s.phone() { s.w } else { std.num.min(520.0, s.page_width() * 0.6) } }
+
+fn tile_key(scene: str, dark: bool) -> str { "tile:$scene:$dark" }
+fn page_key(scene: str, color: str, dark: bool, w: f32) -> str { "page:$scene:$color:$dark:${w.to_u64()}" }
+
+/// The drawings the page needs now.
+fn State.arts_wanted(s: State) -> Vec<Art> {
+    let out: Vec<Art> = []
+    if s.menu is .Some(m) && m.of is .Paper(_) {
+        for name in look.SCENES { out.push(Art { key: tile_key(name, s.dark), scene: name.clone(), color: "", w: 72.0 }) }
+    }
+    if s.tabs[s.at].page is .Note(path) {
+        let (color, scene) = s.dress(path)
+        // It is soft and lies behind text, so it doesn't need every pixel of the screen.
+        if !scene.is_empty() { out.push(Art { key: page_key(scene, color, s.dark, s.scene_width()), scene: move scene, color: move color, w: s.scene_width() * 0.75 }) }
+    }
+    out
+}
+
+/// Draw the next one that is missing and let go of those nobody shows any more.
+fn State.next_art(mut s: State) -> bool needs { std.sys.Fs, ui.WindowHost, Thumbnails } {
+    let want = s.arts_wanted()
+    if want.is_empty() && s.arts.is_empty() { return false }
+    let gone: Vec<ui.ImageId> = []
+    for key in s.arts.keys() {
+        if want.any({ a => a.key == key }) { continue }
+        if s.arts.remove(key) is .Some(id) { gone.push(id) }
+    }
+    release(s.host, gone)
+    for a in want {
+        if s.arts.contains(a.key) { continue }
+        let (id, _) = s.upload(look.scene(a.scene, a.color, s.dark), ui.Size { w: a.w, h: a.w * look.SCENE_RATIO }) ?? (ui.ImageId { raw: 0 }, ui.Size { w: 0.0, h: 0.0 })
+        s.arts.insert(a.key.clone(), id)
+        return true
+    }
+    false
+}
+
+/// The drawing at the bottom of the open note, behind its text.
+fn State.scene_behind(s: State, path: str, p: look.Palette, mut v: ui.View<Msg>) {
+    let (color, scene) = s.dress(path)
+    if scene.is_empty() || s.mobile.keyboard > 0.0 { return }
+    let w = s.scene_width()
+    let id = s.arts.get(page_key(scene, color, s.dark, w)) ?? return
+    if id.raw == 0 { return }
+    let h = w * look.SCENE_RATIO
+    v.row("scene", ui.Box { w: .Fill, h: .Fill, align: .End, justify: .End }) { mut v =>
+        v.stack("art", ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
+            v.image("image", ui.Size { w, h }, id)
+            // On a wide page it ends somewhere: there it fades into the sheet.
+            if w < s.page_width() { v.rect("fade", ui.Box { w: .Fixed(w * 0.4), h: .Fill, style: v.style(ui.Style { gradient: .Some(ui.Gradient { from: p.bg, to: p.bg.with_alpha(0.0) }) }) }) }
+        }
+        v.decorative()
+    }
+}
+
+/// The size of one drawing in the panel, for the room it has across.
+fn tile(room: f32) -> f32 { std.f32.floor((room - 8.0 * (SCENES_ACROSS - 1).to_f32()) / SCENES_ACROSS.to_f32()) }
+
+fn rows(count: u64, across: u64) -> f32 { ((count + across - 1) / across).to_f32() }
+
+fn dot(phone: bool) -> f32 { if phone { look.TOUCH } else { 28.0 } }
+
+fn papers_height(room: f32, phone: bool) -> f32 {
+    LABEL * 2.0 + rows(look.PAPERS.len() + 1, ACROSS) * (dot(phone) + 8.0) + rows(look.SCENES.len() + 1, SCENES_ACROSS) * (tile(room) + 8.0) + 6.0
+}
+
+fn papers_room(w: f32) -> f32 { w - 40.0 }
+
+fn papers(s: State, path: str, at: look.Spot, p: look.Palette, mut v: ui.View<Msg>) {
+    let (color, scene) = s.dress(path)
+    let pinned = if vault.lookup(s.index, path) is .Some(e) { e.props.any { q => q.name == "pinned" && q.value is .Bool(true) } } else { false }
+    let room = if p.sheet.on { papers_room(s.w) } else { 206.0 }
+    let height = papers_height(room, p.sheet.on)
+    look.menu(mut v, "menu", p, at, (height / look.MENU_ROW).to_u64() + 1, 0, .CloseMenu, .None) { mut v =>
+        v.col("papers", ui.Box { h: .Fixed(height), pad: ui.Insets.xy(if p.sheet.on { 12.0 } else { 8.0 }, 0.0) }) { mut v =>
+            v.row("top", ui.Box { h: .Fixed(LABEL), align: .Center }) { mut v =>
+                title(mut v, "color", "Color", p)
+                let st = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(p.active), pressed_bg: .Some(p.edge), radius: look.RADIUS })
+                v.row("pin", ui.Box { w: .Hug, h: .Fixed(LABEL), align: .Center, gap: 6.0, pad: ui.Insets.xy(8.0, 0.0), style: st }) { mut v =>
+                    look.icon(mut v, "icon", "pin", 14.0, if pinned { p.accent } else { p.side_muted })
+                    v.text("label", if pinned { "Unpin" } else { "Pin" }, v.style(ui.Style { color: .Some(p.text), font: ui.Font.sized(13.0, ui.FACE_MEDIUM), text_trim: .Cap }))
+                }
+                v.on_click(.Paint(path.clone(), "pinned", if pinned { "" } else { "true" }))
+                v.describe_click_label(if pinned { "Unpin" } else { "Pin" })
+            }
+            v.col("colors", ui.Box { gap: 8.0 }) { mut v =>
+                for r in 0..rows(look.PAPERS.len() + 1, ACROSS).to_u64() {
+                    v.row_ix(r, ui.Box { justify: .SpaceBetween }) { mut v =>
+                        for i in r * ACROSS..std.num.min((r + 1) * ACROSS, look.PAPERS.len() + 1) {
+                            let name = if i == 0 { "" } else { look.PAPERS[i - 1] }
+                            swatch(mut v, i, path, name, color == name, dot(p.sheet.on), p)
+                        }
+                    }
+                }
+            }
+            v.spacer("gap", .Fill, .Fixed(8.0))
+            title(mut v, "background", "Background", p)
+            v.col("scenes", ui.Box { gap: 8.0 }) { mut v =>
+                for r in 0..rows(look.SCENES.len() + 1, SCENES_ACROSS).to_u64() {
+                    v.row_ix(r, ui.Box { gap: 8.0 }) { mut v =>
+                        for i in r * SCENES_ACROSS..std.num.min((r + 1) * SCENES_ACROSS, look.SCENES.len() + 1) {
+                            let name = if i == 0 { "" } else { look.SCENES[i - 1] }
+                            s.scene_tile(mut v, i, path, name, scene == name, tile(room), p)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn title(mut v: ui.View<Msg>, key: str, text: str, p: look.Palette) {
+    v.text_box(key, text, .Fill, .Fixed(LABEL), v.style(ui.Style { color: .Some(p.side_muted), font: ui.Font.sized(12.5, ui.FACE_SEMIBOLD), text_trim: .Cap }))
+}
+
+fn around(chosen: bool, fill: ui.Color, radius: f32, p: look.Palette) -> ui.Style {
+    ui.Style { bg: .Some(fill), radius, border: .Some(if chosen { p.text } else { p.edge }), border_w: if chosen { 2.5 } else { 1.0 }, hover_border: .Some(p.text), pressed_border: .Some(p.text), clip_children: true }
+}
+
+fn swatch(mut v: ui.View<Msg>, i: u64, path: str, name: str, chosen: bool, size: f32, p: look.Palette) {
+    let fill = look.paper(p, name) ?? (if p.dark { look.dark() } else { look.light() }).bg
+    v.row_ix(i, ui.Box { w: .Fixed(size), h: .Fixed(size), align: .Center, justify: .Center, style: v.style(around(chosen, fill, size / 2.0, p)) }) { mut v =>
+        if chosen { look.icon(mut v, "icon", "check", size * 0.42, p.text) } else if name.is_empty() { look.icon(mut v, "icon", "x", size * 0.38, p.muted) }
+    }
+    v.on_click(.Paint(path.clone(), "color", name.clone()))
+    v.describe_label(if name.is_empty() { "No color" } else { name })
+}
+
+fn State.scene_tile(s: State, mut v: ui.View<Msg>, i: u64, path: str, name: str, chosen: bool, size: f32, p: look.Palette) {
+    let fill = if name.is_empty() { (if p.dark { look.dark() } else { look.light() }).bg } else { ui.Color.from_rgb(look.scene_rgb(name, p.dark), 1.0) }
+    v.stack_ix(i, ui.Box { w: .Fixed(size), h: .Fixed(size), style: v.style(around(chosen, fill, 10.0, p)) }) { mut v =>
+        if name.is_empty() {
+            v.row("none", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v => look.icon(mut v, "icon", if chosen { "check" } else { "x" }, 17.0, if chosen { p.text } else { p.muted }) }
+        } else {
+            let id = s.arts.get(tile_key(name, s.dark)) ?? return
+            if id.raw == 0 { return }
+            let h = size * look.SCENE_RATIO
+            v.col("art", look.over(0.0, size - h, size, h)) { mut v => v.image("image", ui.Size { w: size, h }, id) }
+        }
+    }
+    v.on_click(.Paint(path.clone(), "background", name.clone()))
+    v.describe_label(if name.is_empty() { "No background" } else { name })
+}
