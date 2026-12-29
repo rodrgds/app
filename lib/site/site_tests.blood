@@ -24,9 +24,9 @@ test "A changed note can still refer to published notes. Images need both a file
     let a = "site/posts/a.md"
     let b = "site/posts/b.md"
     let snap = "site/posts/a.published.json"
-    let index = vault.Index { root: "", folders: [], entries: [file("site/assets/a.png"), file(MEDIA), file(a), file(snap), file(b)] }
+    let entries = [file("site/assets/a.png"), file(MEDIA), file(a), file(snap), file(b)]
     let s = State {}
-    let paths = refresh(mut s, index)
+    let paths = catalog(mut s, entries)
     assert paths.len() == 4 && paths[0] == MEDIA && paths[1] == snap
     put(mut s, MEDIA, r#"{"version":1,"files":[{"id":1,"file":"a.png","mimeType":"image/png"}]}"#)
     assert s.media_problems.is_empty()
@@ -81,4 +81,23 @@ test "The shelf mounts only visible rows and moves the requested pictures with t
     assert out[0] is .Read("site/faves/12.md")
     assert wanted(s)[0].path != requests[0].path
     w.close()
+}
+
+test "A field edit touches only its value and rejects concurrent body changes" {
+    let source = "---\r\nslug: blue  # keep\r\ntitle: 'Old'  # title\r\nunknown: [1, two]\r\npublishedAt: 2026-03-01\r\n---\r\nBody\r\n"
+    let s = new()
+    let body = edit(mut s, "site/posts/blue.md", source)
+    assert source[body..] == "Body\r\n"
+    let out: Vec<Action> = []
+    on(mut s, .Edit(.Set("title", "New")), mut out)
+    let .Property(patch) = out[0] else { assert false; return }
+    assert apply(patch, source)? == source.replace("'Old'", "\"New\"")
+    assert (try apply(patch, "$source!")) is .Err(.Changed)
+}
+
+test "Every collection starts as a valid draft" {
+    for place in ["posts", "cv", "cv-skills", "uses", "faves", "socials", "pages"] {
+        let .Some(d) = draft(New { place: place.clone(), title: "Day: one", day: "2026-03-15" }) else { assert false; return }
+        assert check(d.path, d.text).is_empty()
+    }
 }

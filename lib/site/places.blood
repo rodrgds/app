@@ -9,6 +9,10 @@ pub struct Picture { pub path: str, pub size: ui.Size }
 
 pub enum Action {
     Open(str)
+    Property(Patch)
+    Jump { path: str, line: u64 }
+    PickPicture { path: str, key: str }
+    Publish(Request)
     OpenUrl(str)
     /// Return the current note to the in-place editor.
     Read(str)
@@ -18,6 +22,7 @@ pub enum Action {
 
 pub enum Msg {
     Show(str)
+    Edit(Edit)
     OpenUrl(str)
     Focus(ui.Id)
     New(ui.Id, str)
@@ -136,6 +141,7 @@ priv fn list(mut s: State) {
 pub fn show(mut s: State, id: str) {
     let k = kind("site/$id/x.md") ?? return
     let spec = schema(k)
+    s.editor = .None
     s.page = k
     s.place = id.clone()
     s.heading = spec.title
@@ -215,6 +221,7 @@ priv fn visit(s: State, path: str, mut out: Vec<Action>) {
 
 pub fn on(mut s: State, move msg: Msg, mut out: Vec<Action>) {
     match move msg {
+        .Edit(edit) => edit_event(mut s, move edit, mut out)
         .Show(id) => show(mut s, id)
         .Focus(id) => out.push(.Focus(id))
         .OpenUrl(url) => if url.starts_with("https://") || url.starts_with("http://") { out.push(.OpenUrl(move url)) }

@@ -155,7 +155,7 @@ priv fn toolbar(mut v: ui.View<Msg>, s: State, focus: ui.Id, p: look.Palette) {
                 look.text_button(mut v, "add", p, "Create", .Primary, .Submit)
             } else {
                 look.icon(mut v, "search", "search", 16.0, p.muted)
-                let st = v.style(ui.Style { color: .Some(p.text), caret_ink: .Some(p.accent), font: ui.Font.sized(look.UI_PT, ui.FACE_REGULAR) })
+                let st = v.style(ui.Style { bg: .Some(p.bg), color: .Some(p.text), caret_ink: .Some(p.accent), font: ui.Font.sized(look.UI_PT, ui.FACE_REGULAR) })
                 v.text_field("filter", "Filter ${s.heading.lower()}", s.filter, ui.FieldSpec { style: st }) { move change => .Filter(move change) }
                 v.on_key(.Enter, ui.Mods {}, .Choose)
                 v.on_key(.Escape, ui.Mods {}, .Cancel)
@@ -173,7 +173,7 @@ pub fn draw<M: std.Clone + std.Storable>(s: State, p: look.Palette, mut v: ui.Vi
         v.stack("place", ui.Box { h: .Fill, style: bg }) { mut v =>
             let root = v.scope_id().child("frame").child("column").child("top").child("search")
             let focus = root.child("title")
-            if !s.creating {
+            if !s.creating && s.editor.is_none() {
                 v.key(.Char { ch: 'n' }, ui.Mods {}, .New(focus, ""))
                 v.key(.Char { ch: 'n' }, ui.Mods { cmd: true }, .New(focus, ""))
                 v.key(.Char { ch: '/' }, ui.Mods {}, .Focus(root.child("filter")))

@@ -1,0 +1,125 @@
+/// Read-only. Pass a copy of the fixture as the first argument.
+namespace app.site_demo
+
+priv fn audit(s: site.State) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let warnings: u64 = 0
+    for e in s.entries {
+        let state = match e.status { .Draft => "draft", .Published => "published", .Changed => "changed" }
+        let row = "${e.path}\t$state"
+        let keys: Vec<str> = []
+        for problem in e.problems {
+            if problem.warning { warnings += 1 }
+            else { keys.push(problem.key.clone()) }
+        }
+        keys.sort()
+        for key in keys { row.push("\t$key") }
+        std.sys.Stdio.write_out("$row\n")?
+    }
+    std.sys.Stdio.eprintln("${s.entries.len()} entries, $warnings link warnings, ${s.media_problems.len()} media problems")
+}
+
+priv struct Demo {
+    root: str
+    s: site.State
+    light: bool = false
+    failed: Set<str> = Set.new()
+    last: u32 = 0
+}
+
+priv fn draw(d: Demo, mut v: ui.View<site.Msg>) {
+    let p = if d.light { look.light() } else { look.dark() }
+    site.draw(d.s, p, mut v) { move msg => move msg }
+}
+
+priv fn handle(mut d: Demo, move msg: site.Msg, mut cmds: ui.Cmds<site.Msg>) {
+    let out: Vec<site.Action> = []
+    site.on(mut d.s, move msg, mut out)
+    for act in out {
+        if act is .Focus(id) { cmds.focus(id) }
+    }
+}
+
+priv fn load(d: Demo, req: site.Picture, host: u64, id: u32) -> Option<site.Image> needs { std.sys.Fs, ui.WindowHost } {
+    let bytes = std.sys.Fs.read("${d.root}/${req.path}") ?? return .None
+    let caps = image.Caps.default()
+    let info = image.probe(bytes.view_of(), caps) ?? return .None
+    let w = req.size.w * 2.0
+    let h = req.size.h * 2.0
+    let scale: u32 = 1
+    while scale < 8 && info.w.to_f32() * scale.to_f32() < 8.0 * w && info.h.to_f32() * scale.to_f32() < 8.0 * h { scale *= 2 }
+    let pic = if info.format is .Jpeg {
+        image.jpeg_decode_with(bytes.view_of(), caps, image.JpegOptions { scale }) ?? return .None
+    } else { image.decode(bytes.view_of(), caps) ?? return .None }
+    let k = std.num.min(w / pic.w.to_f32(), h / pic.h.to_f32())
+    if k < 1.0 {
+        pic = image.resize(pic, std.num.max(1, (k * pic.w.to_f32()).to_u32()), std.num.max(1, (k * pic.h.to_f32()).to_u32())) ?? return .None
+    }
+    if ui.WindowHost.image(host, id.to_u64(), pic.pixels.view_of(), pic.w.to_u64(), pic.h.to_u64()) == 0 { return .None }
+    .Some(site.Image { id: ui.ImageId { raw: id }, w: pic.w.to_f32(), h: pic.h.to_f32() })
+}
+
+priv fn next_image(mut d: Demo, host: u64) -> bool needs { std.sys.Fs, ui.WindowHost } {
+    if host == 0 { return false }
+    let wanted = site.wanted(d.s)
+    for req in wanted {
+        if d.failed.contains(req.path) { continue }
+        d.last += 1
+        if load(d, req, host, d.last) is .Some(pic) { d.s.images.insert(req.path.clone(), pic) }
+        else { let _ = d.failed.insert(req.path.clone()) }
+        return true
+    }
+    false
+}
+
+priv fn pose(mut d: Demo, name: str) {
+    site.show(mut d.s, name)
+}
+
+priv fn window(mut d: Demo, shots: str) needs { std.sys.Fs, ui.WindowHost } {
+    let r = ui.app.Runner.open<ui.app.Main, site.Msg>()
+    defer r.close()
+    r.set_fonts(look.faces())
+    let pages = ["posts", "cv", "faves", "uses", "socials"]
+    let at: u64 = 0
+    let frames: u64 = 0
+    pose(mut d, pages[0])
+    while r.next(mut d, { _d, mut sh => sh.window(ui.app.MAIN, "Tinta · Site", 900.0, 800.0) },
+        { _id, d, mut v => draw(d, mut v) }, { mut d, move m, mut cmds => handle(mut d, move m, mut cmds) }) {
+        if r.window(ui.app.MAIN) is .Some(info) && (info.w != d.s.width || info.h != d.s.height) {
+            site.resize(mut d.s, info.w, info.h)
+            r.invalidate_all()
+        }
+        if next_image(mut d, r.window_handle(ui.app.MAIN)) { r.invalidate_all(); r.wake_now(); continue }
+        if shots == "" { continue }
+        frames += 1
+        if frames >= 6 {
+            frames = 0
+            let theme = if d.light { "light" } else { "dark" }
+            let path = "$shots-$theme-${pages[at]}.png"
+            r.with_window(ui.app.MAIN) { mut w => let _ = w.screenshot(path) }
+            at += 1
+            if at == pages.len() {
+                if d.light { r.request_quit(); break }
+                at = 0
+                d.light = true
+            }
+            pose(mut d, pages[at])
+            r.invalidate_all()
+        }
+        r.wake_now()
+    }
+}
+
+pub fn main() fails { vault.Error, std.sys.IoError } {
+    provide { ui.WindowHost, std.sys.Host } {
+        let root = std.sys.Env.arg(0) ?? return
+        let index = vault.list(root)?
+        let s = site.new()
+        let paths = site.refresh(mut s, index)
+        for path in paths { site.put(mut s, path, vault.read(root, path)?.text) }
+        let mode = std.sys.Env.arg(1) ?? ""
+        if mode == "audit" { audit(s)?; return }
+        let d = Demo { s: move s, root: move root }
+        window(mut d, mode)
+    }
+}

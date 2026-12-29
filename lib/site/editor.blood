@@ -1,0 +1,226 @@
+namespace site
+
+/// A host applies a patch to its current buffer, saves with the original
+/// vault.Version, then calls edit again. Never keep a second copy of the note.
+pub struct Patch {
+    pub path: str
+    pub key: str
+    pub value: vault.Value
+    priv expected: [u8; 32]
+}
+
+@derive(Copy, Eq)
+pub enum Operation { Publish, Update, Unpublish }
+
+pub struct Request {
+    pub path: str
+    pub operation: Operation
+    priv expected: [u8; 32]
+    priv exists: bool
+}
+
+pub enum Error { Changed, BadHeader, Invalid, BadMedia, NotPicture, InvalidDate }
+
+pub fn apply(patch: Patch, text: str) -> str fails { Error } {
+    if std.hash.blake3(text) != patch.expected { fail .Changed }
+    vault.set_property(text, patch.key, patch.value) ?? fail .BadHeader
+}
+
+priv struct Editor {
+    i: u64
+    spec: Schema
+    form: Form
+    path: str
+    digest: [u8; 32]
+    panel: bool
+    more: bool = false
+    active: str = ""
+    input: ui.TextField = ui.TextField {}
+    error: str = ""
+    confirm: Option<Operation> = .None
+}
+
+pub enum Edit {
+    Begin(str, ui.Id)
+    Input(ui.FieldChange)
+    Save
+    Set(str, str)
+    Cancel
+    Close
+    More
+    Picture(str)
+    Preview
+    Note
+    Jump(u64)
+    Ask(Operation)
+    Confirm
+    Shift(bool)
+}
+
+/// Feed the current buffer, including the header. Returns the body's byte
+/// offset. Repeating this on a changed buffer invalidates any confirmation.
+pub fn edit(mut s: State, path: str, text: str, in_panel: bool = false) -> u64 {
+    let k = kind(path) ?? return 0
+    if !s.paths.contains(path) {
+        s.paths.insert(path.clone(), s.entries.len())
+        s.entries.push(Entry { kind: k, path: path.clone(), title: basename(path) })
+        let _ = s.files.insert(path.clone())
+    }
+    let i = s.paths.get(path) ?? return 0
+    let spec = schema(k)
+    let form = inspect(k, spec, text)
+    let body = form.body
+    let entry = summarize(s, i, spec, form, text)
+    s.entries[i] = move entry
+    let ed = Editor { i, path: path.clone(), spec, form, digest: std.hash.blake3(text), panel: in_panel }
+    if std.mem.replace(mut s.editor, .None) is .Some(old) && old.path == path {
+        ed.more = old.more
+        if old.digest == ed.digest {
+            ed.active = old.active
+            ed.input = old.input
+            ed.confirm = old.confirm
+            ed.error = old.error
+        }
+    }
+    s.editor = .Some(move ed)
+    if in_panel { list(mut s) }
+    body
+}
+
+pub fn close(mut s: State) { s.editor = .None }
+
+priv fn current(ed: Editor, key: str) -> str {
+    if ed.form.values.get_view(key) is .Some(v) { return v.to_owned() }
+    ""
+}
+
+// Commas inside quoted items belong to the item. The formatter uses the
+// same escaping as vault.set_property for quotes, commas and newlines.
+priv fn parse_list(raw: str, links: bool) -> Option<vault.Value> {
+    let items: Vec<vault.Value> = []
+    let at: u64 = 0
+    while at < raw.len() {
+        let start = at
+        let quoted = false
+        while at < raw.len() {
+            let b = raw.byte(at)
+            if quoted && b == '\\' && at + 1 < raw.len() { at += 2; continue }
+            if b == '"' { quoted = !quoted }
+            if b == ',' && !quoted { break }
+            at += 1
+        }
+        let item = raw[start..at].trim()
+        at += 1
+        if item == "" { continue }
+        if item.starts_with("\"") { item = std.json.decode<str>(item) ?? return .None }
+        if links && !item.starts_with("[[") { item = "[[$item]]" }
+        items.push(.Text(move item))
+    }
+    .Some(.List(move items))
+}
+
+priv fn typed(field: Field, raw: str) -> Option<vault.Value> {
+    let text = raw.trim()
+    if text == "" && !field.required && !(field.ty is .List | .Links | .Episodes) { return .Some(.Null) }
+    match field.ty {
+        .Switch => .Some(.Bool(text == "true"))
+        .Number | .Rating | .Integer => {
+            let x = std.num.parse_f64(text) ?? return .None
+            if !std.f64.is_finite(x) { return .None }
+            .Some(.Num(x))
+        }
+        .List | .Links | .Episodes => parse_list(raw, field.ty == .Links)
+        .Picture | .Link => .Some(.Text(if text.starts_with("[[") { text } else { "[[$text]]" }))
+        .Day | .Month | .Slug | .Choice => .Some(.Text(move text))
+        _ => .Some(.Text(raw.clone()))
+    }
+}
+
+priv fn change(mut ed: Editor, key: str, raw: str, mut out: Vec<Action>) {
+    let index = ed.spec.fields.find_index { f => f.key == key } ?? return
+    let field: view Field = ed.spec.fields[index]
+    let .Some(v) = typed(field, raw) else {
+        ed.error = if field.ty is .List | .Episodes | .Links { "Check the quotes in this list" } else { "Enter a number" }
+        return
+    }
+    ed.active = ""
+    if raw == current(ed, key) { return }
+    out.push(.Property(Patch { path: ed.path.clone(), key: key.clone(), value: move v, expected: ed.digest }))
+}
+
+priv fn shift(mut ed: Editor, s: State, up: bool, mut out: Vec<Action>) {
+    let at = s.order.find_index { i => i == ed.i } ?? return
+    if up && at == 0 || !up && at + 1 >= s.order.len() { return }
+    let to = if up { at - 1 } else { at + 1 }
+    let peer = s.entries[s.order[to]]
+    let entry = s.entries[ed.i]
+    if peer.kind != entry.kind || peer.group != entry.group || peer.primary != entry.primary || peer.parent != entry.parent {
+        ed.error = "Change the category first"
+        return
+    }
+    let target = peer.order
+    let value = if up { target - 1.0 } else { target + 1.0 }
+    if (up && to > 0) || (!up && to + 1 < s.order.len()) {
+        let next = if up { to - 1 } else { to + 1 }
+        let other = s.entries[s.order[next]].order
+        if other == target { ed.error = "These items share an order. Set Order under More."; return }
+        value = (target + other) / 2.0
+    }
+    change(mut ed, "order", std.json.encode(value), mut out)
+}
+
+priv fn can_publish(e: Entry) -> bool {
+    e.loaded && !(e.problems.any { p => !p.warning }) && !(e.exists && e.snapshot.is_none())
+}
+
+priv fn primary(e: Entry) -> Operation {
+    match e.status { .Draft => .Publish, .Changed => .Update, .Published => .Unpublish }
+}
+
+priv fn edit_event(mut s: State, move msg: Edit, mut out: Vec<Action>) {
+    let .Some(ed) = std.mem.replace(mut s.editor, .None) else { return }
+    if ed.i >= s.entries.len() || s.entries[ed.i].path != ed.path { return }
+    let entry: view Entry = s.entries[ed.i]
+    ed.error = ""
+    match move msg {
+        .Begin(key, id) => {
+            ed.input = ui.TextField {}
+            ed.input.set(current(ed, key))
+            ed.input.select_all()
+            ed.active = move key
+            ed.confirm = .None
+            out.push(.Focus(id))
+        }
+        .Input(change) => { let _ = ed.input.apply_change(change) }
+        .Save => {
+            let key = ed.active.clone()
+            let raw = ed.input.value.clone()
+            change(mut ed, key, raw, mut out)
+        }
+        .Set(key, raw) => change(mut ed, key, raw, mut out)
+        .Cancel => { ed.confirm = .None; ed.active = "" }
+        .More => ed.more = !ed.more
+        .Picture(key) => out.push(.PickPicture { path: ed.path.clone(), key: move key })
+        .Preview => {
+            let url = s.preview_url
+            if url.starts_with("https://") || url.starts_with("http://") { out.push(.OpenUrl(url.clone())) }
+            else { ed.error = "Set a preview URL for this vault first" }
+        }
+        .Note => out.push(.Open(ed.path.clone()))
+        .Close => return
+        .Jump(line) => out.push(.Jump { path: ed.path.clone(), line })
+        .Shift(up) => shift(mut ed, s, up, mut out)
+        .Ask(op) => {
+            if op == .Unpublish && entry.snapshot.is_some() || op == primary(entry) && can_publish(entry) {
+                ed.confirm = .Some(op)
+            } else { ed.error = "Fix the problems below first" }
+        }
+        .Confirm => {
+            if ed.confirm is .Some(operation) {
+                out.push(.Publish(Request { path: ed.path.clone(), operation, expected: ed.digest, exists: entry.exists }))
+                ed.confirm = .None
+            }
+        }
+    }
+    s.editor = .Some(move ed)
+}
