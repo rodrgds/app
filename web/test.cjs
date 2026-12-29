@@ -399,7 +399,7 @@ async function mouse(br) {
   await page.keyboard.press("ControlOrMeta+Shift+p");
   await page.keyboard.type("new tab");
   await page.keyboard.press("Enter");
-  await shown("New tab");
+  await until(()=>page.evaluate(()=>window.runs.some(r=>r.text==="New tab" && r.y<40)));
   const tab=await page.evaluate(()=>window.runs.find(r=>r.text==="New tab" && r.y<40));
   await page.mouse.click(tab.x+10,tab.y,{button:"middle"});
   await until(async()=>!await page.evaluate(()=>window.runs.some(r=>r.text==="New tab" && r.y<40)));
