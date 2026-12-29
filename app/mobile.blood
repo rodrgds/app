@@ -1,0 +1,188 @@
+/// The phone: how a finger moves the app. Positions follow the finger exactly while it is down. When it
+/// lifts, a critically damped spring carries on from the same place and speed, and can be caught again.
+///
+/// The host does three things:
+/// - it sets `State.mobile`, and `State.reduced` when the system asks for less motion, then calls `fit`
+/// - it offers every touch to `touch` first. True means the touch is taken: cancel the press it began
+///   and don't scroll or click with it
+/// - it calls `animate` on every step, also ones that no touch caused, and draws again while that
+///   returns true. Standing still costs nothing.
+/// Work that needs files waits in `Hand.due`. The host sends `.Settle` whenever `State.refocus` is
+/// set, and that does it.
+///
+/// Which way a finger goes is decided once, after 8 pt:
+/// - right from the left edge, in a note opened from somewhere: back
+/// - right from anywhere else, or left while it is open: the drawer
+/// - down from the top of a page: the quick switcher
+/// - up or down anywhere else: the page scrolls
+/// - down on a sheet: the sheet closes
+namespace app
+
+/// Safe areas and the height of the on-screen keyboard, in points.
+@derive(Copy, Eq)
+pub struct Mobile {
+    pub top: f32 = 0.0
+    pub right: f32 = 0.0
+    pub bottom: f32 = 0.0
+    pub left: f32 = 0.0
+    pub keyboard: f32 = 0.0
+    pub touch: bool = false
+}
+
+/// What the finger that is down is doing.
+@derive(Copy, Eq)
+enum Hold {
+    None
+    /// It hasn't said which way it goes yet.
+    Undecided
+    /// The page scrolls or takes a tap.
+    Page
+    /// On the page beside the open drawer. Lifting there closes it.
+    Aside
+    Drawer
+    /// Taken, but nothing follows it.
+    Spent
+}
+
+pub struct Hand {
+    hold: Hold = .None
+    id: u32 = 0
+    /// Where it went down, where it is, and how fast it moves in points per second.
+    x0: f32 = 0.0
+    y0: f32 = 0.0
+    x: f32 = 0.0
+    y: f32 = 0.0
+    vx: f32 = 0.0
+    vy: f32 = 0.0
+    at: f64 = 0.0
+    /// The followed value when the hold began, and the finger then.
+    from: f32 = 0.0
+    grip: f32 = 0.0
+    /// How much of the drawer shows.
+    drawer: motion.Value = motion.Value { x: 0.0, v: 0.0, to: 0.0 }
+    /// `side.collapsed` as this file last left it, to notice when someone else changes it.
+    collapsed: bool = true
+    clock: f64 = 0.0
+}
+
+const NARROW: f32 = 680.0
+const SLOP: f32 = 8.0
+const GLIDE: motion.Spring = motion.Spring { duration: 0.34, bounce: 0.0 }
+
+/// Whether the phone layout is on.
+pub fn State.phone(s: State) -> bool { s.mobile.touch && s.w < NARROW }
+
+fn State.drawer_width(s: State) -> f32 { std.num.min(320.0, s.w - 56.0) }
+
+/// Where something let go of at this speed would come to rest.
+fn rest_of(x: f32, v: f32) -> f32 { x + v * 0.25 }
+
+pub fn touch(mut s: State, id: u32, kind: u32, x: f32, y: f32, time_ms: f64) -> bool {
+    if !s.phone() { return false }
+    if kind == 1 { return s.press(id, x, y, time_ms) }
+    if s.hand.hold is .None || s.hand.id != id { return false }
+    let dt = ((time_ms - s.hand.at) / 1000.0).to_f32()
+    if kind == 2 {
+        if dt > 0.0 {
+            // The last 40 ms or so count, so one uneven sample doesn't decide a flick.
+            let k = 1.0 - (-dt / 0.02).exp()
+            s.hand.vx += ((x - s.hand.x) / dt - s.hand.vx) * k
+            s.hand.vy += ((y - s.hand.y) / dt - s.hand.vy) * k
+        }
+        s.hand.x = x
+        s.hand.y = y
+        s.hand.at = time_ms
+        if s.hand.hold is .Undecided | .Aside && std.num.max((x - s.hand.x0).abs(), (y - s.hand.y0).abs()) > SLOP { s.decide() }
+        s.follow_finger()
+        return s.holding()
+    }
+    if kind == 5 { return s.holding() }
+    // A finger that stopped before lifting throws nothing.
+    if dt > 0.08 || kind == 4 { s.hand.vx = 0.0; s.hand.vy = 0.0 }
+    let took = s.holding()
+    s.release()
+    s.hand.hold = .None
+    s.hand.clock = time_ms
+    took
+}
+
+fn State.holding(s: State) -> bool { !(s.hand.hold is .None | .Undecided | .Page) }
+
+fn State.press(mut s: State, id: u32, x: f32, y: f32, time_ms: f64) -> bool {
+    // A second finger ends what the first one began.
+    if !(s.hand.hold is .None) && s.hand.id != id { s.release(); s.hand.hold = .Spent; s.hand.id = id; return true }
+    s.hand.id = id
+    s.hand.x0 = x
+    s.hand.y0 = y
+    s.hand.x = x
+    s.hand.y = y
+    s.hand.vx = 0.0
+    s.hand.vy = 0.0
+    s.hand.at = time_ms
+    s.hand.hold = .Undecided
+    if motion.moving(s.hand.drawer) { s.grab_drawer(); return true }
+    if s.hand.drawer.x > 0.0 && x > s.hand.drawer.x { s.hand.hold = .Aside }
+    s.holding()
+}
+
+fn State.grab_drawer(mut s: State) {
+    s.hand.drawer = motion.rest(s.hand.drawer.x)
+    s.hand.hold = .Drawer
+    s.hand.from = s.hand.drawer.x
+    s.hand.grip = s.hand.x
+}
+
+fn State.decide(mut s: State) {
+    let dx = s.hand.x - s.hand.x0
+    let dy = s.hand.y - s.hand.y0
+    let aside = s.hand.hold is .Aside
+    let level = dx.abs() > dy.abs()
+    if level && (s.hand.drawer.x > 0.0 || dx > 0.0) { s.grab_drawer(); return }
+    s.hand.hold = if aside { .Spent } else { .Page }
+}
+
+fn State.follow_finger(mut s: State) {
+    if s.hand.hold is .Drawer {
+        s.hand.drawer = motion.rest(std.num.clamp(s.hand.from + s.hand.x - s.hand.grip, 0.0, s.drawer_width()))
+        s.show_side(true)
+    }
+}
+
+fn State.release(mut s: State) {
+    match s.hand.hold {
+        .Drawer => {
+            let w = s.drawer_width()
+            s.hand.drawer.v = s.hand.vx
+            s.move_drawer(rest_of(s.hand.drawer.x, s.hand.vx) > w / 2.0)
+        }
+        .Aside => s.move_drawer(false)
+        _ => {}
+    }
+}
+
+fn State.show_side(mut s: State, shown: bool) {
+    s.side.collapsed = !shown
+    s.hand.collapsed = !shown
+}
+
+/// Let the drawer slide open or shut from where it is.
+fn State.move_drawer(mut s: State, open: bool) {
+    s.hand.drawer.to = if open { s.drawer_width() } else { 0.0 }
+    s.show_side(true)
+}
+
+/// Move everything that is still on its way. True while there is more to come.
+pub fn animate(mut s: State, time_ms: f64) -> bool {
+    if !s.phone() { return false }
+    // Everything that opens or shuts the sidebar only sets `collapsed`. Here it becomes a slide.
+    if s.side.collapsed != s.hand.collapsed { s.move_drawer(!s.side.collapsed) }
+    let still = !motion.moving(s.hand.drawer)
+    if still { s.hand.clock = 0.0; return s.holding() }
+    // The first frame after a rest has no past to catch up on.
+    let dt = if s.hand.clock > 0.0 { std.num.clamp(((time_ms - s.hand.clock) / 1000.0).to_f32(), 0.0, 0.05) } else { 0.0 }
+    s.hand.clock = time_ms
+    if s.reduced { s.hand.drawer = motion.rest(s.hand.drawer.to) }
+    let _ = motion.advance(mut s.hand.drawer, GLIDE, dt, 0.5)
+    if !motion.moving(s.hand.drawer) && s.hand.drawer.x == 0.0 { s.show_side(false) }
+    true
+}

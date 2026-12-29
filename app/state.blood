@@ -103,6 +103,11 @@ pub struct State {
     pub refocus: bool = false
     /// Where a picked `[[` or `#` suggestion goes in the current note.
     pub completing: edit.Pos = edit.Pos {}
+    /// What the phone around the page looks like, and what a finger is doing to it.
+    pub mobile: Mobile = Mobile {}
+    pub hand: Hand = Hand {}
+    /// The system asks for less motion.
+    pub reduced: bool = false
 }
 
 pub const BAR: f32 = 38.0
@@ -113,7 +118,7 @@ const SAVE_MS: i64 = 500
 pub fn State.palette(s: State) -> look.Palette { if s.dark { look.dark() } else { look.light() } }
 
 /// The room right of the sidebar.
-fn State.room(s: State) -> f32 { if s.side.collapsed { s.w } else { s.w - s.side.width } }
+fn State.room(s: State) -> f32 { if s.side.collapsed || s.phone() { s.w } else { s.w - s.side.width } }
 
 /// The page's own width, next to the preview if there is one.
 pub fn State.page_width(s: State) -> f32 { if s.preview is .Some(pv) && !s.covered(pv) { s.room() - s.preview_width() } else { s.room() } }
