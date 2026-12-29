@@ -1,6 +1,6 @@
 import {openWindow} from "./window.js";
 import {renderer, FACES, clip, readClipSlot, decodeHalf} from "./render.js";
-import {files, picture, post} from "./files.js";
+import {files, picture, post, retryRead} from "./files.js";
 import {input} from "./input.js";
 import {EV} from "./abi.js";
 
@@ -287,8 +287,14 @@ function preview(vault) {
 }
 // Compile while it downloads. The wrong content type or an old browser needs the whole file first.
 async function compile() {
-  const whole = async () => WebAssembly.compile(await (await fetch("/app.wasm")).arrayBuffer());
-  return WebAssembly.compileStreaming ? WebAssembly.compileStreaming(fetch("/app.wasm")).catch(whole) : whole();
+  return retryRead("the app",async()=>{
+    const response=await fetch("/app.wasm",{signal:AbortSignal.timeout(15000)});
+    if (!response.ok) throw Error("App unavailable");
+    if (WebAssembly.compileStreaming && response.headers.get("content-type")==="application/wasm") {
+      return WebAssembly.compileStreaming(response);
+    }
+    return WebAssembly.compile(await response.arrayBuffer());
+  });
 }
 // Fill a buffer with as many changed files as fit, so that opening a vault takes a few calls. Each is
 // a header of 32 bytes (removed, path size, text size, 0, time, size), its path and its text. The
@@ -382,5 +388,6 @@ async function main() {
 }
 main().catch(error=>{
   document.querySelector("output").textContent="Couldn’t open notes. Check your connection and reload.";
+  dispatchEvent(new Event("rgo-open-failed"));
   console.error(error);
 });

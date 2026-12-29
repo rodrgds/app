@@ -27,6 +27,44 @@ export const post = (route, body = "", signal = AbortSignal.timeout(30000)) => f
 });
 const change = (op, path, text = "", version = "", to = "") => ({op, path, version, text, to});
 const uploads = new Map();
+// Retry reads only. A write whose response was lost must go through the
+// durable journal and version check before it can be sent again.
+export async function retryRead(label,read) {
+  const message="Couldn’t load "+label+". Retrying…";
+  for (let attempt=0;;attempt++) {
+    try {
+      const result=await read();
+      if (notice.textContent===message) notice.textContent="";
+      return result;
+    } catch (error) {
+      if (attempt===2 || !navigator.onLine) {
+        if (notice.textContent===message) notice.textContent="Couldn’t load "+label+".";
+        throw error;
+      }
+      if (!notice.textContent || notice.textContent==="Opening notes…") notice.textContent=message;
+      await new Promise(resolve=>setTimeout(resolve,300*2**attempt));
+    }
+  }
+}
+
+const waitingPictures=[];
+let readingPictures=0;
+function downloadPicture(path) {
+  return retryRead("a picture",async()=>{
+    if (readingPictures<6) readingPictures++;
+    else await new Promise(resolve=>waitingPictures.push(resolve));
+    try {
+      const response=await post("file",JSON.stringify(change("picture",path)),AbortSignal.timeout(15000));
+      if (!response.ok) throw Error("Picture unavailable");
+      return await response.blob();
+    } finally {
+      const next=waitingPictures.shift();
+      if (next) next();
+      else readingPictures--;
+    }
+  });
+}
+
 // Cache only viewed pictures. Keep the LRU in the same Cache Storage bucket,
 // updating its small index on a hit instead of copying multi-megabyte blobs.
 const photoCache="rgo-pictures-v1";
@@ -82,9 +120,7 @@ export const picture = async path => {
     const hit=await cachedPicture(key).catch(()=>null);
     if (hit) return hit;
   }
-  const response = await post("file", JSON.stringify(change("picture", path)));
-  if (!response.ok) throw Error("Picture unavailable");
-  const blob=await response.blob();
+  const blob=await downloadPicture(path);
   if (stamp && stamp===currentFiles.get(path)?.stamp && blob.size<=photoLimit) {
     await cachedPicture(key,blob).catch(()=>{});
   }
@@ -92,9 +128,8 @@ export const picture = async path => {
 };
 
 async function uploaded(op) {
-  const r=await post("file",JSON.stringify(change("picture",op.path)));
-  if (!r.ok) return false;
-  const data=new Uint8Array(await r.arrayBuffer()), binary=atob(op.text);
+  const picture=await downloadPicture(op.path);
+  const data=new Uint8Array(await picture.arrayBuffer()), binary=atob(op.text);
   return data.length===binary.length && data.every((v,i)=>v===binary.charCodeAt(i));
 }
 
@@ -205,7 +240,7 @@ export async function files() {
   for (const op of queue) if (op.op === "upload") uploads.set(op.path,op.text);
   let snapshot=await cache.load();
   if (!snapshot) {
-    snapshot=await fetchRows();
+    snapshot=await retryRead("notes",()=>fetchRows());
     if (!await cache.update(undefined,snapshot)) snapshot=await cache.load();
   }
   let cursor=snapshot.cursor;

@@ -114,6 +114,44 @@ async function api() {
   console.log("Host, Origin, header, hidden files, traversal, symlinks, versions, create, rename and trash passed");
 }
 
+async function recovery(br) {
+  const ctx=await br.newContext({serviceWorkers:"block"});
+  const page=await ctx.newPage();
+  let bundles=0, scripts=0, pictures=0, active=0, max=0;
+  // Fail the fetch used by compileStreaming independently of HTML preload.
+  await page.addInitScript(()=>{
+    const real=fetch;
+    window.wasmAttempts=0;
+    window.fetch=(url,options)=>{
+      if (url==="/app.wasm" && ++window.wasmAttempts===1) return Promise.reject(new TypeError("Unavailable"));
+      return real(url,options);
+    };
+  });
+  await page.route("**/app.js",r=>++scripts===1?r.abort():r.continue());
+  await page.route("**/api/bundle",r=>++bundles===1?r.abort():r.continue());
+  await page.route("**/api/file",async r=>{
+    if (++pictures===1) return r.abort();
+    max=Math.max(max,++active);
+    await delay(80);
+    active--;
+    await r.fulfill({contentType:"image/png",body:"picture"});
+  });
+  await page.goto(origin+"/#notes%2FTest.md");
+  await page.waitForSelector("body[data-ready]",{timeout:8000});
+  assert.equal(scripts,2);
+  assert.equal(await page.evaluate(()=>window.wasmAttempts),2);
+  assert.equal(bundles,2);
+  const result=await page.evaluate(async()=>{
+    const {picture}=await import("/files.js");
+    return Promise.all(Array.from({length:14},(_,i)=>picture("notes/"+i+".png").then(b=>b.text())));
+  });
+  assert.equal(pictures,15);
+  assert.equal(max,6);
+  assert.ok(result.every(v=>v==="picture"));
+  await ctx.close();
+  console.log("Script, Wasm, bundle and picture retries passed with six concurrent picture reads");
+}
+
 async function mixedBuild(br) {
   const ctx=await br.newContext();
   const page=await ctx.newPage();
@@ -453,6 +491,7 @@ async function run() {
     await until(async()=>{assert.equal(server.exitCode,null);return fetch(origin).then(r=>r.ok,()=>false);});
     await api();
     br=await chromium.launch();
+    await recovery(br);
     await mixedBuild(br);
     await sync(br);
     await browser(br);

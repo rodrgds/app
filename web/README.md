@@ -14,7 +14,7 @@ timeout 600 web/server/build native
 timeout 600 web/server/build linux
 ```
 
-`web/build` uses committed app and library code at HEAD plus the current web sources. Like `tools/pkg`, it stages its own workspace, lock and compiler cache under `build/web`. It omits AppKit and WKWebView, switches the picture loader, and adapts Blood's `ui.web.Surface` to measure through WindowHost and draw field text into the same canvas. `stage.py` imports the frame reader and painter from Blood, loads the bundled Geist Serif face and precompresses the Wasm, scripts, styles, HTML, manifest and font. It always writes gzip and adds Brotli when a compressor is available. The Linux target produces a static x86-64 musl executable. On macOS it selects the Nix musl and GCC outputs. To override them set `BLOOD_MUSL_SYSROOT`, `RGO_GCC_DIR` (the directory with crtbeginT.o), `RGO_CLANG` and `RGO_LLD_BIN`.
+`web/build` uses committed app and library code at HEAD plus the current web sources. Like `tools/pkg`, it stages its own workspace, lock and compiler cache under `build/web`. It omits AppKit and WKWebView, switches the picture loader, and adapts Blood's `ui.web.Surface` to measure through WindowHost and draw field text into the same canvas. `stage.py` imports the frame reader and painter from Blood, applies `web/painter.js` to the drawing functions, loads the bundled Geist Serif face and precompresses the Wasm, scripts, styles, HTML, manifest and font. It always writes gzip and adds Brotli when a compressor is available. The Linux target produces a static x86-64 musl executable. On macOS it selects the Nix musl and GCC outputs. To override them set `BLOOD_MUSL_SYSROOT`, `RGO_GCC_DIR` (the directory with crtbeginT.o), `RGO_CLANG` and `RGO_LLD_BIN`.
 
 Use a fresh disposable vault. This example starts a detached process with a 10-minute limit. Open [the local app](http://127.0.0.1:8787/) and close the tab before switching vaults. To stop earlier run `kill "$pid"`.
 
@@ -39,7 +39,7 @@ Run `timeout 600 web/server/build test` to check cursor history. Set `NODE_PATH`
 | `RGO_ORIGIN` | `http://127.0.0.1:$RGO_PORT` | Exact public origin without a trailing slash. Preserve Host and Origin at the proxy. |
 | `RGO_PREVIEW` | disabled | Fixed private HTTP rendering endpoint for site drafts. Use an IP address if there is no resolver in the image. |
 
-The proxy must allow a 20-second long poll and a request body up to 4 MiB. Disable body logging. Keep `/api/` and `/frame/` out of intermediary caches. Mount the vault read-write, keep binaries and static assets read-only, and use an unprivileged user with access to the mount. A minimal image built from the repository root can use the following Dockerfile.
+The server accepts 128 simultaneous connections and queues excess connections until a slot opens. The browser allows six concurrent picture reads per tab. Failed startup downloads and picture reads retry with a short backoff. The proxy must allow a 20-second long poll and a request body up to 4 MiB. Disable body logging. Keep `/api/` and `/frame/` out of intermediary caches. Mount the vault read-write, keep binaries and static assets read-only, and use an unprivileged user with access to the mount. A minimal image built from the repository root can use the following Dockerfile.
 
 ```dockerfile
 FROM scratch
