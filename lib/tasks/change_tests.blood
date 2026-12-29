@@ -169,3 +169,15 @@ test "changing the repeat pattern clears stale anchors and preserves foreign fie
         assert !text.contains("dayOfMonth") && !text.contains("endsDate")
     }
 }
+
+test "deleting a parent leaves another family's subtask metadata untouched" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("tinta-delete")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let root = temp.path()
+        let _ = vault.create(root, INBOX, "- [ ] Drop ^a\n- [ ] Keep ^b\n- [ ] Child ^c\n")?
+        let _ = vault.create(root, INDEX, r#"{"version":1,"slots":{},"byId":{"c":{"parentId":"b","order":87}}}"#)?
+        apply(root, "2027-01-03", .Delete("a", false))?
+        assert subtasks(load(root, "2027-01-03")?, "b")[0].order == 87
+    }
+}
