@@ -64,6 +64,31 @@ test "A new entry is a note at once, and its file and slug follow the name" {
     assert check(path, named).is_empty()
 }
 
+test "A post that began as a plain file gets its slug from its title, and a typed slug is made valid" {
+    let s = new()
+    let path = "site/posts/Boats I like.md"
+    let text = "---\npublishedAt: 2026-03-15\n---"
+    let _ = edit(mut s, path, text)
+    let out: Vec<Action> = []
+    on(mut s, .Edit(.Form(.Set("title", "Boats I like"))), mut out)
+    // The file keeps the name it was given.
+    assert out.len() == 1
+    let .Property(titled) = out[0] else { assert false; return }
+    let named = apply(titled, text)?
+    assert named == "---\npublishedAt: 2026-03-15\ntitle: Boats I like\nslug: boats-i-like\n---"
+    let _ = edit(mut s, path, named)
+    out.clear()
+    on(mut s, .Edit(.Form(.Set("slug", "Só barcos"))), mut out)
+    let .Property(typed) = out[0] else { assert false; return }
+    let changed = apply(typed, named)?
+    assert changed == named.replace("boats-i-like", "so-barcos")
+    let _ = edit(mut s, path, changed)
+    out.clear()
+    on(mut s, .Edit(.Form(.Set("title", "Boats"))), mut out)
+    let .Property(again) = out[0] else { assert false; return }
+    assert apply(again, changed)? == changed.replace("title: Boats I like", "title: Boats")
+}
+
 test "An entry left untouched is offered again instead of making another" {
     let s = new()
     s.today = "2026-03-15"

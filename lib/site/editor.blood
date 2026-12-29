@@ -303,12 +303,15 @@ priv fn carry_out(mut ed: Editor, s: State, actions: Vec<form.Action>, mut out: 
             .Image(key, source) => out.push(.PickPicture { path: ed.path.clone(), key: key.clone(), source: source.clone() })
             .Change(patch) => {
                 let .Some(v) = patch.value else { continue }
+                let value = v.clone()
+                if patch.key == "slug" && v is .Text(typed) && !valid_slug(typed) && slugify(typed) != "" { value = .Text(slugify(typed)) }
                 let slug = ""
-                if !ed.fields.fields.is_empty() && patch.key == ed.fields.fields[0].key && s.auto_slug.contains(ed.path) && s.entries[ed.i].kind != .Page {
+                let follows = s.auto_slug.contains(ed.path)
+                if !ed.fields.fields.is_empty() && patch.key == ed.fields.fields[0].key && s.entries[ed.i].kind != .Page && (follows || form.value(ed.fields, "slug") == "") {
                     if v is .Text(title) && title != "" { slug = free_slug(s, ed.path, slugify(title)) }
                 }
-                out.push(.Property(Patch { path: ed.path.clone(), key: patch.key.clone(), value: v.clone(), item: patch.item.clone(), expected: ed.digest, slug: slug.clone() }))
-                if slug != "" && slug != basename(ed.path) { out.push(.Rename { path: ed.path.clone(), name: slug }) }
+                out.push(.Property(Patch { path: ed.path.clone(), key: patch.key.clone(), value, item: patch.item.clone(), expected: ed.digest, slug: slug.clone() }))
+                if follows && slug != "" && slug != basename(ed.path) { out.push(.Rename { path: ed.path.clone(), name: slug }) }
             }
         }
     }
