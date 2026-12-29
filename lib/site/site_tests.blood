@@ -1,0 +1,43 @@
+namespace site
+
+priv fn file(path: str) -> vault.Entry {
+    vault.Entry { path: path.clone(), folder: "", ext: "", name: basename(path), mtime_ms: 0, ctime_ms: 0,
+        size: 0, props: [], tags: [], aliases: [], links: [], headings: [] }
+}
+
+test "The site decides by path, checks typed fields and points at their source lines" {
+    assert kind("site/cv/nested/item.md") is .Some(.CV)
+    assert kind("site/posts/.draft/a.md").is_none()
+    assert kind("site/assets/a.md").is_none()
+    let path = "site/posts/a.md"
+    let text = "---\nslug: blue\ntitle: Blue\npublishedAt: 2026-03-01\ntags: [42, one]\n---\n"
+    assert check(path, text).is_empty()
+    let errors = check(path, text.replace("2026-03-01", "2026").replace("[42, one]", "true"))
+    assert errors.len() == 2
+    assert errors[0].key == "publishedAt" && errors[0].line == 3
+    assert errors[1].key == "tags" && errors[1].line == 4
+    assert check(path, text.replace("slug: blue", "slug: [blue"))[0].key == "Frontmatter"
+    assert check("site/faves/x.md", "---\nslug: x\nkind: films\ntitle: Film\nrating: 5.5\n---")[0].key == "rating"
+}
+
+test "A changed note can still refer to published notes. Images need both a file and an index entry" {
+    let a = "site/posts/a.md"
+    let b = "site/posts/b.md"
+    let snap = "site/posts/a.published.json"
+    let index = vault.Index { root: "", folders: [], entries: [file("site/assets/a.png"), file(MEDIA), file(a), file(snap), file(b)] }
+    let s = State {}
+    let paths = refresh(mut s, index)
+    assert paths.len() == 4 && paths[0] == MEDIA && paths[1] == snap
+    put(mut s, MEDIA, r#"{"version":1,"files":[{"id":1,"file":"a.png","mimeType":"image/png"}]}"#)
+    assert s.media_problems.is_empty()
+    put(mut s, snap, r#"{"version":1,"publishedAt":"2026","text":"old"}"#)
+    put(mut s, a, "old")
+    assert s.entries[0].status == .Published
+    put(mut s, a, "new")
+    assert s.entries[0].status == .Changed
+    put(mut s, b, "---\nslug: b\ntitle: Blue\npublishedAt: 2026-03-01\n---\n[[a]] ![[a.png]]\n![[b.png]]\n[[missing]]")
+    let entry = s.entries[1]
+    assert entry.status == .Draft && entry.problems.len() == 2
+    assert entry.problems[0].line == 6 && entry.problems[0].warning
+    assert entry.problems[1].line == 7
+}

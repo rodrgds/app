@@ -1,0 +1,58 @@
+namespace site
+
+priv struct Media {
+    names: Set<str> = Set.new()
+    next: u64 = 1
+}
+
+priv fn uuid(s: str) -> bool {
+    if s.len() != 36 { return false }
+    for i in 0..36 {
+        let c = s.byte(i)
+        if i == 8 || i == 13 || i == 18 || i == 23 {
+            if c != '-' { return false }
+        } else if !(std.text.is_ascii_digit(c) || (c >= 'A' && c <= 'F') || (c >= 'a' && c <= 'f')) { return false }
+    }
+    true
+}
+
+priv fn media_file(c: std.json.Cursor) -> Option<(u64, str)> fails { std.json.Bad } {
+    let name = c.field("file")?.as_str()?
+    let id = c.field("id")?.as_u64()?
+    if id == 0 || id > 9007199254740991 || name == "" || c.field("mimeType")?.as_str()? == "" { return .None }
+    for ch in ["/", "\\", "[", "]", "|", "#", "^"] { if name.contains(ch) { return .None } }
+    if c.opt_str("contrast")? is .Some(tone) && tone != "white" && tone != "black" && tone != "monochrome" { return .None }
+    if c.opt_str("directusId")? is .Some(key) && !uuid(key) { return .None }
+    let _ = c.opt_str("folder")?
+    let _ = c.opt_str("alt")?
+    let _ = c.opt_i64("darkVariant")?
+    let _ = c.opt_f64("width")?
+    let _ = c.opt_f64("height")?
+    .Some((id, move name))
+}
+
+priv fn read_media(text: str, mut problems: Vec<str>) -> Media {
+    let media = Media {}
+    let ids = Set.new<u64>()
+    let root = std.json.Cursor.new(text)
+    if ((root.field("version") ?? return bad_media(mut problems)).as_u64() ?? 0) != 1 {
+        problems.push("Check the version in $MEDIA")
+        return media
+    }
+    let files = root.field("files") catch { std.json.Bad { .. } => { problems.push("Missing files in $MEDIA"); return media } }
+    let row: u64 = 0
+    while (files.next_elem() catch { std.json.Bad { .. } => { problems.push("Invalid files in $MEDIA"); return Media {} } }) is .Some(c) {
+        row += 1
+        let .Some((id, name)) = media_file(c) ?? .None else { problems.push("Check item $row in $MEDIA"); continue }
+        if ids.contains(id) || media.names.contains(name) { problems.push("Duplicate $name or ID $id in $MEDIA"); continue }
+        let _ = ids.insert(id)
+        let _ = media.names.insert(move name)
+        media.next = std.num.max(media.next, id + 1)
+    }
+    media
+}
+
+priv fn bad_media(mut problems: Vec<str>) -> Media {
+    problems.push("Invalid $MEDIA")
+    Media {}
+}

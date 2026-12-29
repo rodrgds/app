@@ -1,3 +1,181 @@
 namespace site
 
 pub const VERSION: u8 = 0
+pub const MEDIA: str = "site/assets/media.json"
+priv const SUFFIX: str = ".published.json"
+
+@derive(Copy, Eq)
+pub enum Status { Draft, Published, Changed }
+
+@derive(std.Json)
+priv struct Snapshot {
+    version: u64
+    @std.Json(rename: "publishedAt") stamp: str
+    text: str
+}
+
+pub fn snapshot_path(path: str) -> Option<str> {
+    if kind(path).is_none() { return .None }
+    .Some("${path[..path.len() - 3]}$SUFFIX")
+}
+
+priv fn leaf(path: str) -> str {
+    let slash = path.rfind("/") ?? return path.clone()
+    path[slash + 1..].clone()
+}
+
+priv fn basename(path: str) -> str {
+    let file = leaf(path)
+    if file.lower().ends_with(".md") { file[..file.len() - 3].clone() } else { file }
+}
+
+priv fn short(text: str) -> str {
+    let end = text.floor_char_boundary(std.num.min(text.len(), 300))
+    let clipped = text[..end].clone()
+    clipped.replace("\n", " ").replace("\r", "")
+}
+
+priv fn value(f: Form, key: str) -> str {
+    if f.values.get_view(key) is .Some(v) { return short(v) }
+    ""
+}
+
+pub struct Entry {
+    pub path: str
+    pub kind: Kind
+    pub title: str
+    pub detail: str = ""
+    pub date: str = ""
+    pub group: str = ""
+    pub picture: str = ""
+    pub url: str = ""
+    pub order: f64 = 9007199254740991.0
+    pub status: Status = .Draft
+    pub problems: Vec<Problem> = []
+    priv search: str = ""
+    priv snapshot: Option<[u8; 32]> = .None
+    priv exists: bool = false
+    priv loaded: bool = false
+}
+
+pub struct State {
+    pub entries: Vec<Entry> = []
+    pub media_problems: Vec<str> = []
+    priv paths: Map<str, u64> = Map.new()
+    priv names: Set<str> = Set.new()
+    priv files: Set<str> = Set.new()
+    priv media: Media = Media {}
+}
+
+/// Answer in order with put. Media and snapshots precede the notes that use
+/// them. The index need only be listed. No note bodies survive this pass.
+pub fn refresh(mut s: State, index: vault.Index) -> Vec<str> {
+    s.entries.clear()
+    s.paths = Map.new()
+    s.files = Set.new()
+    s.names = Set.new()
+    s.media = Media {}
+    s.media_problems.clear()
+    let paths: Vec<str> = []
+    if vault.lookup(index, MEDIA).is_some() { paths.push(MEDIA.clone()) }
+    else { s.media_problems.push("Missing $MEDIA") }
+    for file in index.entries {
+        if !file.path.starts_with("site/") { continue }
+        s.files.insert(file.path.clone())
+        let k = kind(file.path) ?? continue
+        let snap = snapshot_path(file.path) ?? continue
+        let exists = vault.lookup(index, snap).is_some()
+        if exists { paths.push(move snap) }
+        s.paths.insert(file.path.clone(), s.entries.len())
+        s.entries.push(Entry { path: file.path.clone(), kind: k, title: file.name.clone(), exists })
+    }
+    for item in s.entries { paths.push(item.path.clone()) }
+    paths
+}
+
+priv fn warn(mut e: Entry, key: str, line: u64, message: str) {
+    e.problems.push(Problem { key: key.clone(), line, message: message.clone(), warning: true })
+}
+
+priv fn links(mut e: Entry, s: State, form: Form, text: str) {
+    let file = vault.Entry { path: "", folder: "", ext: "md", name: "", mtime_ms: 0, ctime_ms: 0,
+        size: 0, props: [], tags: [], aliases: [], links: [], headings: [] }
+    vault.parse(mut file, text)
+    for link in file.links {
+        if link.target == "" || link.target.starts_with("/") { continue }
+        let name = basename(link.target)
+        let key = if link.embed { "Image" } else { "Link" }
+        if link.line < form.body_line {
+            let at: u64 = 0
+            for prop in form.lines.keys_view() {
+                let line = form.lines.get(prop) ?? continue
+                if line <= link.line && line >= at { at = line; key = prop.clone() }
+            }
+            if key != "image" && key != "logo" && key != "cover" && key != "related" && key != "parent" { continue }
+        }
+        if link.embed || key == "cover" || key == "image" || key == "logo" {
+            if !s.files.contains("site/assets/$name") { warn(mut e, key, link.line, "Missing asset $name") }
+            else if !s.media.names.contains(name) { warn(mut e, key, link.line, "$name is missing from media.json") }
+        } else if key == "parent" {
+            if !s.names.contains("uses/$name") { warn(mut e, key, link.line, "No published item named $name") }
+        } else if !s.names.contains(name) && name != basename(e.path) {
+            warn(mut e, key, link.line, "No published post or CV entry named $name")
+        }
+    }
+}
+
+priv fn summarize(s: State, i: u64, spec: Schema, f: Form, text: str) -> Entry {
+    let prev: view Entry = s.entries[i]
+    let name = value(f, spec.fields[0].key)
+    let e = Entry { path: prev.path.clone(), kind: prev.kind, exists: prev.exists, snapshot: prev.snapshot,
+        title: if name == "" { basename(prev.path) } else { move name }, detail: value(f, spec.detail),
+        date: value(f, spec.date), group: value(f, spec.group), url: value(f, "url"), loaded: true,
+        problems: f.problems.clone(), order: std.num.parse_f64(value(f, "order")) ?? 9007199254740991.0 }
+    if prev.snapshot is .Some(digest) {
+        e.status = if digest == std.hash.blake3(text) { .Published } else { .Changed }
+    } else if prev.exists {
+        warn(mut e, "Snapshot", 0, "Could not read the published snapshot")
+    } else if value(f, "publish") == "true" {
+        warn(mut e, "publish", f.lines.get("publish") ?? 0, "Legacy publishing is on. Edits may already be live.")
+    }
+    if e.kind == .Skills { e.group = "Skills" }
+    if e.kind == .Use {
+        let sub = value(f, "subsection")
+        let parent = basename(link_name(value(f, "parent")))
+        if sub != "" { e.group.push(" / $sub") }
+        if parent != "" && e.detail == "" { e.detail = move parent }
+    }
+    if e.kind == .CV && e.detail == "" { e.detail = value(f, "role") }
+    if e.kind == .Fave && e.detail == "" { e.detail = value(f, "comment") }
+    let picture = link_name(value(f, spec.picture))
+    if e.kind == .CV && picture == "" { picture = link_name(value(f, "image")) }
+    if picture != "" { e.picture = "site/assets/${leaf(picture)}" }
+    e.search = "${e.title} ${e.detail} ${e.group} ${e.date} ${value(f, "tags")} ${e.url}".lower()
+    if text.contains("[[") || text.contains("](") { links(mut e, s, f, text) }
+    e
+}
+
+pub fn put(mut s: State, path: str, text: str) {
+    if path == MEDIA {
+        s.media_problems.clear()
+        s.media = read_media(text, mut s.media_problems)
+        return
+    }
+    if path.ends_with(SUFFIX) {
+        let note = "${path[..path.len() - SUFFIX.len()]}.md"
+        let i = s.paths.get(note) ?? return
+        let data = std.json.decode<Snapshot>(text) ?? return
+        if data.version != 1 || data.stamp == "" { return }
+        s.entries[i].snapshot = .Some(std.hash.blake3(data.text))
+        let k = s.entries[i].kind
+        if k is .CV | .Post { let _ = s.names.insert(basename(note)) }
+        else if k == .Use { let _ = s.names.insert("uses/${basename(note)}") }
+        return
+    }
+    let i = s.paths.get(path) ?? return
+    let k = s.entries[i].kind
+    let spec = schema(k)
+    let f = inspect(k, spec, text)
+    let entry = summarize(s, i, spec, f, text)
+    s.entries[i] = move entry
+}

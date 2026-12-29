@@ -1,0 +1,110 @@
+namespace site
+
+@derive(Copy, Eq)
+pub enum Kind { Post, Page, CV, Skills, Use, Fave, Social }
+
+pub fn kind(path: str) -> Option<Kind> {
+    if !path.starts_with("site/") || !path.ends_with(".md") || path.contains("/.") ||
+        path.contains("//") || path.contains("\\") { return .None }
+    let end = path.find_from("/", 5) ?? return .None
+    match path[5..end] {
+        "posts" => .Some(.Post)
+        "pages" => .Some(.Page)
+        "cv" => .Some(.CV)
+        "cv-skills" => .Some(.Skills)
+        "uses" => .Some(.Use)
+        "faves" => .Some(.Fave)
+        "socials" => .Some(.Social)
+        _ => .None
+    }
+}
+
+@derive(Copy, Eq)
+pub enum Type { Text, Loose, Slug, Day, Month, Choice, Number, Integer, Rating, Switch, Picture, Link, List, Links, Episodes }
+
+pub struct Field {
+    pub key: str
+    pub label: str
+    pub ty: Type
+    pub required: bool
+    pub more: bool
+}
+
+pub struct Schema {
+    pub title: str
+    pub singular: str
+    pub fields: Vec<Field>
+    pub detail: str = ""
+    pub group: str = ""
+    pub date: str = ""
+    pub picture: str = ""
+}
+
+priv fn field(key: str, label: str, ty: Type = .Text, required: bool = false, more: bool = false) -> Field {
+    Field { key: key.clone(), label: label.clone(), ty, required, more }
+}
+
+priv fn extra(key: str, label: str, ty: Type = .Text) -> Field {
+    field(key, label, ty, false, true)
+}
+
+pub fn choices(k: Kind) -> Vec<str> {
+    match k {
+        .CV => ["experience", "project", "education", "certification", "honor"]
+        .Fave => ["movies", "shows", "podcasts", "books", "blogs", "articles", "videos", "cool"]
+        _ => []
+    }
+}
+
+/// The first field is also the display name. More only affects presentation.
+/// Legacy publish is checked separately and never offered as a toggle.
+pub fn schema(k: Kind) -> Schema {
+    let s = match k {
+        .Post => Schema { title: "Posts", singular: "post", detail: "description", date: "publishedAt", picture: "cover", fields: [
+            field("title", "Title", .Text, true), field("description", "Description"),
+            field("publishedAt", "Date", .Day, true), field("tags", "Tags", .List),
+            field("cover", "Cover", .Picture), extra("updatedAt", "Updated"), extra("unlisted", "Unlisted", .Switch)
+        ] }
+        .Page => Schema { title: "Pages", singular: "page", picture: "image", fields: [
+            field("title", "Title"), field("image", "Image", .Picture)
+        ] }
+        .CV => Schema { title: "CV", singular: "entry", group: "kind", date: "startDate", detail: "tagline", picture: "logo", fields: [
+            field("name", "Name", .Text, true), field("tagline", "Tagline"), field("kind", "Kind", .Choice, true),
+            field("startDate", "Start", .Month, true), field("endDate", "End", .Month), field("logo", "Logo", .Picture),
+            field("skills", "Skills", .List), extra("short", "Short name"), extra("blurb", "Blurb"),
+            extra("role", "Role"), extra("area", "Area"), extra("org", "Organization"), extra("orgShort", "Initials"),
+            extra("employmentType", "Employment"), extra("category", "Category"), extra("status", "Status"),
+            extra("location", "Location"), extra("grade", "Grade", .Loose), extra("gradeNote", "Grade note"),
+            extra("association", "Association"), extra("url", "URL"), extra("repo", "Repository"),
+            extra("demoVideo", "Demo video"), extra("logoSize", "Logo size", .Number), extra("image", "Image", .Picture),
+            extra("cover", "Cover", .Picture), extra("featured", "Featured", .Switch), extra("hidden", "Hidden", .Switch),
+            extra("tags", "Tags", .List), extra("bullets", "Bullets", .List), extra("activities", "Activities", .List),
+            extra("related", "Related", .Links)
+        ] }
+        .Skills => Schema { title: "Skills", singular: "skill group", detail: "items", fields: [
+            field("label", "Label", .Text, true), field("items", "Items", .List), extra("order", "Order", .Number)
+        ] }
+        .Use => Schema { title: "Uses", singular: "item", group: "section", detail: "description", picture: "logo", fields: [
+            field("name", "Name", .Text, true), field("description", "Description"), field("section", "Section"),
+            field("url", "URL"), field("logo", "Logo", .Picture), extra("parent", "Parent", .Link),
+            extra("subsection", "Subsection"), extra("referral", "Referral", .Switch), extra("hidden", "Hidden", .Switch),
+            extra("order", "Order", .Number)
+        ] }
+        .Fave => Schema { title: "Faves", singular: "fave", group: "kind", detail: "creator", date: "year", picture: "image", fields: [
+            field("title", "Title", .Text, true), field("kind", "Kind", .Choice, true), field("creator", "Creator"),
+            field("year", "Year", .Loose), field("rating", "Rating", .Rating), field("image", "Image", .Picture),
+            field("url", "URL"), extra("icon", "Icon"), extra("comment", "Comment"), extra("tmdbId", "TMDB ID", .Integer),
+            extra("categories", "Categories", .List), extra("favoriteEpisodes", "Episodes", .Episodes),
+            extra("hidden", "Hidden", .Switch), extra("order", "Order", .Number)
+        ] }
+        .Social => Schema { title: "Socials", singular: "profile", detail: "handle", picture: "logo", fields: [
+            field("label", "Label", .Text, true), field("handle", "Handle", .Text, true), field("url", "URL", .Text, true),
+            field("logo", "Logo", .Picture), field("primary", "Primary", .Switch), extra("order", "Order", .Number)
+        ] }
+    }
+    if k != .Page {
+        s.fields.push(field("slug", "Slug", .Slug, true, true))
+        s.fields.push(extra("payloadId", "Payload ID", .Integer))
+    }
+    s
+}

@@ -1,0 +1,161 @@
+namespace site
+
+/// Source lines are zero based, like vault and edit.
+pub struct Problem { pub key: str, pub line: u64, pub message: str, pub warning: bool = false }
+
+priv struct Form {
+    values: Map<str, str> = Map.new()
+    lines: Map<str, u64> = Map.new()
+    problems: Vec<Problem> = []
+    body: u64 = 0
+    body_line: u64 = 0
+}
+
+priv fn problem(mut f: Form, key: str, reason: str) {
+    f.problems.push(Problem { key: key.clone(), line: f.lines.get(key) ?? 0, message: reason.clone() })
+}
+
+priv fn valid_date(value: str, month: bool) -> bool {
+    if month && value.len() != 7 || !month && value.len() < 10 { return false }
+    let n: u64 = if month { 7 } else { 10 }
+    for i in 0..n {
+        if i == 4 || i == 7 {
+            if value.byte(i) != '-' { return false }
+        } else if !std.text.is_ascii_digit(value.byte(i)) { return false }
+    }
+    true
+}
+
+priv fn valid_slug(value: str) -> bool {
+    if value.is_empty() || !std.text.is_ascii_alnum(value.byte(0)) { return false }
+    for i in 1..value.len() {
+        let c = value.byte(i)
+        if !(std.text.is_ascii_alnum(c) || c == '_' || c == '-' || c == '.') { return false }
+    }
+    true
+}
+
+priv fn link_name(value: str) -> str {
+    if !value.starts_with("[[") || !value.ends_with("]]") || value.len() < 5 { return "" }
+    let inner: view str = value[2..value.len() - 2]
+    if inner.contains("[") || inner.contains("]") { return "" }
+    let bar = std.text.find_byte_in(inner, 0, inner.len(), '|')
+    let end = std.text.find_byte_in(inner, 0, bar, '#')
+    inner[..end].trim()
+}
+
+priv fn list_value(doc: yaml.Doc, id: yaml.NodeId, ty: Type) -> Option<str> {
+    if !(doc.kind(id) is .Seq) { return .None }
+    let items: Vec<str> = []
+    let next = doc.first_child(id)
+    while next is .Some(child) {
+        next = doc.next_child(id, child)
+        let item = doc.resolve(child) ?? return .None
+        if !(doc.kind(item) is .Scalar) || doc.is_null(item) || doc.as_bool(item).is_some() { return .None }
+        if ty != .List && doc.as_f64(item).is_some() { return .None }
+        let text = doc.as_str(item) ?? return .None
+        if ty == .Links && link_name(text).is_empty() { return .None }
+        items.push(if text.contains(",") || text.contains("\"") || text.contains("\n") || text.trim_view() != text || text == "" {
+            std.json.encode(text)
+        } else { move text })
+    }
+    .Some(std.text.join(items, ", "))
+}
+
+priv fn read_field(mut form: Form, k: Kind, field: Field, doc: yaml.Doc, root: yaml.NodeId) {
+    let key = field.key
+    let .Some(child) = doc.get(root, key) else {
+        if field.required { problem(mut form, key, "Required") }
+        return
+    }
+    let id = doc.resolve(child) ?? return
+    if doc.is_null(id) {
+        if field.required || key == "publish" { problem(mut form, key, "Enter a value") }
+        return
+    }
+    let ty = field.ty
+    if ty is .List | .Links | .Episodes {
+        if list_value(doc, id, ty) is .Some(text) { form.values.insert(key.clone(), move text) }
+        else { problem(mut form, key, if ty == .Links { "Use a list of [[links]]" } else { "Use a list" }) }
+        return
+    }
+    let value = doc.as_str(id) ?? ""
+    form.values.insert(key.clone(), value.clone())
+    let num = doc.as_f64(id)
+    let flag = doc.as_bool(id)
+    if ty == .Switch {
+        if flag is .Some(b) { form.values.insert(key.clone(), if b { "true" } else { "false" }) }
+        else { problem(mut form, key, "Use true or false") }
+    } else if ty is .Integer | .Rating | .Number {
+        let number = num ?? std.f64.NAN
+        if !std.f64.is_finite(number) { problem(mut form, key, "Use a number") }
+        else if ty == .Integer && (number < -9007199254740991.0 || number > 9007199254740991.0 || number.to_i64().to_f64() != number) {
+            problem(mut form, key, "Use a whole number")
+        } else if ty == .Rating && (number < 0.0 || number > 5.0) { problem(mut form, key, "Use 0 to 5") }
+    } else if !(doc.kind(id) is .Scalar) || flag.is_some() || (ty != .Loose && num.is_some()) {
+        problem(mut form, key, "Use text")
+    } else if field.required && value == "" && key != "handle" && key != "url" {
+        problem(mut form, key, "Required")
+    } else if ty == .Slug && !valid_slug(value) { problem(mut form, key, "Start with a letter or digit. Use letters, digits, dots, _ or -") }
+    else if ty == .Day && !valid_date(value, false) { problem(mut form, key, "Use YYYY-MM-DD") }
+    else if ty == .Month && !valid_date(value, true) { problem(mut form, key, "Use YYYY-MM") }
+    else if ty == .Choice && k == .CV && !choices(k).contains(value) { problem(mut form, key, "Choose a CV kind") }
+    else if (ty is .Picture | .Link) && link_name(value) == "" { problem(mut form, key, "Use a quoted [[link]]") }
+}
+
+priv fn frontmatter(mut f: Form, text: str) -> view str from { text } {
+    let start: u64 = if text.starts_with("\u{feff}") { 3 } else { 0 }
+    let rest: view str = text[start..]
+    if !rest.starts_with("---\n") && !rest.starts_with("---\r\n") { return text[0..0] }
+    let first = std.text.find_byte_in(text, start, text.len(), '\n') + 1
+    let at = first
+    let line: u64 = 1
+    while at < text.len() {
+        let end = std.text.find_byte_in(text, at, text.len(), '\n')
+        let raw: view str = text[at..end]
+        if raw.trim_end_view() == "---" {
+            f.body = std.num.min(end + 1, text.len())
+            f.body_line = line + 1
+            return text[first..at]
+        }
+        if !raw.is_empty() && !std.text.is_ascii_space(raw.byte(0)) {
+            if (try raw.find(":")).ok() is .Some(i) {
+                let key = raw[..i].trim()
+                if key.len() >= 2 && ((key.starts_with("\"") && key.ends_with("\"")) || (key.starts_with("'") && key.ends_with("'"))) {
+                    key = key[1..key.len() - 1].clone()
+                }
+                f.lines.insert(move key, line)
+            }
+        }
+        line += 1
+        at = end + 1
+    }
+    f.lines.clear()
+    text[0..0]
+}
+
+priv fn inspect(k: Kind, spec: Schema, text: str) -> Form {
+    let form = Form {}
+    let raw = frontmatter(mut form, text)
+    let doc = yaml.parse_with(raw, yaml.Options { allow_duplicate_keys: false, validate_aliases: true }) catch {
+        err => {
+            form.problems.push(Problem { key: "Frontmatter", line: err.line, message: err.msg.clone() })
+            return form
+        }
+    }
+    if doc.root_id() is .Some(root) {
+        if doc.kind(root) is .Map {
+            read_field(mut form, k, field("publish", "Publish", .Switch), doc, root)
+            for item in spec.fields { read_field(mut form, k, item, doc, root) }
+            return form
+        }
+    }
+    for item in spec.fields { if item.required { problem(mut form, item.key, "Required") } }
+    form
+}
+
+pub fn check(path: str, text: str) -> Vec<Problem> {
+    let k = kind(path) ?? return []
+    let form = inspect(k, schema(k), text)
+    form.problems
+}
