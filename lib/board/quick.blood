@@ -7,9 +7,7 @@ priv struct Quick {
     project: str
     field: ui.TextField = ui.TextField {}
     parsed: tasks.QuickAdd = tasks.QuickAdd {}
-    choices: Vec<str> = []
-    start: u64 = 0
-    end: u64 = 0
+    tips: Tips = Tips {}
 }
 
 priv fn input_id(q: Quick) -> ui.Id {
@@ -21,45 +19,7 @@ priv fn input_id(q: Quick) -> ui.Id {
 priv fn parse(mut q: Quick, store: tasks.Store, today: str) {
     let raw = q.field.value
     q.parsed = tasks.quick_add(raw, today, store.projects)
-    q.choices.clear()
-    let caret = q.field.selection.caret
-    let start = caret
-    let end = caret
-    while start > 0 && raw.byte(start - 1) != ' ' { start -= 1 }
-    while end < raw.len() && raw.byte(end) != ' ' { end += 1 }
-    if start == caret { return }
-    let project = raw.byte(start) == '#'
-    if !project && raw.byte(start) != '@' { return }
-    if (try std.text.rfind(raw[..start], "[[")).ok() is .Some(open) {
-        if !raw[open..start].contains("]]") { return }
-    }
-    let query = raw[start+1..caret].lower()
-    q.start = start
-    q.end = end
-    if project {
-        for name in store.projects {
-            if q.choices.len() >= 3 { break }
-            if !name.lower().starts_with(query) || store.archived_projects.contains(name) || name.contains("\"") { continue }
-            q.choices.push(if name.contains(" ") { "#\"$name\"" } else { "#$name" })
-        }
-    } else {
-        for name in store.labels {
-            if q.choices.len() >= 3 { break }
-            if name.lower().starts_with(query) { q.choices.push("@$name") }
-        }
-    }
-}
-
-priv fn choose(mut s: State, store: tasks.Store, today: str, i: u64, mut out: Vec<Action>) {
-    let .Some(q) = std.mem.replace(mut s.quick, .None) else { return }
-    if i < q.choices.len() {
-        q.field.select(q.start, q.end)
-        let space = if q.end == q.field.value.len() { " " } else { "" }
-        let _ = q.field.paste("${q.choices[i]}$space")
-        parse(mut q, store, today)
-        out.push(.Focus(input_id(q)))
-    }
-    s.quick = .Some(move q)
+    q.tips = tagged(store, q.field)
 }
 
 priv fn submit(mut s: State, mut out: Vec<Action>) {
@@ -110,25 +70,13 @@ priv fn quick_footer(mut v: ui.View<Msg>, s: State, q: Quick, width: f32, p: loo
     let clip = v.style(ui.Style { clip_children: true })
     v.row("actions", ui.Box { h: .Fixed(if p.sheet.on { look.TOUCH } else { 32.0 }), align: .Center, gap: 6.0 }) { mut v =>
         v.row("options", ui.Box { h: .Fill, gap: 5.0, align: .Center, style: clip }) { mut v =>
-            if !q.choices.is_empty() {
-                for i in 0..q.choices.len() {
-                    let text = fit(mut v, q.choices[i], ui.Font.sized(12.0, ui.FACE_MEDIUM), 95.0)
-                    if q.choices[i].starts_with("#") {
-                        let name = q.choices[i][1..].clone().replace("\"", "")
-                        project_chip(mut v, "choice$i", s, name, text, p)
-                    } else { look.chip(mut v, "choice$i", p, text, .Some(if i == 0 { p.accent } else { p.side_muted })) }
-                    v.on_click(.Choose(i))
-                    v.describe_click_label(q.choices[i])
-                }
-            } else {
-                let t = q.parsed.task
-                let due = if t.due == "" { q.due.clone() } else { t.due.clone() }
-                let project = if t.project == "" { q.project.clone() } else { t.project.clone() }
-                if due != "" { look.chip(mut v, "date", p, short_date(due), .Some(p.blue)) }
-                if project != "" { project_chip(mut v, "project", s, project, project, p) }
-                if due == "" && project == "" {
-                    label(mut v, "help", "Tomorrow   #project   @label   p1", font(p.muted, 12.0), width - 210.0)
-                }
+            let t = q.parsed.task
+            let due = if t.due == "" { q.due.clone() } else { t.due.clone() }
+            let project = if t.project == "" { q.project.clone() } else { t.project.clone() }
+            if due != "" { look.chip(mut v, "date", p, short_date(due), .Some(p.blue)) }
+            if project != "" { project_chip(mut v, "project", s, project, project, p) }
+            if due == "" && project == "" {
+                label(mut v, "help", "Tomorrow   #project   @label   p1", font(p.muted, 12.0), width - 210.0)
             }
         }
         if !p.sheet.on { look.text_button(mut v, "cancel", p, "Cancel", .Plain, .Dismiss) }
@@ -136,9 +84,30 @@ priv fn quick_footer(mut v: ui.View<Msg>, s: State, q: Quick, width: f32, p: loo
     }
 }
 
+priv fn composer_height(p: look.Palette) -> f32 { if p.sheet.on { 126.0 } else { 106.0 } }
+
+/// Suggestions by the word being typed. A window clips what is in it, so this is drawn beside it,
+/// in the same stack. `left` and `top` are the composer's corner when it stands in the page.
+priv fn quick_tips(mut v: ui.View<Msg>, s: State, q: Quick, width: f32, left: f32, top: f32, p: look.Palette) {
+    if q.tips.names.is_empty() { return }
+    let area = ui.Rect { x: 0.0, y: 0.0, w: width, h: v.height() - p.sheet.inset }
+    let x = left
+    let y = top
+    if p.sheet.on && q.modal {
+        x = 0.0
+        y = area.h + std.num.max(p.sheet.y, 0.0) - p.sheet.bottom - std.num.max(-p.sheet.y, 0.0) - composer_height(p)
+    } else if q.modal {
+        x = std.num.max(16.0, (width - 560.0) / 2.0)
+        y = std.num.min(128.0, v.height() * 0.15)
+    }
+    let typed = v.measure_text(q.field.value[..q.tips.start], look.input_style(p).font)
+    let at = ui.Rect { x: x + 22.0 + typed, y: y + 12.0, w: 1.0, h: if p.sheet.on { 48.0 } else { 40.0 } }
+    tips_popup(mut v, s, q.tips, at, area, p)
+}
+
 priv fn composer(mut v: ui.View<Msg>, s: State, q: Quick, width: f32, p: look.Palette) {
     let box = v.style(ui.Style { bg: .Some(p.raised), radius: look.RADIUS })
-    v.col("composer", ui.Box { h: .Fixed(if p.sheet.on { 126.0 } else { 106.0 }), gap: 10.0, style: box, pad: ui.Insets.xy(12.0, 12.0) }) { mut v =>
+    v.col("composer", ui.Box { h: .Fixed(composer_height(p)), gap: 10.0, style: box, pad: ui.Insets.xy(12.0, 12.0) }) { mut v =>
         let base = look.input_style(p, q.field.value.is_empty())
         let backdrop = v.style(ui.Style { pad: ui.Insets {}, ..base })
         v.stack("entry", ui.Box { h: .Fixed(if p.sheet.on { 48.0 } else { 40.0 }), style: backdrop }) { mut v =>
@@ -147,7 +116,7 @@ priv fn composer(mut v: ui.View<Msg>, s: State, q: Quick, width: f32, p: look.Pa
             v.text_field("task", "Task name", q.field, ui.FieldSpec { h: .Fill, style: st }) { move change =>
                 Msg.Draft(move change)
             }
-            if !q.choices.is_empty() { v.on_key(.Tab, ui.Mods {}, .Choose(0)) }
+            tip_keys(mut v, q.tips)
             v.on_key(.Enter, ui.Mods {}, .Submit)
             v.on_key(.Escape, ui.Mods {}, .Dismiss)
         }

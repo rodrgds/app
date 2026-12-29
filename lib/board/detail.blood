@@ -1,6 +1,6 @@
 namespace board
 
-@derive(Copy)
+@derive(Copy, Eq)
 pub enum Field { Title, Description, Project, Labels, Child }
 
 pub enum EditMsg {
@@ -38,6 +38,9 @@ priv struct Detail {
     priority: str
     repeat: Option<tasks.Repeat>
     error: str = ""
+    tips: Tips = Tips {}
+    /// The field the suggestions are for.
+    tipped: Field = .Title
 }
 
 priv fn card_id(root: ui.Id, key: str) -> ui.Id {
@@ -109,6 +112,14 @@ priv fn edit_task(mut s: State, store: tasks.Store, today: str, msg: EditMsg, mu
                 .Labels => d.labels.apply_change(change)
                 .Child => d.child.apply_change(change)
             }
+            d.tipped = field
+            d.tips = match field {
+                .Title => tagged(store, d.title)
+                .Child => tagged(store, d.child)
+                .Labels => listed(store, d.labels)
+                .Project => Tips { names: if d.project.value.trim() == "" { [] } else { named(store, d.project.value.trim(), true) }, project: true, end: d.project.value.len() }
+                .Description => Tips {}
+            }
         }
         .Browse => {
             d.browse = !d.browse
@@ -168,13 +179,83 @@ priv fn edit_task(mut s: State, store: tasks.Store, today: str, msg: EditMsg, mu
     s.detail = .Some(move d)
 }
 
-priv fn edit_field(mut v: ui.View<Msg>, key: str, name: str, value: ui.TextField, kind: Field, p: look.Palette) {
+/// Put a suggestion where it belongs. A label or project typed in the title moves to its own field.
+priv fn take(mut d: Detail, i: u64, mut out: Vec<Action>) {
+    let t = std.mem.replace(mut d.tips, Tips {})
+    let name = t.names[i].clone()
+    let form = card_id(d.root, "detail").child("form")
+    match d.tipped {
+        .Title => {
+            // The space after it goes too.
+            if t.end < d.title.value.len() { t.end += 1 }
+            replace(mut d.title, t, "", "")
+            if t.project { d.project.set(name) } else {
+                let labels = label_values(d.labels.value)
+                if !labels.contains(name) { labels.push(name) }
+                d.labels.set(std.text.join(labels, ", "))
+            }
+            out.push(.Focus(form.child("title")))
+        }
+        .Child => {
+            replace(mut d.child, t, token(t, i), " ")
+            out.push(.Focus(form.child("new").child("child")))
+        }
+        .Labels => {
+            replace(mut d.labels, t, name, ", ")
+            out.push(.Focus(form.child("facts").child("labels").child("names")))
+        }
+        .Project => {
+            d.project.set(name)
+            out.push(.Focus(form.child("facts").child("project").child("name")))
+        }
+        .Description => {}
+    }
+}
+
+/// The suggestions, when they are for this field.
+priv fn on_offer(d: Detail, kind: Field) -> Tips { if d.tipped == kind { d.tips.clone() } else { Tips {} } }
+
+priv const FIELD_H: f32 = 34.0
+
+/// Suggestions over the form, by the field they are for. The last thing in the form, so nothing lies
+/// over it. It takes no room and reaches up over the rest, so it moves with the form.
+priv fn detail_tips(mut v: ui.View<Msg>, s: State, d: Detail, width: f32, p: look.Palette) {
+    // Where the rows of the form are, from its top.
+    let row = line_height(p) + 2.0
+    let facts = 36.0 + (FIELD_H + 8.0) * 2.0
+    let end = facts + row * 6.0 - 2.0 + (if p.sheet.on { look.TOUCH } else { 0.0 })
+    let kids = std.num.min(3, d.children.len()).to_f32() * (if p.sheet.on { 44.0 } else { 34.0 })
+    let whole = end + (if d.original.parent_id == "" { 44.0 + kids + FIELD_H } else { 0.0 }) + 56.0
+    let room = width - 40.0
+    v.col("over", look.over(0.0, -whole, room, whole)) { mut v => v.stack("tips", ui.Box { w: .Fixed(room), h: .Fixed(whole) }) { mut v =>
+        if d.tips.names.is_empty() { return }
+        let (x, y, h): (f32, f32, f32) = match d.tipped {
+            .Title => (0.0, 36.0, FIELD_H)
+            .Description => (0.0, 78.0, FIELD_H)
+            .Project => (106.0, facts, row - 2.0)
+            .Labels => (80.0, end - row + 2.0, row - 2.0)
+            .Child => (0.0, end + 44.0 + kids, FIELD_H)
+        }
+        let (text, face) = match d.tipped {
+            .Title => (d.title.value.clone(), ui.Font.sized(17.0, ui.FACE_SEMIBOLD))
+            .Labels => (d.labels.value.clone(), look.input_style(p).font)
+            .Child => (d.child.value.clone(), look.input_style(p).font)
+            _ => ("", look.input_style(p).font)
+        }
+        let typed = v.measure_text(text[..std.num.min(d.tips.start, text.len())], face)
+        let area = ui.Rect { x: 0.0, y: 0.0, w: room, h: whole }
+        tips_popup(mut v, s, d.tips, ui.Rect { x: x + 10.0 + typed, y, w: 1.0, h }, area, p)
+    } }
+}
+
+priv fn edit_field(mut v: ui.View<Msg>, tips: Tips, key: str, name: str, value: ui.TextField, kind: Field, p: look.Palette) {
     let base = look.input_style(p, value.value.is_empty())
     let face = if kind is .Title { ui.Font.sized(17.0, ui.FACE_SEMIBOLD) } else { base.font }
     let st = v.style(ui.Style { font: face, ..base })
     v.text_field(key, name, value, ui.FieldSpec { style: st }) { move change =>
         Msg.Edit(.Input(kind, move change))
     }
+    tip_keys(mut v, tips)
     v.on_key(.Enter, ui.Mods {}, if kind is .Child { Msg.Edit(.AddChild) } else { Msg.Edit(.Save) })
 }
 
@@ -210,7 +291,7 @@ priv fn sublist(mut v: ui.View<Msg>, d: Detail, width: f32, p: look.Palette) {
         if p.sheet.on { v.on_click(.Toggle(child.id.clone())) }
     }
     v.row("new", ui.Box { h: .Fixed(34.0), align: .Center, gap: 8.0 }) { mut v =>
-        edit_field(mut v, "child", "New subtask", d.child, .Child, p)
+        edit_field(mut v, on_offer(d, .Child), "child", "New subtask", d.child, .Child, p)
         look.icon_button(mut v, "plus", p, "plus", "Add subtask", .Edit(.AddChild))
     }
 }
@@ -285,20 +366,20 @@ priv fn detail_modal(mut v: ui.View<Msg>, s: State, d: Detail, today: str, width
     if d.browse { projects_picker(mut v, s, d, p); return }
     look.modal(mut v, "detail", p, 628.0, .Dismiss) { mut v =>
         let st = v.style(font(p.side_muted, 13.0, ui.FACE_MEDIUM))
-        modal_body(mut v, "form", ui.Box { gap: 8.0, pad: ui.Insets.xy(20.0, 16.0) }, s.inset_y, detail_height(d, p.sheet.on), p) { mut v =>
+        modal_body(mut v, "form", ui.Box { gap: 8.0, pad: ui.Insets { left: 20.0, top: 16.0, right: 20.0, bottom: 8.0 } }, s.inset_y, detail_height(d, p.sheet.on), p) { mut v =>
             v.row("head", ui.Box { h: .Fixed(28.0), align: .Center }) { mut v =>
                 v.text("heading", "Task", st)
                 v.spacer("gap", .Fill, .Fill)
                 look.icon_button(mut v, "close", p, "x", "Close details", .Dismiss)
             }
-            edit_field(mut v, "title", "Title", d.title, .Title, p)
-            edit_field(mut v, "description", "Description", d.description, .Description, p)
+            edit_field(mut v, on_offer(d, .Title), "title", "Title", d.title, .Title, p)
+            edit_field(mut v, Tips {}, "description", "Description", d.description, .Description, p)
             v.col("facts", ui.Box { gap: 2.0 }) { mut v =>
                 entry(mut v, "project", "Project", p) { mut v =>
                     v.spacer("lead", .Fixed(6.0), .Fixed(1.0))
                     project_mark(mut v, s, d.project.value, p)
                     v.spacer("near", .Fixed(2.0), .Fixed(1.0))
-                    edit_field(mut v, "name", "Inbox", d.project, .Project, p)
+                    edit_field(mut v, on_offer(d, .Project), "name", "Inbox", d.project, .Project, p)
                     look.icon_button(mut v, "pick", p, "chevron-down", "Choose project", .Edit(.Browse))
                 }
                 entry(mut v, "priority", "Priority", p) { mut v =>
@@ -309,10 +390,11 @@ priv fn detail_modal(mut v: ui.View<Msg>, s: State, d: Detail, today: str, width
                 date_entry(mut v, d, false, today, p)
                 date_entry(mut v, d, true, today, p)
                 entry(mut v, "repeat", "Repeat", p) { mut v => repeat_options(mut v, d, p) }
-                entry(mut v, "labels", "Labels", p) { mut v => edit_field(mut v, "names", "home, errands", d.labels, .Labels, p) }
+                entry(mut v, "labels", "Labels", p) { mut v => edit_field(mut v, on_offer(d, .Labels), "names", "home, errands", d.labels, .Labels, p) }
             }
             if d.original.parent_id == "" { sublist(mut v, d, width, p) }
             detail_actions(mut v, d, p)
+            detail_tips(mut v, s, d, width, p)
         }
     }
 }

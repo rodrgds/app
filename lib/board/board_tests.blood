@@ -6,10 +6,13 @@ priv struct Model {
     state: State
     store: tasks.Store
     out: Vec<Action> = []
+    /// Drawn for a phone, where windows are sheets.
+    touch: bool = false
 }
 
 priv fn paint(m: Model, mut v: ui.View<Msg>) {
-    draw(m.state, m.store, TODAY, look.dark(), mut v) { move msg => move msg }
+    let p = look.Palette { sheet: if m.touch { look.Sheet { on: true, top: 47.0, bottom: 34.0 } } else { look.Sheet {} }, ..look.dark() }
+    draw(m.state, m.store, TODAY, p, mut v) { move msg => move msg }
 }
 
 priv fn update(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
@@ -325,4 +328,95 @@ test "quitting right after completing or deleting a task still does it" {
     out.clear()
     flush(mut s, store, TODAY, mut out)
     assert out.is_empty()
+}
+
+priv fn labelled() -> tasks.Store {
+    let store = example()
+    store.projects = ["Print Room", "Studio"]
+    store.labels = ["home", "phone", "hotel"]
+    store.tasks[1].labels = ["hotel"]
+    store
+}
+
+test "Typing @ or # in quick add offers the most used first, and arrows, Enter, mouse and Escape work" {
+    let h = harness(labelled())
+    event(mut h, .Key { key: .Char { ch: 'q' } })
+    event(mut h, .Commit { text: "Call @ho" })
+    let .Some(q) = h.m.state.quick else { assert false; return }
+    assert q.tips.names == ["hotel", "home", "phone"]
+    event(mut h, .Key { key: .Down })
+    event(mut h, .Key { key: .Enter })
+    event(mut h, .Commit { text: "#pr" })
+    click(mut h, page_id().child("tips").child("suggestions").child("body").index(0))
+    // Escape closes the list first, so a new name that starts like another can be kept.
+    event(mut h, .Commit { text: "@pho" })
+    event(mut h, .Key { key: .Escape })
+    assert h.m.state.quick.is_some()
+    event(mut h, .Key { key: .Enter })
+    let .Change(.Create(t)) = h.m.out[h.m.out.len() - 1] else { assert false; return }
+    assert t.title == "Call" && t.project == "Print Room" && t.labels == ["home", "pho"]
+    h.w.close()
+}
+
+test "In a task's details a label or project picked in the title moves to its field, and lists complete" {
+    let h = harness(labelled())
+    click(mut h, list_id().index(4).child("body"))
+    event(mut h, .Key { key: .End })
+    event(mut h, .Commit { text: " @ph" })
+    event(mut h, .Key { key: .Enter })
+    event(mut h, .Commit { text: "#pri" })
+    event(mut h, .Key { key: .Tab })
+    click(mut h, form_id().child("facts").child("labels").child("names"))
+    event(mut h, .Key { key: .End })
+    event(mut h, .Commit { text: ", hot" })
+    event(mut h, .Key { key: .Enter })
+    let .Some(d) = h.m.state.detail else { assert false; return }
+    assert d.labels.value == "phone, hotel, " && d.tips.names.is_empty()
+    event(mut h, .Key { key: .Enter })
+    let .Change(.Edit(_, patch)) = h.m.out[h.m.out.len() - 1] else { assert false; return }
+    assert patch.title.is_none() || patch.title == .Some("Test [[Paper|print]]")
+    assert patch.project == .Some("Print Room") && patch.labels == .Some(["phone", "hotel"])
+    h.w.close()
+}
+
+priv fn beside(h: Harness, list: ui.Id, field: ui.Id) -> bool {
+    let .Some(a) = h.w.rect_of(list.child("tips").child("suggestions")) else { return false }
+    let .Some(b) = h.w.rect_of(field) else { return false }
+    let below = std.f32.abs(a.y - b.y - b.h - 4.0)
+    let above = std.f32.abs(a.y + a.h + 4.0 - b.y)
+    std.num.min(below, above) < 6.0 && a.x + a.w > b.x && a.x < b.x + b.w
+}
+
+priv fn blank(touch: bool) -> Harness {
+    let h = Harness { w: ui.Scene.open<Msg>(512, if touch { 390.0 } else { 620.0 }, 844.0), m: Model { state: new(labelled(), TODAY), store: labelled(), touch } }
+    h.w.prefer(.Instant)
+    h
+}
+
+test "Suggestions open right by the field that is typed in, in the page, in windows and on a phone" {
+    for touch in [false, true] {
+        for (modal, field) in [(true, page_id().child("quick").child("frame").child("card").child("composer").child("entry")), (false, column().child("composer").child("entry"))] {
+            let h = blank(touch)
+            on(mut h.m.state, h.m.store, TODAY, .Add(page_id(), modal, ""), mut h.m.out)
+            let .Some(q) = std.mem.replace(mut h.m.state.quick, .None) else { assert false; return }
+            q.field.set("Call @ho")
+            parse(mut q, h.m.store, TODAY)
+            h.m.state.quick = .Some(move q)
+            let _ = h.w.step_with(h.m, mut h.sh, ui.OutlineText {}, paint)
+            assert beside(h, page_id(), field)
+            h.w.close()
+        }
+        for (kind, field) in [(Field.Title, form_id().child("title")), (.Project, form_id().child("facts").child("project").child("name")),
+            (.Labels, form_id().child("facts").child("labels").child("names")), (.Child, form_id().child("new").child("child"))] {
+            let h = blank(touch)
+            on(mut h.m.state, h.m.store, TODAY, .Open(page_id(), "a"), mut h.m.out)
+            let .Some(d) = std.mem.replace(mut h.m.state.detail, .None) else { assert false; return }
+            d.tipped = kind
+            d.tips = Tips { names: ["home", "phone"] }
+            h.m.state.detail = .Some(move d)
+            let _ = h.w.step_with(h.m, mut h.sh, ui.OutlineText {}, paint)
+            assert beside(h, form_id().child("over").child("tips"), field)
+            h.w.close()
+        }
+    }
 }

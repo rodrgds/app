@@ -1,0 +1,151 @@
+/// Labels and projects suggested while a task is typed.
+namespace board
+
+/// What is on offer for the word under the caret, and where that word is.
+priv struct Tips {
+    names: Vec<str> = []
+    project: bool = false
+    start: u64 = 0
+    end: u64 = 0
+    pick: u64 = 0
+}
+
+@derive(Copy)
+pub enum Tip {
+    Take(u64)
+    Point(u64)
+    Move(i64)
+    Close
+}
+
+priv const TIPS: u64 = 30
+
+/// Names that fit the letters typed: those that start with them, then those that have them somewhere.
+/// Labels go by how often they are used. Nothing when the name is already complete.
+priv fn named(store: tasks.Store, typed: str, project: bool) -> Vec<str> {
+    let q = typed.lower()
+    let all: Vec<str> = []
+    if project {
+        for name in store.projects { if name != "" && !name.contains("\"") && !store.archived_projects.contains(name) { all.push(name.clone()) } }
+    } else {
+        let uses: Map<str, u64> = Map.new()
+        for t in store.tasks { for name in t.labels { uses.insert(name.clone(), (uses.get(name) ?? 0) + 1) } }
+        all = store.labels.clone()
+        all.sort_by { a, b =>
+            let (x, y) = (uses.get(a) ?? 0, uses.get(b) ?? 0)
+            if x > y { .Less } else if x < y { .Greater } else { std.text.cmp(a.lower(), b.lower()) }
+        }
+    }
+    let first: Vec<str> = []
+    let later: Vec<str> = []
+    for name in all {
+        let low = name.lower()
+        if low == q { return [] }
+        if low.starts_with(q) { first.push(name.clone()) } else if low.contains(q) { later.push(name.clone()) }
+    }
+    for name in later { first.push(name.clone()) }
+    first.truncate(TIPS)
+    first
+}
+
+/// Suggestions for a `#project` or an `@label` under the caret, but not inside a link.
+priv fn tagged(store: tasks.Store, field: ui.TextField) -> Tips {
+    let raw = field.value
+    let caret = field.selection.caret
+    let start = caret
+    let end = caret
+    while start > 0 && raw.byte(start - 1) != ' ' { start -= 1 }
+    while end < raw.len() && raw.byte(end) != ' ' { end += 1 }
+    if start == caret { return Tips {} }
+    let project = raw.byte(start) == '#'
+    if !project && raw.byte(start) != '@' { return Tips {} }
+    if (try std.text.rfind(raw[..start], "[[")).ok() is .Some(open) {
+        if !raw[open..start].contains("]]") { return Tips {} }
+    }
+    Tips { names: named(store, raw[start + 1..caret], project), project, start, end }
+}
+
+/// Suggestions for the label under the caret in a list of them.
+priv fn listed(store: tasks.Store, field: ui.TextField) -> Tips {
+    let raw = field.value
+    let caret = field.selection.caret
+    let start = caret
+    let end = caret
+    while start > 0 && raw.byte(start - 1) != ' ' && raw.byte(start - 1) != ',' { start -= 1 }
+    while end < raw.len() && raw.byte(end) != ' ' && raw.byte(end) != ',' { end += 1 }
+    if start == caret { return Tips {} }
+    let from = if raw.byte(start) == '@' { start + 1 } else { start }
+    let have = label_values("${raw[..start]} ${raw[end..]}")
+    Tips { names: named(store, raw[from..caret], false).filter { name => !have.contains(name) }, start, end }
+}
+
+/// The word as it is written in a line that is read for labels and projects.
+priv fn token(t: Tips, i: u64) -> str {
+    let name = t.names[i]
+    if !t.project { "@$name" } else if name.contains(" ") { "#\"$name\"" } else { "#$name" }
+}
+
+priv fn replace(mut field: ui.TextField, t: Tips, text: str, after: str) {
+    let tail = if t.end == field.value.len() { after.clone() } else { "" }
+    field.select(t.start, t.end)
+    let _ = if text == "" { field.cut() } else { field.paste("$text$tail") }
+}
+
+priv fn step(mut t: Tips, by: i64) {
+    let n = t.names.len().to_i64()
+    if n > 0 { t.pick = ((t.pick.to_i64() + by + n) % n).to_u64() }
+}
+
+priv fn tip(mut s: State, store: tasks.Store, today: str, msg: Tip, mut out: Vec<Action>) {
+    if std.mem.replace(mut s.quick, .None) is .Some(q) {
+        match msg {
+            .Take(i) => if i < q.tips.names.len() {
+                let text = token(q.tips, i)
+                let t = q.tips.clone()
+                replace(mut q.field, t, text, " ")
+                parse(mut q, store, today)
+                out.push(.Focus(input_id(q)))
+            }
+            .Point(i) => q.tips.pick = i
+            .Move(by) => step(mut q.tips, by)
+            .Close => q.tips = Tips {}
+        }
+        s.quick = .Some(move q)
+        return
+    }
+    let .Some(d) = std.mem.replace(mut s.detail, .None) else { return }
+    match msg {
+        .Take(i) => if i < d.tips.names.len() { take(mut d, i, mut out) }
+        .Point(i) => d.tips.pick = i
+        .Move(by) => step(mut d.tips, by)
+        .Close => d.tips = Tips {}
+    }
+    s.detail = .Some(move d)
+}
+
+/// The keys of a field that has suggestions. Call it before the field's own keys, since the first to ask for a key gets it.
+priv fn tip_keys(mut v: ui.View<Msg>, t: Tips) {
+    if t.names.is_empty() { return }
+    v.on_key(.Tab, ui.Mods {}, .Tip(.Take(t.pick)))
+    v.on_key(.Enter, ui.Mods {}, .Tip(.Take(t.pick)))
+    v.on_key(.Escape, ui.Mods {}, .Tip(.Close))
+    v.on_key(.Down, ui.Mods {}, .Tip(.Move(1)))
+    v.on_key(.Up, ui.Mods {}, .Tip(.Move(-1)))
+}
+
+priv fn tips_popup(mut v: ui.View<Msg>, s: State, t: Tips, at: ui.Rect, area: ui.Rect, p: look.Palette) {
+    let room = ui.Rect { x: std.num.clamp(at.x - 10.0, area.x, std.num.max(area.x, area.x + area.w - 296.0)), y: area.y, w: std.num.min(area.w, 296.0), h: area.h }
+    look.suggestions(mut v, "tips", p, at, room, t.names.len()) { page, _, mut v =>
+        v.col("body", ui.Box { pad: ui.Insets.all(7.0) }) { mut v =>
+            let from = if t.pick >= page { t.pick + 1 - page } else { 0 }
+            for i in from..std.num.min(from + page, t.names.len()) {
+                let on = i == t.pick
+                v.row_ix(i, look.suggestion_box(mut v, p, on)) { mut v =>
+                    if t.project { project_mark(mut v, s, t.names[i], p) } else { look.icon(mut v, "mark", "tag", 13.0, p.purple) }
+                    v.text_box("text", t.names[i], .Fill, .Fixed(look.suggestion_height(p)), v.style(font(p.text, look.UI_PT)))
+                }
+                look.suggestion_hit(mut v, t.names[i], on, .Tip(.Take(i)), .Tip(.Point(i)))
+            }
+        }
+    }
+}

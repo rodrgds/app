@@ -335,6 +335,7 @@ pub fn draw<M: std.Clone + std.Storable>(s: State, store: tasks.Store, today: st
                     composer(mut v, s, q, std.num.min(width, 560.0), p)
                 }
             }
+            if s.quick is .Some(q) && (!q.modal || q.root == root) { quick_tips(mut v, s, q, page_width, look.page_left(page_width) - BLEED, look.PAGE_HEAD, up) }
         }
     }
 }
