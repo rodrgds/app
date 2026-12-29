@@ -343,7 +343,8 @@ fn block(t: str, n: u64, state: mark.State, mut out: mark.Line) -> mark.State {
 
     inline(t, 0, n, mut out)
     if starts_at(t, at, n, "![") && out.targets.len() == 1 {
-        let whole = true
+        // The site draws a logo in the line, alone on it or not.
+        let whole = !t[at..last].ends_with("|logo]]")
         for i in at..last { if out.links[i] == NO_TARGET && (out.flags[i] & HIDDEN) == 0 { whole = false } }
         if whole { out.block = .Embed }
     }

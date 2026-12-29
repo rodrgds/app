@@ -67,6 +67,7 @@ test "blocks" {
     assert block_of("---", .Body) == .Rule
     assert block_of("---", .Start) == .FrontmatterRule
     assert block_of("![[a.png]]", .Body) == .Embed
+    assert block_of("![[a.svg|logo]]", .Body) == .Paragraph
     assert block_of("![[a.png]] text", .Body) == .Paragraph
     assert block_of("| a | b |", .Body) == .TableRow { header: true }
     assert block_of("|---|:-:|", .Table) == .TableRule
