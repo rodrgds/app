@@ -97,7 +97,10 @@ fn Days.plan(mut s: Days) {
     for d in s.days.keys_view() { if (s.days.lookup(d) ?? 0) > 0 { s.counts[(d.year - s.first).to_u64()] += 1 } }
 }
 
-fn Days.total(s: Days) -> f32 { if s.tops.is_empty() { 0.0 } else { s.tops[s.tops.len() - 1] } }
+fn Days.total(s: Days) -> f32 { if s.tops.is_empty() { 0.0 } else { s.tops[s.tops.len() - 1] + s.foot() } }
+
+/// A phone has a round button in the corner, which must not rest on the week being shown.
+fn Days.foot(s: Days) -> f32 { if s.columns == 1 { 88.0 } else { 0.0 } }
 
 /// Where a year starts on the whole page, and where the next one does.
 fn Days.year_at(s: Days, year: i32) -> (f32, f32) {
@@ -158,7 +161,7 @@ fn Days.clamp(mut s: Days) { s.off = std.num.clamp(s.off, 0.0, std.num.max(0.0, 
 pub fn Days.show(mut s: Days, d: std.time.Date) {
     let row = s.row_of(d.year, d.month.to_u64())
     let last = (row + 1) % s.rows() == 0 && row + 2 < s.tops.len()
-    let end = s.tops[row + 1] - (if last { YEAR_HEAD } else { 0.0 })
+    let end = s.tops[row + 1] - (if last { YEAR_HEAD } else { 0.0 }) + s.foot()
     if s.tops[row] - YEAR_HEAD < s.off { s.off = s.tops[row] - YEAR_HEAD } else if end > s.off + s.height { s.off = end - s.height }
     s.clamp()
 }
