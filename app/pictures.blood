@@ -8,6 +8,7 @@ pub fn State.next_picture(mut s: State) -> bool needs { std.sys.Fs, ui.WindowHos
     let id = s.place()
     if id == "notes" || id == "people" {
         let .Some(want) = s.grid.wanted() else { return false }
+        if s.grid.images.len() >= 32 { release(s.host, s.grid.evict()) }
         // One that can't be read stays an empty frame.
         let (id, size) = s.upload(want.path, want.room) ?? (ui.ImageId { raw: 0 }, ui.Size { w: 16.0, h: 10.0 })
         s.grid.add_image(grid.Image { path: want.path.clone(), id, w: size.w, h: size.h })
@@ -53,9 +54,8 @@ fn State.upload(mut s: State, path: str, room: ui.Size) -> Option<(ui.ImageId, u
     if k < 1.0 {
         picture = image.resize(picture, std.num.max(1, (w * k).to_u32()), std.num.max(1, (h * k).to_u32())) catch { _ => return .None }
     }
-    s.last_image += 1
-    let id = s.last_image
-    if ui.WindowHost.image(s.host, id.to_u64(), picture.pixels.view_of(), picture.w.to_u64(), picture.h.to_u64()) == 0 { return .None }
+    let id = ui.WindowHost.image(s.host, 0, picture.pixels.view_of(), picture.w.to_u64(), picture.h.to_u64()).to_u32()
+    if id == 0 { return .None }
     .Some((ui.ImageId { raw: id }, ui.Size { w: w * k / 2.0, h: h * k / 2.0 }))
 }
 
@@ -63,9 +63,8 @@ fn State.upload_svg(mut s: State, path: str, room: ui.Size) -> Option<(ui.ImageI
     let bytes = std.sys.Fs.read("${s.root}/$path") catch { _ => return .None }
     let edge = std.num.clamp((std.num.min(room.w, room.h) * 2.0).to_u64(), 16, 1024)
     let art = svg.render(bytes.view_of(), edge, edge) catch { _ => return .None }
-    s.last_image += 1
-    let id = s.last_image
-    if ui.WindowHost.image(s.host, id.to_u64(), art.pixels.view_of(), edge, edge) == 0 { return .None }
+    let id = ui.WindowHost.image(s.host, 0, art.pixels.view_of(), edge, edge).to_u32()
+    if id == 0 { return .None }
     let side = edge.to_f32() / 2.0
     .Some((ui.ImageId { raw: id }, ui.Size { w: side, h: side }))
 }

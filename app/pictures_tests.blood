@@ -1,0 +1,19 @@
+namespace app
+
+test "releasing a picture makes its slot available for the next upload" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let w = ui.Window.open(64.0, 64.0, "pictures", .Dark, .Headless {})
+        defer w.close()
+        if !w.is_open() { return }
+        let t = std.r#test.TempDir.with_prefix("pictures")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let s = fixture(t.path())?
+        s.host = w.host_handle()
+        std.sys.write_text("${s.root}/tiny.svg", "<svg width=\"8\" height=\"8\"><rect width=\"8\" height=\"8\"/></svg>")?
+        for _ in 0..300 {
+            let pic = s.upload("tiny.svg", ui.Size { w: 8.0, h: 8.0 })
+            assert pic.is_some()
+            if pic is .Some((id, _)) { release(s.host, [id]) }
+        }
+    }
+}

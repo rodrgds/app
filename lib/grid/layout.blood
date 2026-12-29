@@ -109,12 +109,28 @@ pub fn State.settle(mut s: State, width: f32, height: f32) needs { look.Metrics 
     scroll(mut s, s.off)
 }
 
+/// Only nearby covers need to keep a window texture. Two cards can share one.
+pub fn State.evict(mut s: State) -> Vec<ui.ImageId> {
+    let keep: Set<str> = Set.new()
+    for list in s.columns {
+        for i in list {
+            let c = s.cards[i]
+            if c.y > s.off + s.height * 1.5 { break }
+            if c.y + c.h >= s.off - s.height * 0.5 && !c.picture.is_empty() { let _ = keep.insert(c.picture.clone()) }
+        }
+    }
+    let ids: Vec<ui.ImageId> = []
+    for im in s.images { if !keep.contains(im.path) { ids.push(im.id) } }
+    s.images.retain { im => keep.contains(im.path) }
+    ids
+}
+
 /// The next picture on or near the screen that isn't there yet.
 pub fn State.wanted(s: State) -> Option<Want> {
     for c in s.cards {
         if c.picture.is_empty() || c.y > s.off + s.height * 1.5 || c.y + c.h < s.off - s.height * 0.5 { continue }
         if s.image(c.picture) is .None {
-            return .Some(Want { path: c.picture.clone(), room: ui.Size { w: s.column, h: s.column * 3.0 } })
+            return .Some(Want { path: c.picture.clone(), room: ui.Size { w: s.column, h: s.column * (if s.kind is .People { 1.5 } else { 1.15 }) } })
         }
     }
     .None

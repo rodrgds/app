@@ -37,14 +37,16 @@ priv fn raster(source: str) -> Option<image.Image> {
 
 priv fn upload(source: str, host: u64, mut last_image: u32) -> Option<Logo> needs { ui.WindowHost } {
     let .Some(pic) = raster(source) else { return .None }
-    last_image += 1
-    if ui.WindowHost.image(host, last_image.to_u64(), pic.pixels.view_of(), pic.w.to_u64(), pic.h.to_u64()) == 0 { return .None }
+    // Only the browser expects the caller to assign ids. Native windows recycle freed slots.
+    let web = std.os.target() is .Wasm
+    if web { last_image += 1 }
+    let slot = ui.WindowHost.image(host, if web { last_image.to_u64() } else { 0 }, pic.pixels.view_of(), pic.w.to_u64(), pic.h.to_u64())
+    if slot == 0 { return .None }
     let size = ui.Size { w: pic.w.to_f32() / 2.0, h: pic.h.to_f32() / 2.0 }
-    .Some(Logo { id: ui.ImageId { raw: last_image }, size })
+    .Some(Logo { id: ui.ImageId { raw: if web { last_image } else { slot.to_u32() } }, size })
 }
 
-/// Call after loading the store and when attaching a window. The application
-/// owns the image ID namespace. Closing a window releases all its textures.
+/// Call after loading the store and when attaching a window. Closing a window releases all its textures.
 pub fn prepare_icons(mut s: State, store: tasks.Store, host: u64, mut last_image: u32) needs { ui.WindowHost } {
     if host == 0 { return }
     let icons = Icons { host }
