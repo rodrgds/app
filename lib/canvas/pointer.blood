@@ -1,20 +1,17 @@
 namespace canvas
 
 fn State.starts(s: State, all: bool) -> Vec<Start> {
+    // Members move with their container without becoming independently selected.
+    // In particular, deleting a selected group must leave its contents alone.
+    let groups: Vec<ui.Rect> = []
+    if !all { for n in s.nodes { if n.selected && n.kind == "group" { groups.push(n.box) } } }
     let list: Vec<Start> = []
     for i in 0..s.nodes.len() {
         let n: view Node = s.nodes[i]
-        if all || n.selected { list.push(Start { i, box: n.box, selected: n.selected }) }
+        let member = for b in groups { if encloses(b, n.box) { break true } } else { false }
+        if all || n.selected || member { list.push(Start { i, box: n.box, selected: n.selected }) }
     }
     list
-}
-
-fn State.include_members(mut s: State) {
-    for i in 0..s.nodes.len() {
-        if !s.nodes[i].selected || s.nodes[i].kind != "group" { continue }
-        let group = s.nodes[i].box
-        for n in mut s.nodes { if encloses(group, n.box) { n.selected = true } }
-    }
 }
 
 fn State.handle(s: State, i: u64, p: ui.canvas.Pt) -> Drag {
@@ -105,7 +102,11 @@ fn State.down(mut s: State, p: ui.canvas.Pt, button: ui.Button, clicks: u32, mod
     let cmd = mods.cmd || mods.ctrl
     if hit is .Some(i) {
         let b = s.screen(s.nodes[i].box)
-        if (s.read_only || cmd || clicks >= 2) && s.activate(i, p, cmd, mut out) { return }
+        let w = s.world(p)
+        let task = for run in s.nodes[i].layout.runs {
+            if run.task.is_some() && run.box.contains(w.x - s.nodes[i].box.x, w.y - s.nodes[i].box.y) { break true }
+        } else { false }
+        if (s.read_only || cmd || clicks >= 2 || (task && s.zoom >= DETAIL)) && s.activate(i, p, cmd, mut out) { return }
         if !s.read_only && !mods.shift && s.zoom >= DETAIL {
             let mode = s.handle(i, p)
             if !(mode is .Idle) {
@@ -126,14 +127,14 @@ fn State.down(mut s: State, p: ui.canvas.Pt, button: ui.Button, clicks: u32, mod
             s.edit_at(i, p, false)
             return
         }
-        s.include_members()
         if mods.opt { let contents = s.selection_text(); let _ = s.paste_cards(contents, mut out) }
         s.drag = .Move(s.starts(false))
         return
     }
     if !mods.shift { s.clear_selection() }
-    for i in 0..s.edges.len() {
-        if s.route(s.edges[i]) is .Some(q) && q.hit(p) {
+    for route in s.routes {
+        let i = route.i
+        if route.q.hit(p) {
             s.edges[i].selected = !s.edges[i].selected
             return
         }
@@ -157,8 +158,8 @@ fn State.motion(mut s: State, p: ui.canvas.Pt, free: bool) {
         .Move(items) => {
             if !items.is_empty() {
                 let b = items[0].box
-                let x = if dx.abs() < 0.01 { 0.0 } else { snap(b.x + dx, free) - b.x }
-                let y = if dy.abs() < 0.01 { 0.0 } else { snap(b.y + dy, free) - b.y }
+                let x = if (p.x-s.origin.x).abs() < 2.0 { 0.0 } else { snap(b.x + dx, free) - b.x }
+                let y = if (p.y-s.origin.y).abs() < 2.0 { 0.0 } else { snap(b.y + dy, free) - b.y }
                 for a in items { s.nodes[a.i].box = a.box.offset(x, y) }
             }
         }

@@ -91,9 +91,11 @@ fn read_node(c: std.json.Cursor, move raw: str, move gap: str) -> Node fails { s
         h: c.field("height")?.as_i64()?.to_f32()
     }
     Node {
-        id: c.field("id")?.as_str()?, kind: move kind, box, body: move body
-        color: c.str_or("color", "")?, subpath: c.str_or("subpath", "")?
-        background: c.str_or("background", "")?, background_style: c.str_or("backgroundStyle", "")?
+        id: c.field("id")?.as_str()?, box, body: move body
+        color: c.str_or("color", "")?, subpath: if kind == "file" { c.str_or("subpath", "")? } else { "" }
+        background: if kind == "group" { c.str_or("background", "")? } else { "" }
+        background_style: if kind == "group" { c.str_or("backgroundStyle", "")? } else { "" }
+        kind: move kind
         title: c.str_or("title", "") ?? "", raw: move raw, gap: move gap
     }
 }

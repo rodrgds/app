@@ -176,8 +176,8 @@ fn State.selection_text(s: State) -> str {
     let nodes = "["
     let edges = "["
     let ids = Set.new<str>()
-    for n in s.nodes {
-        if !n.selected { continue }
+    for item in s.starts(false) {
+        let n: view Node = s.nodes[item.i]
         let _ = ids.insert(n.id.clone())
         append_record(mut nodes, "", n.raw)
     }
@@ -221,4 +221,25 @@ fn State.paste_cards(mut s: State, source: str, mut out: Vec<Action>) -> bool {
     }
     out.push(.Changed)
     true
+}
+
+fn State.group(mut s: State, mut out: Vec<Action>) {
+    let list = s.starts(false)
+    if list.is_empty() { return }
+    let bounds = list[0].box
+    for item in list {
+        let b = item.box
+        let x = std.num.min(bounds.x, b.x)
+        let y = std.num.min(bounds.y, b.y)
+        bounds = ui.Rect.new(x, y, std.num.max(bounds.right(), b.right()) - x, std.num.max(bounds.bottom(), b.bottom()) - y)
+    }
+    s.create(center(bounds), "group", "", mut out)
+    let group = s.nodes.pop() ?? return
+    let original = group.box
+    group.box = ui.Rect.new(bounds.x - 40.0, bounds.y - 40.0, bounds.w + 80.0, bounds.h + 80.0)
+    group.store(original)
+    // The JSON array doubles as the stacking order in other readers.
+    s.nodes.insert(0, move group) ?? return
+    for i in 0..s.nodes.len() { s.index.insert(s.nodes[i].id.clone(), i) }
+    s.editing = .Some(0)
 }
