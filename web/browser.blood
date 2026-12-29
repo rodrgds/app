@@ -1,0 +1,61 @@
+namespace app
+
+linear struct Browser {
+    model: State
+    surface: ui.web.Surface<Msg>
+    volume: std.sys.MemoryVolume
+}
+
+@export("open_surface")
+pub fn open_surface(width: f32, height: f32, reduced: bool) -> u64 {
+    provide { ui.WindowHost, std.sys.MemFs, std.sys.Clock.Fixed } {
+        let model = open(".") catch { _ => return 0 }
+        model.host = 1
+        model.w = width
+        model.h = height
+        model.show(.View(TASKS), false)
+        let volume = std.sys.MemoryVolume.new()
+        std.sys.VolumeSwap.swap(mut volume)
+        let surface = ui.web.Surface.open<Msg>(width, height, reduced)
+        match move std.hot.try_box_new<Browser>(Browser { model: move model, surface: move surface, volume: move volume }) {
+            .Ok(h) => h
+            .Err(s) => { drop_browser(move s); 0 }
+        }
+    }
+}
+
+priv fn drop_browser(move s: Browser) {
+    let Browser { volume, .. } = move s
+    volume.close()
+}
+
+@export("close_surface")
+pub fn close_surface(handle: u64) -> bool {
+    if move std.hot.try_box_into_inner<Browser>(handle) is .Some(s) { drop_browser(move s); return true }
+    false
+}
+
+@export("step_surface")
+pub fn step_surface(handle: u64, now_ns: u64, kind: u32, mods: u32, a: i32, b: i32, mut header: [u32]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<Browser>(handle) else { return 0u32 }
+    defer { std.hot.box_put<Browser>(handle, move s) }
+    provide { ui.WindowHost, std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Process.Test } {
+        std.sys.VolumeSwap.swap(mut s.volume)
+        let h = s.surface.step_with(mut s.model, now_ns, kind, mods, a, b, draw, { mut m, move msg, move cmds => on(mut m, move msg, mut cmds); move cmds })
+        std.sys.VolumeSwap.swap(mut s.volume)
+        ui.web.write_header(h, mut header)
+    }
+}
+
+@export("edit_surface")
+pub fn edit_surface(handle: u64, id: u64, time_ns: u64, basis: u64, command: u32, anchor: u32, caret: u32, data: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<Browser>(handle) else { return false }
+    defer { std.hot.box_put<Browser>(handle, move s) }
+    provide { ui.WindowHost, std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Process.Test } {
+        std.sys.VolumeSwap.swap(mut s.volume)
+        let ok = s.surface.edit_with(mut s.model, id, time_ns, basis, command, anchor, caret, data, draw, { mut m, move msg, move cmds => on(mut m, move msg, mut cmds); move cmds })
+        std.sys.VolumeSwap.swap(mut s.volume)
+        ok
+    }
+}
+

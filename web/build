@@ -1,0 +1,23 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+B=${BLOOD_SRC:-$HOME/.cache/tinta/blood-src}
+out=$PWD/build/web
+ws=$out/work
+mkdir -p "$ws" "$out/static"
+next=$(mktemp -d "$out/source.XXXXXX")
+trap 'rm -rf "$next"' EXIT
+git archive HEAD workspace.blood app assets lib | tar -xf - -C "$next"
+cp web/*.blood "$next/app/"
+sed -e 's/ffi: Ffi {}/ffi: Ffi { symbols: ["open_surface", "step_surface", "edit_surface", "close_surface", "read_surface_*", "rgo_*"], common: Link { ld_flags: ["--allow-undefined"] } }/' \
+    -e '/deps: \[/a\
+        Dep { name: "ui.web", source: .Blood }
+' "$next/app/package.blood" > "$next/manifest"
+mv "$next/manifest" "$next/app/package.blood"
+sed -n '/^\/\/ Reborrow/,$p' "$B/tools/ui-preview/frame.blood" | sed 's/<State>/<Browser>/g' >> "$next/app/browser.blood"
+rsync -rc --delete --exclude /package.lock "$next/" "$ws/"
+cd "$ws"
+blood pkg lock
+export BLOOD_CC=${BLOOD_CC:-/nix/store/qi3a6l96mgcxfnh7rgkpqk0bbjg8jgm7-clang-21.1.8/bin/clang}
+export BLOOD_WASM_LD=${BLOOD_WASM_LD:-/nix/store/3kb21ph38y9adpidyan9h37x4mqwh3mv-lld-21.1.8/bin/wasm-ld}
+blood --db "$out/db" --all-errors build app --emit cdylib --target wasm32 --opt z -o "$out/static/app.wasm"
