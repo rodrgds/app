@@ -179,10 +179,15 @@ pub fn page_for(path: str) -> Page {
     if ends_in(path, "md") || ends_in(path, "canvas") { .Note(path.clone()) } else { .View(path.clone()) }
 }
 
-pub fn title(page: Page) -> str {
+/// What a note is called. A website entry goes by its name there, not its file's.
+pub fn State.name(s: State, path: str) -> str {
+    if path.starts_with("site/") && vault.lookup(s.index, path) is .Some(e) && e.ext == "md" { find.shown_name(e).to_owned() } else { name_of(path) }
+}
+
+pub fn State.title(s: State, page: Page) -> str {
     match page {
         .Empty => "New tab"
-        .Note(path) => name_of(path)
+        .Note(path) => s.name(path)
         .View(id) => place_name(id) ?? name_of(id)
     }
 }

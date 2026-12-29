@@ -46,7 +46,7 @@ fn context_menu(s: State, m: Menu, p: look.Palette, mut v: ui.View<Msg>) {
             }
         }
         .Tabs => look.menu(mut v, "menu", up, m.at, s.tabs.len(), 0, .CloseMenu, .None) { mut v =>
-            for i in 0..s.tabs.len() { look.menu_row(mut v, "tab$i", up, if i == s.at { "check" } else { icon_of(s.tabs[i].page) }, title(s.tabs[i].page), "", .PickTab(i)) }
+            for i in 0..s.tabs.len() { look.menu_row(mut v, "tab$i", up, if i == s.at { "check" } else { icon_of(s.tabs[i].page) }, s.title(s.tabs[i].page), "", .PickTab(i)) }
         }
     }
 }

@@ -56,7 +56,7 @@ pub fn place(s: State, id: str, p: look.Palette, mut v: ui.View<Msg>) {
         "daily" => s.days.draw(p, mut v) { move m => Msg.Days(move m) }
         "quarters" => s.quarters.draw(p, mut v) { move m => Msg.Quarters(move m) }
         id if is_site(id) => site.draw(s.site, p, mut v) { move m => Msg.Site(move m) }
-        _ => blank(title(s.tabs[s.at].page), "This page isn't built yet", p, mut v)
+        _ => blank(s.title(s.tabs[s.at].page), "This page isn't built yet", p, mut v)
     }
 }
 

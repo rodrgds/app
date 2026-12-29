@@ -87,7 +87,7 @@ fn tab(s: State, i: u64, w: f32, p: look.Palette, mut v: ui.View<Msg>) {
         v.on_click(.PickTab(i))
         if !sole { v.on_drag { ev => .Some(.DragTab(i, ev)) } }
         let ink = v.style(ui.Style { color: .Some(if on && !sole { p.text } else { p.muted }), font: ui.Font.sized(13.0, ui.FACE_REGULAR), text_trim: .Cap })
-        v.text_box("label", title(s.tabs[i].page), if sole { .Hug } else { .Fill }, .Fixed(TAB_H), ink)
+        v.text_box("label", s.title(s.tabs[i].page), if sole { .Hug } else { .Fill }, .Fixed(TAB_H), ink)
         if !sole {
             let x = v.style(ui.Style { radius: 4.0, hover_bg: .Some(p.line), opacity: if on { 1.0 } else { 0.0 }, hover_opacity: .Some(1.0), inherit_hover: true })
             v.row("close", ui.Box { w: .Fixed(20.0), h: .Fixed(20.0), align: .Center, justify: .Center, style: x }) { mut v =>
@@ -140,7 +140,7 @@ fn start(s: State, p: look.Palette, mut v: ui.View<Msg>) {
             v.rect("space", ui.Box { h: .Fixed(18.0) })
             v.decorative()
             look.section_label(mut v, "recent", p, "Recent")
-            for path in s.latest() { start_row(mut v, path, "", name_of(path), std.path.parent(path) ?? "", p, .OpenPath(path.clone())) }
+            for path in s.latest() { start_row(mut v, path, "", s.name(path), std.path.parent(path) ?? "", p, .OpenPath(path.clone())) }
         }
     }
 }

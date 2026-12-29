@@ -149,7 +149,7 @@ fn header(s: State, page: Page, p: look.Palette, mut v: ui.View<Msg>) {
         press(mut v, "menu", p, "menu", "Show sidebar", p.side_muted, .Run(.ToggleSidebar))
         if page is .Note(_) && !s.tabs[s.at].back.is_empty() { press(mut v, "back", p, "chevron-left", "Go back", p.side_muted, .Run(.Back)) }
         // A page says its own name large, right below.
-        let name = if page is .Note(_) { title(page) } else { "" }
+        let name = if page is .Note(_) { s.title(page) } else { "" }
         v.text_box("title", name, .Fill, .Fixed(look.TOUCH), v.style(ui.Style { pad: ui.Insets.xy(6.0, 0.0), ..face(p.text, TITLE_PT, ui.FACE_SEMIBOLD) }))
         let st = v.style(ui.Style { radius: 10.0, bg: .Some(ui.Color.clear()), pressed_bg: .Some(p.active) })
         v.row("tabs", ui.Box { w: .Fixed(look.TOUCH), h: .Fixed(look.TOUCH), align: .Center, justify: .Center, style: st }) { mut v =>
@@ -215,7 +215,7 @@ fn open_tabs(s: State, p: look.Palette, mut v: ui.View<Msg>) {
                 v.row_at("tab", i, ui.Box { w: .Fixed(s.w), h: .Fixed(TAB_ROW), style: st }) { mut v =>
                     v.row("slide", ui.Box { style: v.style(ui.Style { bg: .Some(p.raised) }), ..look.over(x, 0.0, s.w, TAB_ROW) }) { mut v =>
                         v.row("tab", ui.Box { w: .Fixed(s.w), h: .Fixed(TAB_ROW) }) { mut v =>
-                            line(mut v, 0, icon_of(s.tabs[i].page), title(s.tabs[i].page), "", i == s.at, TAB_ROW, p, .PickTab(i))
+                            line(mut v, 0, icon_of(s.tabs[i].page), s.title(s.tabs[i].page), "", i == s.at, TAB_ROW, p, .PickTab(i))
                         }
                     }
                 }
@@ -253,7 +253,7 @@ fn phone_start(s: State, p: look.Palette, mut v: ui.View<Msg>) {
     v.col("start", ui.Box { h: .Fill, pad: ui.Insets { top: 12.0 } }) { mut v =>
         v.row("recent", ui.Box { h: .Fixed(36.0), align: .Center, pad: ui.Insets.xy(20.0, 0.0) }) { mut v => v.text("label", "Recent", v.style(face(p.side_muted, 13.0, ui.FACE_SEMIBOLD))) }
         let list = s.latest()
-        for i in 0..list.len() { line(mut v, i, icon_of(page_for(list[i])), name_of(list[i]), "", false, TAB_ROW, p, .OpenPath(list[i].clone())) }
+        for i in 0..list.len() { line(mut v, i, icon_of(page_for(list[i])), s.name(list[i]), "", false, TAB_ROW, p, .OpenPath(list[i].clone())) }
     }
 }
 
