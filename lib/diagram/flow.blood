@@ -3,7 +3,7 @@ namespace diagram
 @derive(Copy, Eq)
 enum Dir { Down, Up, Right, Left }
 @derive(Copy, Eq)
-enum Shape { Box, Round, Pill, Subroutine, Store, Circle, Diamond, Hex, Slant, Flag, Group }
+enum Shape { Box, Round, Pill, Subroutine, Store, Circle, Diamond, Hex, Slant, Flag, Group, Initial, Final, Bar, Note }
 @derive(Copy, Eq)
 enum Tip { None, Arrow, Dot, Cross, Open, Top, Bottom, TopLine, BottomLine }
 
@@ -54,7 +54,11 @@ fn Graph.node(mut g: Graph, name: str, no: u64) -> u64 fails { Bad } {
 }
 
 fn Graph.open(mut g: Graph, name: str, title: str, no: u64) fails { Bad } {
-    if g.ids.contains_str(name) { fail bad(no, "Give this group a unique name") }
+    if g.ids.get_cloned_str(name) is .Some(i) {
+        if g.nodes[i].parent != g.group || g.nodes[i].shape == .Group {
+            fail bad(no, "Give this group a unique name")
+        }
+    }
     let p = g.group
     let depth: u64 = 0
     while p != 0 {
@@ -238,7 +242,7 @@ priv fn style(s: str, base: Style) -> Style {
     st
 }
 
-priv fn Graph.styles(mut g: Graph, rules: Vec<str>) {
+fn Graph.styles(mut g: Graph, rules: Vec<str>) {
     let defs: Map<str, Style> = Map.new()
     for s in rules {
         let names = first(s)

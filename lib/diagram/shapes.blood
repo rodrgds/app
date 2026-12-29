@@ -14,6 +14,8 @@ fn Graph.measure_nodes(mut g: Graph) needs { look.Metrics } fails { Bad } {
         let w = std.num.max(50.0, t.w + 30.0)
         let h = std.num.max(42.0, t.h + 24.0)
         match kind {
+            .Initial | .Final => { w = 17.0; h = 17.0 }
+            .Bar => { w = 78.0; h = 6.0 }
             .Diamond => { w = std.num.max(74.0, t.w*1.45+36.0); h = std.num.max(62.0, t.h*2.0+25.0) }
             .Circle => { w = std.num.max(46.0, std.f32.sqrt(t.w*t.w+t.h*t.h)+22.0); h = w }
             .Store => { h += 14.0 }
@@ -46,6 +48,14 @@ fn Drawing.node(mut d: Drawing, n: Node, b: ui.Rect) {
             d.write(n.title, ui.Rect.new(x+12.0, y+9.0, b.w-24.0, n.title_size.h), .Quiet, 13.0, ui.FACE_SEMIBOLD, .Left)
             return
         }
+        .Initial => { d.plate(b, .Text, .Clear, 0.0, b.h*0.5); return }
+        .Final => {
+            d.plate(b, .Back, .Text, 1.4, b.h*0.5)
+            d.plate(b.inset(3.5), .Text, .Clear, 0.0, 5.0)
+            return
+        }
+        .Bar => { d.plate(b, .Text, .Clear, 0.0, 3.0); return }
+        .Note => d.plate(b, .Tint(0xd0a215), .Rim(0xd0a215), 1.0, 4.0)
         .Diamond => d.polygon([pt(cx, y), pt(r, cy), pt(cx, bottom), pt(x, cy)], fill, edge)
         .Hex => d.polygon([pt(x+12.0, y), pt(r-12.0, y), pt(r, cy), pt(r-12.0, bottom), pt(x+12.0, bottom), pt(x, cy)], fill, edge)
         .Slant => d.polygon([pt(x+12.0, y), pt(r, y), pt(r-12.0, bottom), pt(x, bottom)], fill, edge)
@@ -81,7 +91,7 @@ priv fn port(b: ui.Rect, shape: Shape, side: bool, positive: bool, fraction: f32
     let off = f * (if side { b.h } else { b.w })
     let inset: f32 = match shape {
         .Diamond => f.abs() * (if side { b.w } else { b.h })
-        .Circle => b.w*(0.5-std.f32.sqrt(0.25-f*f))
+        .Circle | .Initial | .Final => b.w*(0.5-std.f32.sqrt(0.25-f*f))
         .Hex => if side { 24.0*f.abs() } else { 0.0 }
         .Slant => if side { 6.0 + (if positive { f } else { -f })*12.0 } else { 0.0 }
         .Flag => if side && !positive { 11.0*(1.0-2.0*f.abs()) } else { 0.0 }

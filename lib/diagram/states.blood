@@ -1,0 +1,94 @@
+namespace diagram
+
+priv fn Graph.state(mut g: Graph, name: str, final: bool, no: u64) -> u64 fails { Bad } {
+    let t = name.trim()
+    if t == "[*]" {
+        let i = g.node("@${g.group}.$final", no)?
+        g.nodes[i].shape = if final { .Final } else { .Initial }
+        g.nodes[i].title = ""
+        return i
+    }
+    let parts = std.text.split_once(t, ":::") ?? std.text.Pair { before: t.clone(), after: "" }
+    let i = g.node(parts.before, no)?
+    if g.nodes[i].shape == .Box { g.nodes[i].shape = .Round }
+    if !parts.after.is_empty() { g.nodes[i].class = parts.after.clone() }
+    i
+}
+
+priv fn Graph.state_declaration(mut g: Graph, text: str, no: u64) fails { Bad } {
+    let group = text.ends_with("{")
+    let body = if group { text[..text.len()-1].trim() } else { text.trim() }
+    let alias = std.text.split_once(body, " as ") ?? std.text.Pair { before: first(body), after: "" }
+    let name = if alias.after.is_empty() { alias.before.clone() } else { alias.after.trim() }
+    if group { g.open(name, alias.before, no)?; return }
+    let i = g.state(name, false, no)?
+    if !alias.after.is_empty() { g.nodes[i].title = label(alias.before) }
+    if body.ends_with("<<choice>>") { g.nodes[i].shape = .Diamond; g.nodes[i].title = "" }
+    if body.ends_with("<<fork>>") || body.ends_with("<<join>>") {
+        g.nodes[i].shape = .Bar
+        g.nodes[i].title = ""
+    }
+}
+
+priv fn Graph.state_note(mut g: Graph, src: Source, mut k: u64, body: str, no: u64) fails { Bad } {
+    let offset: u64 = if body.starts_with("left of ") { 8 } else if body.starts_with("right of ") { 9 }
+        else { fail bad(no, "Put the note left or right of a state") }
+    let rest = body[offset..].trim()
+    let colon = rest.find(":") ?? rest.len()
+    let a = g.state(rest[..colon].trim(), false, no)?
+    let t = ""
+    if colon < rest.len() { t = label(rest[colon+1..]) }
+    else {
+        while k < src.lines.len() && src.lines[k].text != "end note" {
+            if !t.is_empty() { t.push("\n") }
+            t.push(src.lines[k].text)
+            k += 1
+        }
+        if k >= src.lines.len() { fail bad(no, "Close this note with end note") }
+        k += 1
+    }
+    let b = g.node("@note$k",no)?
+    g.nodes[b].shape = .Note
+    g.nodes[b].title = move t
+    g.link(Edge { a, b, line: no, to: .None, dash: true })?
+}
+
+fn states(src: Source, width: f32) -> Drawing needs { look.Metrics } fails { Bad } {
+    let g = Graph {}
+    let rules: Vec<str> = []
+    let i: u64 = 1
+    while i < src.lines.len() {
+        let row: view Line = src.lines[i]
+        let t: view str = row.text
+        let no = row.no
+        let cmd = first(t)
+        let body = t[cmd.len()..].trim()
+        i += 1
+        match cmd {
+            "state" => g.state_declaration(body, no)?
+            "direction" => {
+                let dir = direction(body, no)?
+                if g.group == 0 { g.dir = dir } else { g.nodes[g.group].dir = .Some(dir) }
+            }
+            "}" => g.close(no)?
+            "note" => g.state_note(src, mut i, body, no)?
+            "classDef" | "class" | "style" => rules.push(t.to_owned())
+            "--" => {}
+            _ => {
+                if t.contains("-->") {
+                    let arrow = std.text.split_once(t, "-->") ?? fail bad(no, "Check this transition")
+                    let after = std.text.split_once(arrow.after, ":") ?? std.text.Pair { before: arrow.after.clone(), after: "" }
+                    let a = g.state(arrow.before, false, no)?
+                    let b = g.state(after.before, true, no)?
+                    g.link(Edge { a, b, line: no, text: label(after.after) })?
+                } else if t.contains(":") {
+                    let desc = std.text.split_once(t, ":") ?? fail bad(no, "Check this state")
+                    let a = g.state(desc.before, false, no)?
+                    g.nodes[a].title = label(desc.after)
+                } else { let _ = g.state(t, false, no)? }
+            }
+        }
+    }
+    if !rules.is_empty() { g.styles(rules) }
+    g.render(width)?
+}

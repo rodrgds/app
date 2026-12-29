@@ -1,0 +1,9 @@
+stateDiagram-v2
+    direction LR
+    [*] --> Draft
+    Draft --> Review: submit
+    Review --> Draft: revise
+    Review --> Published: approve
+    Published --> [*]
+    classDef done fill:#879a39,stroke:#66800b
+    class Published done
