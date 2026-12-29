@@ -66,7 +66,7 @@ const TITLE_ROW: f32 = 42.0
 pub const PAD_TOP: f32 = 28.0
 
 pub enum Msg {
-    Down { x: f32, y: f32, clicks: u32, shift: bool, cmd: bool }
+    Down { x: f32, y: f32, clicks: u32, shift: bool, cmd: bool, reading: bool = false }
     Drag { x: f32, y: f32 }
     Up
     Cancel
@@ -660,7 +660,7 @@ pub fn on(mut s: edit.State, move msg: edit.Msg, mut out: Vec<edit.Action>) need
             s.drag = .None
             return
         }
-        .Down { x, y, clicks, shift, cmd } => {
+        .Down { x, y, clicks, shift, cmd, reading } => {
             if s.top == 0 && y < -s.off - (s.head ?? 0.0) - 14.0 && !s.title.is_empty() { out.push(.Title); return }
             let p = s.hit(x, y)
             s.focused = true
@@ -695,8 +695,8 @@ pub fn on(mut s: edit.State, move msg: edit.Msg, mut out: Vec<edit.Action>) need
                     return
                 }
             }
-            // A plain click follows a link unless the caret is already on its line.
-            if clicks == 1 && !shift && s.link_at(p) is .Some(hit) && (cmd || p.line != s.caret.line) {
+            // A tap while reading follows even the link on the first line.
+            if clicks == 1 && !shift && s.link_at(p) is .Some(hit) && (reading || cmd || p.line != s.caret.line) {
                 let (flags, target) = move hit
                 follow(flags, move target, cmd, mut out)
                 return

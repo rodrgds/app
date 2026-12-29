@@ -358,10 +358,12 @@ pub fn draw<M: std.Clone + std.Storable>(s: edit.State, p: look.Palette, mut v: 
         }
     }
     let left = s.left
+    // On a phone the bottom inset is the home bar or the software keyboard.
+    let reading = p.sheet.on && p.sheet.bottom <= look.TOUCH
     v.on_input { move ev =>
         match ev.kind {
             .Down { button, clicks } => if button is .Left {
-                .Send(wrap(.Down { x: ev.x - left, y: ev.y, clicks, shift: ev.mods.shift, cmd: ev.mods.cmd }))
+                .Send(wrap(.Down { x: ev.x - left, y: ev.y, clicks, shift: ev.mods.shift, cmd: ev.mods.cmd, reading }))
             } else { .Pass }
             .Move => if s.dragging() { .Send(wrap(.Drag { x: ev.x - left, y: ev.y })) } else {
                 let g = s.gallery_hover(ev.x - left, ev.y)

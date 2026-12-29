@@ -84,3 +84,19 @@ test "comments suppress picture loads, gallery controls and links until closed" 
         assert displayed(s.doc.lines[1]) == "![[sea.jpg]] a caption"
     }
 }
+
+test "a phone tap on the opening link follows it until the keyboard is up" {
+    provide { look.Metrics.Fixed } {
+        let s = edit.State.open("[[Ideas]] and **bold**", "")
+        s.rewind()
+        s.settle(350.0, 620.0)
+        let out: Vec<edit.Action> = []
+        edit.on(mut s, .Down { x: 10.0, y: PAD_TOP + 10.0, clicks: 1, cmd: false, shift: false, reading: true }, mut out)
+        assert out[0] is .OpenLink { target: "Ideas", new_tab: false }
+        assert displayed(s.doc.lines[0]) == "Ideas and bold"
+        out.clear()
+        edit.on(mut s, .Down { x: 10.0, y: PAD_TOP + 10.0, clicks: 1, cmd: false, shift: false }, mut out)
+        assert displayed(s.doc.lines[0]) == "[[Ideas]] and bold"
+        for a in out { assert !(a is .OpenLink { .. }) }
+    }
+}
