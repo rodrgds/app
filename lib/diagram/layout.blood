@@ -2,7 +2,7 @@ namespace diagram
 
 // Each group is a little graph. Route links at the lowest common ancestor of
 // their ends. Work in (across, along) coordinates until the last step.
-struct Route {
+priv struct Route {
     group: u64, a: u64, b: u64
     points: Vec<ui.canvas.Pt> = []
     label: ui.Rect = ui.Rect.zero()
@@ -10,7 +10,7 @@ struct Route {
     start: f32 = 0.0, end: f32 = 0.0
 }
 
-struct Plan { boxes: Vec<ui.Rect> = [], routes: Vec<Route> = [] }
+priv struct Plan { boxes: Vec<ui.Rect> = [], routes: Vec<Route> = [] }
 
 priv struct Cell {
     across: f32, along: f32
@@ -24,7 +24,7 @@ priv struct Layer { ids: Vec<u64> = [], depth: f32 = 0.0 }
 priv struct Link { edge: u64, a: u64, b: u64, start: u64 = 0, count: u64 = 0, caption: u64 = 0, loop_gap: f32 = 0.0 }
 priv struct Group { children: Vec<u64> = [], links: Vec<Link> = [], dir: Dir = .Down }
 
-fn horizontal(dir: Dir) -> bool { dir == .Right || dir == .Left }
+priv fn horizontal(dir: Dir) -> bool { dir == .Right || dir == .Left }
 
 priv fn cell(w: f32, h: f32, sideways: bool) -> Cell {
     if sideways { Cell { across: h, along: w } } else { Cell { across: w, along: h } }
@@ -307,9 +307,9 @@ priv fn Plan.group(mut plan: Plan, mut group: Group, id: u64, g: Graph, compact:
 }
 
 @derive(Copy, Eq)
-enum Spacing { Regular, Compact, Stacked }
+priv enum Spacing { Regular, Compact, Stacked }
 
-fn Graph.arrange(g: Graph, dir: Dir, spacing: Spacing) -> Plan fails { Bad } {
+priv fn arrange(g: Graph, dir: Dir, spacing: Spacing) -> Plan fails { Bad } {
     let compact = spacing != .Regular
     let groups: Vec<Group> = []
     let local: Vec<u64> = []
@@ -368,13 +368,13 @@ fn Graph.arrange(g: Graph, dir: Dir, spacing: Spacing) -> Plan fails { Bad } {
     p
 }
 
-fn Graph.plan(g: Graph, width: f32) -> Plan fails { Bad } {
-    let best = g.arrange(g.dir, .Regular)?
+priv fn plan(g: Graph, width: f32) -> Plan fails { Bad } {
+    let best = arrange(g, g.dir, .Regular)?
     if best.boxes[0].w + 20.0 <= width { return best }
     let other: Dir = if horizontal(g.dir) { .Down } else { .Right }
     for attempt in 0..3 {
         let axis = if attempt == 0 { g.dir } else { other }
-        let option = g.arrange(axis, if attempt != 1 { .Compact } else { .Regular })?
+        let option = arrange(g, axis, if attempt != 1 { .Compact } else { .Regular })?
         if option.boxes[0].w < best.boxes[0].w { best = move option }
         if best.boxes[0].w + 20.0 <= width { return best }
     }
@@ -383,7 +383,7 @@ fn Graph.plan(g: Graph, width: f32) -> Plan fails { Bad } {
     if width*14.0 >= (best.boxes[0].w+20.0)*13.0 { return best }
     for node in g.nodes {
         if node.dir is .Some(axis) && horizontal(axis) {
-            let option = g.arrange(if g.dir == .Up { .Up } else { .Down },.Stacked)?
+            let option = arrange(g, if g.dir == .Up { .Up } else { .Down },.Stacked)?
             if option.boxes[0].w < best.boxes[0].w { return option }
             break
         }

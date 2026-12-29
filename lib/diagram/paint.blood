@@ -1,9 +1,9 @@
 namespace diagram
 
 @derive(Copy)
-enum Ink { Clear, Back, Panel, Border, Edge, Wire, Text, Quiet, Accent, Series(u64), Tint(u32), Rim(u32), Type(u32) }
+priv enum Ink { Clear, Back, Panel, Border, Edge, Wire, Text, Quiet, Accent, Series(u64), Tint(u32), Rim(u32), Type(u32) }
 
-fn Ink.color(i: Ink, p: look.Palette) -> ui.Color {
+priv fn Ink.color(i: Ink, p: look.Palette) -> ui.Color {
     match i {
         .Clear => ui.Color.clear()
         .Back => p.bg
@@ -26,24 +26,24 @@ fn Ink.color(i: Ink, p: look.Palette) -> ui.Color {
 }
 
 @derive(Copy)
-struct Plate { box: ui.Rect, fill: Ink, edge: Ink, width: f32, radius: f32 }
-struct Word { box: ui.Rect, text: str, ink: Ink, size: f32, face: u8, align: ui.TextAlign }
+priv struct Plate { box: ui.Rect, fill: Ink, edge: Ink, width: f32, radius: f32 }
+priv struct Word { box: ui.Rect, text: str, ink: Ink, size: f32, face: u8, align: ui.TextAlign }
 @derive(Copy)
-struct Mark {
+priv struct Mark {
     a: ui.canvas.Pt, b: ui.canvas.Pt, c: ui.canvas.Pt
     ink: Ink, width: f32, dash: bool = false, tri: bool = false, flags: u32 = 0
 }
 
-struct Batch { start: u64, end: u64, key: str, bounds: ui.Rect }
+priv struct Batch { start: u64, end: u64, key: str, bounds: ui.Rect }
 
-fn pt(x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt.new(x, y) }
+priv fn pt(x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt.new(x, y) }
 
-fn Drawing.plate(mut d: Drawing, box: ui.Rect, fill: Ink, edge: Ink = .Clear, width: f32 = 0.0, radius: f32 = 0.0, back: bool = false) {
+priv fn plate(mut d: Drawing, box: ui.Rect, fill: Ink, edge: Ink = .Clear, width: f32 = 0.0, radius: f32 = 0.0, back: bool = false) {
     let q = Plate { box, fill, edge, width, radius }
     if back { d.backs.push(q) } else { d.plates.push(q) }
 }
 
-fn Drawing.write(mut d: Drawing, text: str, box: ui.Rect, ink: Ink = .Text, size: f32 = 14.0, face: u8 = ui.FACE_REGULAR, align: ui.TextAlign = .Center) {
+priv fn write_text(mut d: Drawing, text: str, box: ui.Rect, ink: Ink = .Text, size: f32 = 14.0, face: u8 = ui.FACE_REGULAR, align: ui.TextAlign = .Center) {
     if text.is_empty() { return }
     let lines = std.text.lines_views(text)
     let h = size + 4.0
@@ -54,15 +54,15 @@ fn Drawing.write(mut d: Drawing, text: str, box: ui.Rect, ink: Ink = .Text, size
     }
 }
 
-fn Drawing.line(mut d: Drawing, a: ui.canvas.Pt, b: ui.canvas.Pt, ink: Ink = .Wire, width: f32 = 1.35, dash: bool = false) {
+priv fn line(mut d: Drawing, a: ui.canvas.Pt, b: ui.canvas.Pt, ink: Ink = .Wire, width: f32 = 1.35, dash: bool = false) {
     d.paths.push(Mark { a, b: a.mid(b), c: b, ink, width, dash })
 }
 
-fn Drawing.bend(mut d: Drawing, a: ui.canvas.Pt, b: ui.canvas.Pt, c: ui.canvas.Pt, ink: Ink, width: f32, dash: bool = false) {
+priv fn bend(mut d: Drawing, a: ui.canvas.Pt, b: ui.canvas.Pt, c: ui.canvas.Pt, ink: Ink, width: f32, dash: bool = false) {
     d.paths.push(Mark { a, b, c, ink, width, dash })
 }
 
-fn Drawing.triangle(mut d: Drawing, a: ui.canvas.Pt, b: ui.canvas.Pt, c: ui.canvas.Pt, ink: Ink, flags: u32 = 0) {
+priv fn triangle(mut d: Drawing, a: ui.canvas.Pt, b: ui.canvas.Pt, c: ui.canvas.Pt, ink: Ink, flags: u32 = 0) {
     d.paths.push(Mark { a, b, c, ink, width: 0.0, tri: true, flags })
 }
 
@@ -85,7 +85,7 @@ priv fn mix(a: ui.canvas.Pt, b: ui.canvas.Pt, t: f32) -> ui.canvas.Pt {
 
 // Some hosts draw a solid stroke regardless of dash_period. Subdivide only
 // dashed runs at layout time, keeping an explicit budget for very long links.
-fn Drawing.dashes(mut d: Drawing) fails { Bad } {
+priv fn dashes(mut d: Drawing) fails { Bad } {
     let count: u64 = 0
     for m in d.paths { if m.dash { count += 1 } }
     if count == 0 { return }
@@ -107,7 +107,7 @@ fn Drawing.dashes(mut d: Drawing) fails { Bad } {
     d.paths = move out
 }
 
-fn Drawing.finish(mut d: Drawing, dx: f32, dy: f32, k: f32) {
+priv fn finish_drawing(mut d: Drawing, dx: f32, dy: f32, k: f32) {
     prepare(mut d.backs, dx, dy, k)
     prepare(mut d.plates, dx, dy, k)
     for i in 0..d.words.len() {

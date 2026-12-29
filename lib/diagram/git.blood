@@ -66,28 +66,28 @@ priv fn location(r: Revision, h: History, axis: Dir, pitch: f32, extent: f32) ->
     else { pt(lane,r.x) }
 }
 
-priv fn Drawing.revision(mut d: Drawing, q: ui.canvas.Pt, r: Revision, side: bool) {
+priv fn revision(mut d: Drawing, q: ui.canvas.Pt, r: Revision, side: bool) {
     let ink: Ink = .Series(r.lane)
     let merge = r.merge > 0
     let radius: f32 = if r.kind == "HIGHLIGHT" { 3.0 } else { 8.0 }
-    d.plate(center(q.x,q.y,15.0,15.0),ink,.Back,1.3,radius)
+    plate(mut d, center(q.x,q.y,15.0,15.0),ink,.Back,1.3,radius)
     if merge || r.kind == "REVERSE" {
-        d.plate(center(q.x,q.y,7.0,7.0),.Back,.Clear,0.0,3.5)
-        if r.kind == "REVERSE" { d.write("×",center(q.x,q.y,12.0,14.0),ink,11.0,ui.FACE_BOLD) }
+        plate(mut d, center(q.x,q.y,7.0,7.0),.Back,.Clear,0.0,3.5)
+        if r.kind == "REVERSE" { write_text(mut d, "×",center(q.x,q.y,12.0,14.0),ink,11.0,ui.FACE_BOLD) }
     }
     let x = if side { q.x } else { q.x+11.0+r.size*0.5 }
     let y = if side { q.y+17.0 } else { q.y }
     let box = center(x,y,r.size,17.0)
-    d.plate(box,.Back,.Clear,0.0,3.0)
-    d.write(r.id,box,.Quiet,12.0,look.MONO)
+    plate(mut d, box,.Back,.Clear,0.0,3.0)
+    write_text(mut d, r.id,box,.Quiet,12.0,look.MONO)
     if !r.tag.is_empty() {
         let b = center(x,if side { q.y-19.0 } else { y+18.0 },r.size,18.0)
-        d.plate(b,.Tint(series_color(r.lane)),.Clear,0.0,4.0)
-        d.write(r.tag,b,.Text,12.0,ui.FACE_MEDIUM)
+        plate(mut d, b,.Tint(series_color(r.lane)),.Clear,0.0,4.0)
+        write_text(mut d, r.tag,b,.Text,12.0,ui.FACE_MEDIUM)
     }
 }
 
-fn git_graph(src: Source, width: f32) -> Drawing needs { look.Metrics } fails { Bad } {
+priv fn git_graph(src: Source, width: f32) -> Drawing needs { look.Metrics } fails { Bad } {
     let h = History {}
     h.heads.insert("main",0)
     for i in 1..src.lines.len() {
@@ -129,10 +129,10 @@ fn git_graph(src: Source, width: f32) -> Drawing needs { look.Metrics } fails { 
         let t: view Track = h.tracks[i]
         let pos = (t.index.to_f32()+0.5)*pitch
         let box = if side { center(names*0.5,pos,names,25.0) } else { center(pos,if axis == .Up { extent-13.0 } else { 13.0 },names,25.0) }
-        d.plate(box,.Tint(series_color(i)),.Clear,0.0,5.0)
-        d.write(t.name,box,.Text,13.0,ui.FACE_SEMIBOLD)
-        if side { d.line(pt(names,pos),pt(extent,pos),.Edge,1.0,true) }
-        else { d.line(pt(pos,0.0),pt(pos,extent),.Edge,1.0,true) }
+        plate(mut d, box,.Tint(series_color(i)),.Clear,0.0,5.0)
+        write_text(mut d, t.name,box,.Text,13.0,ui.FACE_SEMIBOLD)
+        if side { line(mut d, pt(names,pos),pt(extent,pos),.Edge,1.0,true) }
+        else { line(mut d, pt(pos,0.0),pt(pos,extent),.Edge,1.0,true) }
     }
     for r in h.revisions {
         let q = location(r,h,axis,pitch,extent)
@@ -142,18 +142,18 @@ fn git_graph(src: Source, width: f32) -> Drawing needs { look.Metrics } fails { 
             let a = location(prev,h,axis,pitch,extent)
             let ink: Ink = .Series(if id == r.merge { prev.lane } else { r.lane })
             let dash = r.cherry && id == r.merge
-            if r.lane == prev.lane { d.line(a,q,ink,1.8,dash) }
+            if r.lane == prev.lane { line(mut d, a,q,ink,1.8,dash) }
             else {
                 let b = if side { pt(q.x-r.size*0.5-6.0,a.y) } else { pt(a.x,q.y+(if axis == .Up { 21.0 } else { -21.0 })) }
                 let c = if side { pt(b.x,q.y) } else { pt(q.x,b.y) }
                 let start = if side { pt(b.x-14.0,b.y) } else { pt(b.x,b.y+(if axis == .Up { 14.0 } else { -14.0 })) }
-                d.line(a,start,ink,1.8,dash)
+                line(mut d, a,start,ink,1.8,dash)
                 let mid = b.mid(c)
-                d.bend(start,b,mid,ink,1.8,dash)
-                d.bend(mid,c,q,ink,1.8,dash)
+                bend(mut d, start,b,mid,ink,1.8,dash)
+                bend(mut d, mid,c,q,ink,1.8,dash)
             }
         }
-        d.revision(q,r,side)
+        revision(mut d, q,r,side)
     }
     d
 }

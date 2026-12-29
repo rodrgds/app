@@ -1,6 +1,6 @@
 namespace diagram
 
-fn intersects(a: ui.Rect, b: ui.Rect) -> bool {
+priv fn intersects(a: ui.Rect, b: ui.Rect) -> bool {
     a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom()
 }
 
@@ -16,8 +16,8 @@ test "labels reserve their own clear lanes through ranks and cycles" {
     provide { look.Metrics.Fixed } {
         for dir in ["TD", "LR", "BT", "RL", "TB"] {
             let g = parse_flow(source("flowchart $dir\na --> b & c --> d\na ---->|long label| d\nd -->|again| a\nc -->|retry| c")?)?
-            g.measure_nodes()?
-            let p = g.plan(700.0)?
+            measure_nodes(mut g)?
+            let p = plan(g, 700.0)?
             for i in 1..p.boxes.len() {
                 let b = p.boxes[i]
                 assert b.x >= -0.01 && b.y >= -0.01 && b.right() <= p.boxes[0].w+0.01 && b.bottom() <= p.boxes[0].h+0.01
@@ -97,12 +97,12 @@ test "a forward reference belongs inside the subgraph where it is declared" {
 test "a long bypass stays clear across the full height of an intervening rank" {
     provide { look.Metrics.Fixed } {
         let g = parse_flow(source("flowchart TD\nsubgraph Studio\ndirection LR\nA --> B --> C --> D\nend\nStart --> Studio --> Finish\nStart -->|reuse| Finish")?)?
-        g.measure_nodes()?
-        let p = g.plan(700.0)?
+        measure_nodes(mut g)?
+        let p = plan(g, 700.0)?
         let group = p.boxes[1]
         let d = Drawing {}
         let k = g.edges.len()-1
-        d.wire(g,g.edges[k],p.routes[k],p.boxes)
+        wire(mut d, g,g.edges[k],p.routes[k],p.boxes)
         for m in d.paths {
             for j in 0..=20 {
                 let t = j.to_f32()/20.0
@@ -120,8 +120,8 @@ test "many incoming and outgoing arrows share each side in neighbour order" {
         let s = "graph TD\n"
         for i in 0..120 { s.push("A --> n$i --> B\n") }
         let g = parse_flow(source(s)?)?
-        g.measure_nodes()?
-        let p = g.arrange(.Down,.Regular)?
+        measure_nodes(mut g)?
+        let p = arrange(g, .Down,.Regular)?
         for i in 1..120 {
             let from = p.routes[i*2].start
             let to = p.routes[i*2+1].end

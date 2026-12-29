@@ -1,11 +1,11 @@
 namespace diagram
 
-struct Task {
+priv struct Task {
     name: str, section: str, start: i64, end: i64
     marker: bool = false, ink: Ink, height: f32 = 0.0
 }
 
-struct Schedule {
+priv struct Schedule {
     tasks: Vec<Task> = []
     ids: Map<str,u64> = Map.new()
     weekends: bool = false
@@ -91,7 +91,7 @@ priv fn Schedule.task(mut s: Schedule, row: Line, section: str, color: u64) fail
     s.tasks.push(Task { name: move name, section: section.clone(), start, end: finish, marker: marker || finish == start, ink })
 }
 
-fn schedule(src: Source) -> Schedule fails { Bad } {
+priv fn schedule(src: Source) -> Schedule fails { Bad } {
     let s = Schedule {}
     let section = ""
     let color: u64 = 0
@@ -131,7 +131,7 @@ priv fn tick(n: i64, fmt: str) -> str {
     std.time.format_civil(std.time.DateTime { date, time },fmt)
 }
 
-fn gantt(src: Source, width: f32) -> Drawing needs { look.Metrics } fails { Bad } {
+priv fn gantt(src: Source, width: f32) -> Drawing needs { look.Metrics } fails { Bad } {
     let s = schedule(src)?
     let w = std.num.clamp(width-20.0,300.0,720.0)
     let max_label = std.num.min(190.0,w*0.32)
@@ -162,27 +162,27 @@ fn gantt(src: Source, width: f32) -> Drawing needs { look.Metrics } fails { Bad 
     for i in 0..=n {
         let offset = (span*i.to_i64()+n.to_i64()/2)/n.to_i64()
         let x = left+offset.to_f32()*step
-        d.write(tick(start+offset,s.fmt),center(x,10.0,tick_width,20.0),.Quiet,11.5)
-        d.plate(ui.Rect.new(x,25.0,1.0,height-25.0),.Edge,.Clear,0.0,0.0,true)
+        write_text(mut d, tick(start+offset,s.fmt),center(x,10.0,tick_width,20.0),.Quiet,11.5)
+        plate(mut d, ui.Rect.new(x,25.0,1.0,height-25.0),.Edge,.Clear,0.0,0.0,true)
     }
     let y: f32 = 29.0
     for i in 0..s.tasks.len() {
         let task: view Task = s.tasks[i]
         if !task.section.is_empty() && (i == 0 || task.section != s.tasks[i-1].section) {
             let b = ui.Rect.new(0.0,y,w,28.0)
-            d.plate(b,.Panel,.Clear,0.0,4.0)
-            d.write(task.section,b.inset_xy(7.0,0.0),.Text,13.0,ui.FACE_SEMIBOLD,.Left)
+            plate(mut d, b,.Panel,.Clear,0.0,4.0)
+            write_text(mut d, task.section,b.inset_xy(7.0,0.0),.Text,13.0,ui.FACE_SEMIBOLD,.Left)
             y += 28.0
         }
         let x = left+(task.start-start).to_f32()*step
         let mid = y+task.height*0.5
         let length = (task.end-task.start).to_f32()*step
-        d.write(task.name,ui.Rect.new(0.0,y,left-12.0,task.height),.Text,13.0,ui.FACE_REGULAR,.Right)
+        write_text(mut d, task.name,ui.Rect.new(0.0,y,left-12.0,task.height),.Text,13.0,ui.FACE_REGULAR,.Right)
         if task.marker {
             let cx = x+length*0.5
-            d.polygon([pt(cx,mid-6.0),pt(cx+6.0,mid),pt(cx,mid+6.0),pt(cx-6.0,mid)],task.ink,task.ink)
+            polygon(mut d, [pt(cx,mid-6.0),pt(cx+6.0,mid),pt(cx,mid+6.0),pt(cx-6.0,mid)],task.ink,task.ink)
         } else {
-            d.plate(ui.Rect.new(x,mid-7.5,std.num.max(length,2.0),15.0),task.ink,.Clear,0.0,4.0)
+            plate(mut d, ui.Rect.new(x,mid-7.5,std.num.max(length,2.0),15.0),task.ink,.Clear,0.0,4.0)
         }
         y += task.height
     }

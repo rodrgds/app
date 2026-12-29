@@ -1,16 +1,16 @@
 namespace diagram
 
 @derive(Copy, Eq)
-enum Dir { Down, Up, Right, Left }
+priv enum Dir { Down, Up, Right, Left }
 @derive(Copy, Eq)
-enum Shape { Box, Round, Pill, Subroutine, Store, Circle, Diamond, Hex, Slant, Flag, Group, Initial, Final, Bar, Note, Record }
+priv enum Shape { Box, Round, Pill, Subroutine, Store, Circle, Diamond, Hex, Slant, Flag, Group, Initial, Final, Bar, Note, Record }
 @derive(Copy, Eq)
-enum Tip { None, Arrow, Dot, Cross, Open, Top, Bottom, TopLine, BottomLine, Inherit, Compose, Aggregate, Socket, One, MaybeOne, Many, MaybeMany }
+priv enum Tip { None, Arrow, Dot, Cross, Open, Top, Bottom, TopLine, BottomLine, Inherit, Compose, Aggregate, Socket, One, MaybeOne, Many, MaybeMany }
 
 @derive(Copy)
-struct Style { fill: Ink = .Panel, edge: Ink = .Border, text: Ink = .Text }
+priv struct Style { fill: Ink = .Panel, edge: Ink = .Border, text: Ink = .Text }
 
-struct Node {
+priv struct Node {
     title: str, parent: u64, line: u64
     shape: Shape = .Box, style: Style = Style {}, class: str = ""
     title_size: ui.Size = ui.Size { w: 0.0, h: 0.0 }
@@ -19,7 +19,7 @@ struct Node {
     box: ui.Rect = ui.Rect.zero()
 }
 
-struct Edge {
+priv struct Edge {
     a: u64, b: u64, line: u64
     text: str = "", from: Tip = .None, to: Tip = .Arrow
     span: u64 = 1, dash: bool = false, heavy: bool = false
@@ -27,9 +27,9 @@ struct Edge {
 }
 
 @derive(Copy)
-struct Aside { anchor: u64, note: u64, left: bool }
+priv struct Aside { anchor: u64, note: u64, left: bool }
 
-struct Graph {
+priv struct Graph {
     nodes: Vec<Node> = [Node { title: "", parent: 0, line: 1, shape: .Group }]
     ids: Map<str, u64> = Map.new()
     edges: Vec<Edge> = []
@@ -39,7 +39,7 @@ struct Graph {
     asides: Vec<Aside> = []
 }
 
-fn direction(s: str, no: u64) -> Dir fails { Bad } {
+priv fn direction(s: str, no: u64) -> Dir fails { Bad } {
     match s {
         "TD" | "TB" => .Down
         "BT" => .Up
@@ -49,7 +49,7 @@ fn direction(s: str, no: u64) -> Dir fails { Bad } {
     }
 }
 
-fn Graph.node(mut g: Graph, name: str, no: u64) -> u64 fails { Bad } {
+priv fn add_node(mut g: Graph, name: str, no: u64) -> u64 fails { Bad } {
     if name.is_empty() || name.len() > 256 { fail bad(no, "Use a short name for this node") }
     if g.ids.get_cloned_str(name) is .Some(i) {
         // An external link can mention a child before its declaration.
@@ -65,7 +65,7 @@ fn Graph.node(mut g: Graph, name: str, no: u64) -> u64 fails { Bad } {
     i
 }
 
-fn Graph.open(mut g: Graph, name: str, title: str, no: u64) fails { Bad } {
+priv fn open_group(mut g: Graph, name: str, title: str, no: u64) fails { Bad } {
     if g.ids.get_cloned_str(name) is .Some(i) {
         if g.nodes[i].parent != g.group || g.nodes[i].shape == .Group {
             fail bad(no, "Give this group a unique name")
@@ -78,18 +78,18 @@ fn Graph.open(mut g: Graph, name: str, title: str, no: u64) fails { Bad } {
         depth += 1
         if depth >= 12 { fail bad(no, "Too many nested groups") }
     }
-    let i = g.node(name, no)?
+    let i = add_node(mut g, name, no)?
     g.nodes[i].title = label(title)
     g.nodes[i].shape = .Group
     g.group = i
 }
 
-fn Graph.close(mut g: Graph, no: u64) fails { Bad } {
+priv fn close_group(mut g: Graph, no: u64) fails { Bad } {
     if g.group == 0 { fail bad(no, "There is no group to close") }
     g.group = g.nodes[g.group].parent
 }
 
-fn Graph.note(mut g: Graph, anchor: u64, left: bool, text: str, no: u64) fails { Bad } {
+priv fn add_note(mut g: Graph, anchor: u64, left: bool, text: str, no: u64) fails { Bad } {
     if text.is_empty() || text.len() > 512 { fail bad(no, "Give the note a short label") }
     let i = g.nodes.len()
     if i > 512 { fail bad(no, "Too many nodes") }
@@ -99,7 +99,7 @@ fn Graph.note(mut g: Graph, anchor: u64, left: bool, text: str, no: u64) fails {
 
 // Attach after parsing so an annotation never changes the open group stack.
 // A hidden row keeps notes next to their owner within its existing rank.
-fn Graph.attach_notes(mut g: Graph) fails { Bad } {
+priv fn attach_notes(mut g: Graph) fails { Bad } {
     if g.asides.is_empty() { return }
     let rows: Map<u64,u64> = Map.new()
     for a in g.asides {
@@ -116,11 +116,11 @@ fn Graph.attach_notes(mut g: Graph) fails { Bad } {
         g.nodes[a.note].parent = row
         let start = if a.left { a.note } else { a.anchor }
         let end = if a.left { a.anchor } else { a.note }
-        g.link(Edge { a: start, b: end, line: no, dash: true, to: .None })?
+        add_link(mut g, Edge { a: start, b: end, line: no, dash: true, to: .None })?
     }
 }
 
-fn Graph.link(mut g: Graph, move e: Edge) fails { Bad } {
+priv fn add_link(mut g: Graph, move e: Edge) fails { Bad } {
     if g.edges.len() >= 1024 { fail bad(e.line, "Too many connections") }
     if e.text.len() > 512 { fail bad(e.line, "This label is too long") }
     // A single statement may expand to a product of two sets of nodes.
@@ -181,7 +181,7 @@ priv fn Graph.endpoints(mut g: Graph, s: str, mut i: u64, no: u64) -> Vec<u64> f
         let start = i
         i = name_end(s, i)
         if i == start { fail bad(no, "Expected a node here") }
-        let n = g.node(s[start..i].clone(), no)?
+        let n = add_node(mut g, s[start..i].clone(), no)?
         result.push(n)
         if i < s.len() {
             let (kind, prefix, end) = shape(s, i)
@@ -250,14 +250,14 @@ priv fn Graph.chain(mut g: Graph, s: str, no: u64) fails { Bad } {
         if left.len()*right.len() + g.edges.len() > 1024 { fail bad(no, "Too many connections") }
         for a in left {
             for b in right {
-                g.link(Edge { a, b, line: no, text: e.text.clone(), from: e.from, to: e.to, span: e.span, dash: e.dash, heavy: e.heavy })?
+                add_link(mut g, Edge { a, b, line: no, text: e.text.clone(), from: e.from, to: e.to, span: e.span, dash: e.dash, heavy: e.heavy })?
             }
         }
         left = move right
     }
 }
 
-fn rgb(name: str) -> Option<u32> {
+priv fn rgb(name: str) -> Option<u32> {
     let s = std.text.lower(name)
     if !s.starts_with("#") {
         return match s {
@@ -291,7 +291,7 @@ priv fn style(s: str, base: Style) -> Style {
     st
 }
 
-fn Graph.styles(mut g: Graph, rules: Vec<str>) {
+priv fn styles(mut g: Graph, rules: Vec<str>) {
     let defs: Map<str, Style> = Map.new()
     for s in rules {
         let names = first(s)
@@ -323,7 +323,7 @@ fn Graph.styles(mut g: Graph, rules: Vec<str>) {
     }
 }
 
-fn parse_flow(src: Source) -> Graph fails { Bad } {
+priv fn parse_flow(src: Source) -> Graph fails { Bad } {
     let g = Graph {}
     let head: view Line = src.lines[0]
     let dir = head.text[first(head.text).len()..].trim()
@@ -340,10 +340,10 @@ fn parse_flow(src: Source) -> Graph fails { Bad } {
                 let rest = s[8..].trim()
                 if rest.contains("[") && rest.ends_with("]") {
                     let pos = rest.find("[") ?? 0
-                    g.open(rest[..pos].trim(), rest[pos+1..rest.len()-1].clone(), no)?
-                } else { g.open(rest, rest, no)? }
+                    open_group(mut g, rest[..pos].trim(), rest[pos+1..rest.len()-1].clone(), no)?
+                } else { open_group(mut g, rest, rest, no)? }
             }
-            "end" => g.close(no)?
+            "end" => close_group(mut g, no)?
             "direction" => {
                 let d = direction(s[9..].trim(), no)?
                 if g.group == 0 { g.dir = d } else { g.nodes[g.group].dir = .Some(d) }
@@ -351,11 +351,11 @@ fn parse_flow(src: Source) -> Graph fails { Bad } {
             _ => g.chain(s, no)?
         }
     }
-    if !rules.is_empty() { g.styles(rules) }
+    if !rules.is_empty() { styles(mut g, rules) }
     g
 }
 
-fn flow(src: Source, width: f32) -> Drawing needs { look.Metrics } fails { Bad } {
+priv fn flow(src: Source, width: f32) -> Drawing needs { look.Metrics } fails { Bad } {
     let g = parse_flow(src)?
-    g.render(width)?
+    render_graph(mut g, width)?
 }

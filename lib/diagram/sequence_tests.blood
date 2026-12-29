@@ -1,6 +1,6 @@
 namespace diagram
 
-fn word_box(d: Drawing, text: str) -> ui.Rect {
+priv fn word_box(d: Drawing, text: str) -> ui.Rect {
     for w in d.words { if w.text == text { return w.box } }
     ui.Rect.zero()
 }

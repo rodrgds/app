@@ -1,8 +1,8 @@
 namespace diagram
 
-fn Graph.measure_nodes(mut g: Graph) needs { look.Metrics } fails { Bad } {
+priv fn measure_nodes(mut g: Graph) needs { look.Metrics } fails { Bad } {
     if g.group != 0 { fail bad(g.nodes[g.group].line, "Close this group with end") }
-    g.attach_notes()?
+    attach_notes(mut g)?
     for i in 1..g.nodes.len() {
         let kind = g.nodes[i].shape
         if g.nodes[i].title.len() > 512 { fail bad(g.nodes[i].line, "This label is too long") }
@@ -10,7 +10,7 @@ fn Graph.measure_nodes(mut g: Graph) needs { look.Metrics } fails { Bad } {
             g.nodes[i].title_size = measure(g.nodes[i].title, 13.0, ui.FACE_SEMIBOLD)
             continue
         }
-        if kind == .Record { g.nodes[i].measure_record(); continue }
+        if kind == .Record { measure_record(mut g.nodes[i], ); continue }
         let t = measure(g.nodes[i].title, 14.0)
         g.nodes[i].title_size = t
         let w = std.num.max(50.0, t.w + 30.0)
@@ -29,12 +29,12 @@ fn Graph.measure_nodes(mut g: Graph) needs { look.Metrics } fails { Bad } {
     for i in 0..g.edges.len() { g.edges[i].size = measure(g.edges[i].text, 13.0) }
 }
 
-fn Drawing.polygon(mut d: Drawing, points: Vec<ui.canvas.Pt>, fill: Ink, edge: Ink, weight: f32 = 1.3) {
-    for i in 2..points.len() { d.triangle(points[0], points[i-1], points[i], fill, ui.engine.TRI_SHARP_AB | ui.engine.TRI_SHARP_CA) }
-    for i in 0..points.len() { d.line(points[i], points[(i+1)%points.len()], edge, weight) }
+priv fn polygon(mut d: Drawing, points: Vec<ui.canvas.Pt>, fill: Ink, edge: Ink, weight: f32 = 1.3) {
+    for i in 2..points.len() { triangle(mut d, points[0], points[i-1], points[i], fill, ui.engine.TRI_SHARP_AB | ui.engine.TRI_SHARP_CA) }
+    for i in 0..points.len() { line(mut d, points[i], points[(i+1)%points.len()], edge, weight) }
 }
 
-fn Drawing.node(mut d: Drawing, n: Node, b: ui.Rect) {
+priv fn draw_node(mut d: Drawing, n: Node, b: ui.Rect) {
     let x = b.x
     let y = b.y
     let r = b.right()
@@ -47,36 +47,36 @@ fn Drawing.node(mut d: Drawing, n: Node, b: ui.Rect) {
     match n.shape {
         .Group => {
             if n.title.is_empty() { return }
-            d.plate(b, if fill is .Panel { .Clear } else { fill }, .Edge, 1.2, 9.0, true)
+            plate(mut d, b, if fill is .Panel { .Clear } else { fill }, .Edge, 1.2, 9.0, true)
             // Links to a child can cross the header. Knock out just the
             // title, keeping the rest of the line visible inside the group.
             let title = ui.Rect.new(x+12.0,y+9.0,n.title_size.w+1.0,n.title_size.h)
-            d.plate(ui.Rect.new(title.x-4.0,title.y-1.0,title.w+8.0,title.h+2.0),if fill is .Panel { .Back } else { fill })
-            d.write(n.title, title, .Quiet, 13.0, ui.FACE_SEMIBOLD, .Left)
+            plate(mut d, ui.Rect.new(title.x-4.0,title.y-1.0,title.w+8.0,title.h+2.0),if fill is .Panel { .Back } else { fill })
+            write_text(mut d, n.title, title, .Quiet, 13.0, ui.FACE_SEMIBOLD, .Left)
             return
         }
-        .Initial => { d.plate(b, .Text, .Clear, 0.0, b.h*0.5); return }
+        .Initial => { plate(mut d, b, .Text, .Clear, 0.0, b.h*0.5); return }
         .Final => {
-            d.plate(b, .Back, .Text, 1.4, b.h*0.5)
-            d.plate(b.inset(3.5), .Text, .Clear, 0.0, 5.0)
+            plate(mut d, b, .Back, .Text, 1.4, b.h*0.5)
+            plate(mut d, b.inset(3.5), .Text, .Clear, 0.0, 5.0)
             return
         }
-        .Bar => { d.plate(b, .Text, .Clear, 0.0, 3.0); return }
-        .Record => { d.record(n,b); return }
-        .Note => d.plate(b, .Tint(0xd0a215), .Rim(0xd0a215), 1.0, 4.0)
-        .Diamond => d.polygon([pt(cx, y), pt(r, cy), pt(cx, bottom), pt(x, cy)], fill, edge)
-        .Hex => d.polygon([pt(x+12.0, y), pt(r-12.0, y), pt(r, cy), pt(r-12.0, bottom), pt(x+12.0, bottom), pt(x, cy)], fill, edge)
-        .Slant => d.polygon([pt(x+12.0, y), pt(r, y), pt(r-12.0, bottom), pt(x, bottom)], fill, edge)
-        .Flag => d.polygon([pt(r, y), pt(r, bottom), pt(x, bottom), pt(x+11.0, cy), pt(x, y)], fill, edge)
+        .Bar => { plate(mut d, b, .Text, .Clear, 0.0, 3.0); return }
+        .Record => { draw_record(mut d, n,b); return }
+        .Note => plate(mut d, b, .Tint(0xd0a215), .Rim(0xd0a215), 1.0, 4.0)
+        .Diamond => polygon(mut d, [pt(cx, y), pt(r, cy), pt(cx, bottom), pt(x, cy)], fill, edge)
+        .Hex => polygon(mut d, [pt(x+12.0, y), pt(r-12.0, y), pt(r, cy), pt(r-12.0, bottom), pt(x+12.0, bottom), pt(x, cy)], fill, edge)
+        .Slant => polygon(mut d, [pt(x+12.0, y), pt(r, y), pt(r-12.0, bottom), pt(x, bottom)], fill, edge)
+        .Flag => polygon(mut d, [pt(r, y), pt(r, bottom), pt(x, bottom), pt(x+11.0, cy), pt(x, y)], fill, edge)
         .Store => {
-            d.plate(ui.Rect.new(x, y+6.0, b.w, b.h-12.0), fill, .Clear, 0.0, 0.0, true)
+            plate(mut d, ui.Rect.new(x, y+6.0, b.w, b.h-12.0), fill, .Clear, 0.0, 0.0, true)
             for yy in [y+6.0, bottom-6.0] {
-                d.bend(pt(x, yy), pt(x, yy+6.0), pt(cx, yy+6.0), edge, 1.3)
-                d.bend(pt(cx, yy+6.0), pt(r, yy+6.0), pt(r, yy), edge, 1.3)
+                bend(mut d, pt(x, yy), pt(x, yy+6.0), pt(cx, yy+6.0), edge, 1.3)
+                bend(mut d, pt(cx, yy+6.0), pt(r, yy+6.0), pt(r, yy), edge, 1.3)
             }
-            d.bend(pt(x, y+6.0), pt(x, y), pt(cx, y), edge, 1.3)
-            d.bend(pt(cx, y), pt(r, y), pt(r, y+6.0), edge, 1.3)
-            for xx in [x, r] { d.line(pt(xx, y+6.0), pt(xx, bottom-6.0), edge, 1.3) }
+            bend(mut d, pt(x, y+6.0), pt(x, y), pt(cx, y), edge, 1.3)
+            bend(mut d, pt(cx, y), pt(r, y), pt(r, y+6.0), edge, 1.3)
+            for xx in [x, r] { line(mut d, pt(xx, y+6.0), pt(xx, bottom-6.0), edge, 1.3) }
             text.y += 4.0
         }
         _ => {
@@ -85,13 +85,13 @@ fn Drawing.node(mut d: Drawing, n: Node, b: ui.Rect) {
                 .Round => 11.0
                 _ => 5.0
             }
-            d.plate(b, fill, edge, 1.25, radius)
+            plate(mut d, b, fill, edge, 1.25, radius)
             if n.shape == .Subroutine {
-                for xx in [x+7.0, r-7.0] { d.plate(ui.Rect.new(xx, y, 1.2, b.h), edge) }
+                for xx in [x+7.0, r-7.0] { plate(mut d, ui.Rect.new(xx, y, 1.2, b.h), edge) }
             }
         }
     }
-    d.write(n.title, text, n.style.text)
+    write_text(mut d, n.title, text, n.style.text)
 }
 
 priv fn port(b: ui.Rect, shape: Shape, side: bool, positive: bool, fraction: f32) -> ui.canvas.Pt {
@@ -115,7 +115,7 @@ priv fn port(b: ui.Rect, shape: Shape, side: bool, positive: bool, fraction: f32
 }
 
 // Direction points out of the node, into the line.
-fn Drawing.tip(mut d: Drawing, t: Tip, p: ui.canvas.Pt, dx: f32, dy: f32, ink: Ink = .Wire) -> ui.canvas.Pt {
+priv fn tip(mut d: Drawing, t: Tip, p: ui.canvas.Pt, dx: f32, dy: f32, ink: Ink = .Wire) -> ui.canvas.Pt {
     if t == .None { return p }
     let base = p.translate(dx*8.0, dy*8.0)
     let a = base.translate(dy*3.8, -dx*3.8)
@@ -123,51 +123,51 @@ fn Drawing.tip(mut d: Drawing, t: Tip, p: ui.canvas.Pt, dx: f32, dy: f32, ink: I
     match t {
         .Inherit => {
             let foot = p.translate(dx*11.0, dy*11.0)
-            d.polygon([p, foot.translate(dy*6.0,-dx*6.0), foot.translate(-dy*6.0,dx*6.0)], .Back, ink)
+            polygon(mut d, [p, foot.translate(dy*6.0,-dx*6.0), foot.translate(-dy*6.0,dx*6.0)], .Back, ink)
             return foot
         }
         .Compose | .Aggregate => {
             let end = p.translate(dx*14.0, dy*14.0)
-            d.polygon([p,a,end,b], if t == .Compose { ink } else { .Back }, ink)
+            polygon(mut d, [p,a,end,b], if t == .Compose { ink } else { .Back }, ink)
             return end
         }
         .One | .MaybeOne | .Many | .MaybeMany => {
             let neck = p.translate(dx*9.0,dy*9.0)
             let tail = p.translate(dx*14.5,dy*14.5)
             if t == .Many || t == .MaybeMany {
-                d.line(p.translate(dy*5.5,dx*5.5),neck,ink)
-                d.line(p.translate(-dy*5.5,-dx*5.5),neck,ink)
+                line(mut d, p.translate(dy*5.5,dx*5.5),neck,ink)
+                line(mut d, p.translate(-dy*5.5,-dx*5.5),neck,ink)
             } else {
                 let bar = p.translate(dx*6.0,dy*6.0)
-                d.line(bar.translate(dy*5.5,dx*5.5),bar.translate(-dy*5.5,-dx*5.5),ink)
+                line(mut d, bar.translate(dy*5.5,dx*5.5),bar.translate(-dy*5.5,-dx*5.5),ink)
             }
             if t == .MaybeOne || t == .MaybeMany {
-                d.plate(center(tail.x,tail.y,8.0,8.0),.Back,ink,1.3,4.0)
+                plate(mut d, center(tail.x,tail.y,8.0,8.0),.Back,ink,1.3,4.0)
             } else {
-                d.line(tail.translate(dy*5.5,dx*5.5),tail.translate(-dy*5.5,-dx*5.5),ink)
+                line(mut d, tail.translate(dy*5.5,dx*5.5),tail.translate(-dy*5.5,-dx*5.5),ink)
             }
-            d.line(p,tail,ink)
+            line(mut d, p,tail,ink)
             return tail
         }
         .Socket => {
             let mid = p.translate(dx*4.5,dy*4.5)
-            d.plate(center(mid.x, mid.y, 9.0, 9.0), .Back, ink, 1.3, 4.5)
+            plate(mut d, center(mid.x, mid.y, 9.0, 9.0), .Back, ink, 1.3, 4.5)
             return base
         }
-        .Arrow => d.triangle(p, a, b, ink)
+        .Arrow => triangle(mut d, p, a, b, ink)
         .Top | .Bottom | .TopLine | .BottomLine => {
             let q = base.translate(0.0, if t == .Top || t == .TopLine { -4.5 } else { 4.5 })
-            if t == .TopLine || t == .BottomLine { d.line(p, q, ink); return p }
-            d.triangle(p, base, q, ink)
+            if t == .TopLine || t == .BottomLine { line(mut d, p, q, ink); return p }
+            triangle(mut d, p, base, q, ink)
         }
-        .Open => { d.line(a, p, ink); d.line(p, b, ink); return p }
+        .Open => { line(mut d, a, p, ink); line(mut d, p, b, ink); return p }
         .Dot => {
             let mid = p.mid(base)
-            d.plate(center(mid.x, mid.y, 7.0, 7.0), ink, .Clear, 0.0, 3.5)
+            plate(mut d, center(mid.x, mid.y, 7.0, 7.0), ink, .Clear, 0.0, 3.5)
         }
         .Cross => {
-            d.line(a, p.translate(-dy*3.8, dx*3.8), ink, 1.65)
-            d.line(b, p.translate(dy*3.8, -dx*3.8), ink, 1.65)
+            line(mut d, a, p.translate(-dy*3.8, dx*3.8), ink, 1.65)
+            line(mut d, b, p.translate(dy*3.8, -dx*3.8), ink, 1.65)
             return p.mid(base)
         }
         _ => {}
@@ -180,7 +180,7 @@ priv fn towards(p: ui.canvas.Pt, q: ui.canvas.Pt, distance: f32) -> ui.canvas.Pt
     pt(p.x+(q.x-p.x)*s, p.y+(q.y-p.y)*s)
 }
 
-fn Drawing.rounded(mut d: Drawing, points: Vec<ui.canvas.Pt>, width: f32, dash: bool) {
+priv fn rounded(mut d: Drawing, points: Vec<ui.canvas.Pt>, width: f32, dash: bool) {
     let prev = points[0]
     for i in 1..points.len()-1 {
         let p = points[i]
@@ -188,30 +188,30 @@ fn Drawing.rounded(mut d: Drawing, points: Vec<ui.canvas.Pt>, width: f32, dash: 
         let radius = std.num.min(10.0, std.num.min(prev.dist(p), p.dist(q)*0.5))
         let a = towards(p, prev, radius)
         let b = towards(p, q, radius)
-        if prev.dist(a) > 0.05 { d.line(prev, a, .Wire, width, dash) }
-        d.bend(a, p, b, .Wire, width, dash)
+        if prev.dist(a) > 0.05 { line(mut d, prev, a, .Wire, width, dash) }
+        bend(mut d, a, p, b, .Wire, width, dash)
         prev = b
     }
     let last = points[points.len()-1]
-    if prev.dist(last) > 0.05 { d.line(prev, last, .Wire, width, dash) }
+    if prev.dist(last) > 0.05 { line(mut d, prev, last, .Wire, width, dash) }
 }
 
 // Two tangent quadratics make one smooth transition, with a straight
 // finish at each port. A clear gap needs no detour via its routing slot.
-priv fn Drawing.transition(mut d: Drawing, a: ui.canvas.Pt, b: ui.canvas.Pt, side: bool, width: f32, dash: bool) {
+priv fn transition(mut d: Drawing, a: ui.canvas.Pt, b: ui.canvas.Pt, side: bool, width: f32, dash: bool) {
     if a.dist(b) < 0.05 { return }
     if (a.x-b.x).abs() < 0.25 || (a.y-b.y).abs() < 0.25 {
-        d.line(a, b, .Wire, width, dash)
+        line(mut d, a, b, .Wire, width, dash)
         return
     }
     let mid = a.mid(b)
     let c = if side { pt(mid.x, a.y) } else { pt(a.x, mid.y) }
     let q = if side { pt(mid.x, b.y) } else { pt(b.x, mid.y) }
-    d.bend(a, c, mid, .Wire, width, dash)
-    d.bend(mid, q, b, .Wire, width, dash)
+    bend(mut d, a, c, mid, .Wire, width, dash)
+    bend(mut d, mid, q, b, .Wire, width, dash)
 }
 
-fn Drawing.wire(mut d: Drawing, g: Graph, e: Edge, r: Route, boxes: Vec<ui.Rect>) {
+priv fn wire(mut d: Drawing, g: Graph, e: Edge, r: Route, boxes: Vec<ui.Rect>) {
     let a = boxes[e.a]
     let b = boxes[e.b]
     let side = horizontal(r.dir)
@@ -222,41 +222,41 @@ fn Drawing.wire(mut d: Drawing, g: Graph, e: Edge, r: Route, boxes: Vec<ui.Rect>
     let dy: f32 = if side == self_link { sign } else { 0.0 }
     let start = port(a, g.nodes[e.a].shape, side != self_link, self_link || positive, if self_link { -0.32 } else { r.start })
     let end = port(b, g.nodes[e.b].shape, side != self_link, self_link || !positive, if self_link { 0.32 } else { r.end })
-    let first = d.tip(e.from, start, dx, dy)
-    let last = d.tip(e.to, end, if self_link { dx } else { -dx }, if self_link { dy } else { -dy })
+    let first = tip(mut d, e.from, start, dx, dy)
+    let last = tip(mut d, e.to, end, if self_link { dx } else { -dx }, if self_link { dy } else { -dy })
     let weight: f32 = if e.heavy { 2.6 } else { 1.35 }
     if self_link {
         let corner = r.points[0]
         let u = if side { pt(start.x, corner.y) } else { pt(corner.x, start.y) }
         let v = if side { pt(end.x, corner.y) } else { pt(corner.x, end.y) }
-        d.rounded([first, u, v, last], weight, e.dash)
+        rounded(mut d, [first, u, v, last], weight, e.dash)
     } else {
         let prev = first
         if r.points.len() > 1 || !e.text.is_empty() || (r.start != 0.0 && r.end != 0.0) {
             for p in r.points {
-                d.transition(prev, p, side, weight, e.dash)
+                transition(mut d, prev, p, side, weight, e.dash)
                 prev = p
             }
         }
-        d.transition(prev, last, side, weight, e.dash)
+        transition(mut d, prev, last, side, weight, e.dash)
     }
     if !e.text.is_empty() {
-        d.plate(r.label, .Back, .Clear, 0.0, 3.0)
-        d.write(e.text, r.label, .Quiet, 13.0)
+        plate(mut d, r.label, .Back, .Clear, 0.0, 3.0)
+        write_text(mut d, e.text, r.label, .Quiet, 13.0)
     }
 }
 
-fn Graph.render(mut g: Graph, width: f32) -> Drawing needs { look.Metrics } fails { Bad } {
-    g.measure_nodes()?
-    let plan = g.plan(width)?
+priv fn render_graph(mut g: Graph, width: f32) -> Drawing needs { look.Metrics } fails { Bad } {
+    measure_nodes(mut g)?
+    let plan = plan(g, width)?
     let root = plan.boxes[0]
     let d = Drawing { size: ui.Size { w: root.w, h: root.h } }
     for i in 1..g.nodes.len() {
-        if g.nodes[i].shape == .Group { d.node(g.nodes[i], plan.boxes[i]) }
+        if g.nodes[i].shape == .Group { draw_node(mut d, g.nodes[i], plan.boxes[i]) }
     }
-    for i in 0..g.edges.len() { d.wire(g, g.edges[i], plan.routes[i], plan.boxes) }
+    for i in 0..g.edges.len() { wire(mut d, g, g.edges[i], plan.routes[i], plan.boxes) }
     for i in 1..g.nodes.len() {
-        if g.nodes[i].shape != .Group { d.node(g.nodes[i], plan.boxes[i]) }
+        if g.nodes[i].shape != .Group { draw_node(mut d, g.nodes[i], plan.boxes[i]) }
     }
     d
 }

@@ -10,7 +10,7 @@ priv fn cardinality(s: str, no: u64) -> Tip fails { Bad } {
     }
 }
 
-priv fn Graph.relationship(mut g: Graph, s: str, no: u64) fails { Bad } {
+priv fn relationship(mut g: Graph, s: str, no: u64) fails { Bad } {
     let (a,b,caption,dash) = relation(s,no)?
     let left = a.trim()
     let right = b.trim()
@@ -19,12 +19,12 @@ priv fn Graph.relationship(mut g: Graph, s: str, no: u64) fails { Bad } {
     }
     let from = cardinality(left[left.len()-2..], no)?
     let to = cardinality(right[..2], no)?
-    let x = g.record(left[..left.len()-2].trim(),no)?
-    let y = g.record(right[2..].trim(),no)?
-    g.link(Edge { a: x, b: y, from, to, text: move caption, line: no, dash })?
+    let x = add_record(mut g, left[..left.len()-2].trim(),no)?
+    let y = add_record(mut g, right[2..].trim(),no)?
+    add_link(mut g, Edge { a: x, b: y, from, to, text: move caption, line: no, dash })?
 }
 
-priv fn Graph.attribute(mut g: Graph, id: u64, text: str, no: u64) fails { Bad } {
+priv fn attribute(mut g: Graph, id: u64, text: str, no: u64) fails { Bad } {
     let kind = first(text)
     let body = text[kind.len()..].trim()
     let name = first(body)
@@ -40,7 +40,7 @@ priv fn Graph.attribute(mut g: Graph, id: u64, text: str, no: u64) fails { Bad }
     g.nodes[id].fields.push(Field { name: move caption, kind: move kind, key: move key })
 }
 
-fn entities(src: Source, width: f32) -> Drawing needs { look.Metrics } fails { Bad } {
+priv fn entities(src: Source, width: f32) -> Drawing needs { look.Metrics } fails { Bad } {
     let g = Graph {}
     let active: u64 = 0
     let rules: Vec<str> = []
@@ -51,22 +51,22 @@ fn entities(src: Source, width: f32) -> Drawing needs { look.Metrics } fails { B
         if t == "}" {
             if active == 0 { fail bad(no, "There is no entity to close") }
             active = 0
-        } else if active != 0 { g.attribute(active,t,no)? }
+        } else if active != 0 { attribute(mut g, active,t,no)? }
         else if t.starts_with("direction ") { g.dir = direction(t[10..].trim(),no)? }
         else if t.starts_with("classDef ") || t.starts_with("class ") || t.starts_with("style ") { rules.push(t.to_owned()) }
-        else if t.contains("--") || t.contains("..") { g.relationship(t,no)? }
+        else if t.contains("--") || t.contains("..") { relationship(mut g, t,no)? }
         else {
             let brace = t.find("{") ?? t.len()
-            let id = g.record(t[..brace].trim(),no)?
+            let id = add_record(mut g, t[..brace].trim(),no)?
             if brace < t.len() {
                 if t.ends_with("}") {
                     let field = t[brace+1..t.len()-1].trim()
-                    if !field.is_empty() { g.attribute(id,field,no)? }
+                    if !field.is_empty() { attribute(mut g, id,field,no)? }
                 } else { active = id }
             }
         }
     }
     if active != 0 { fail bad(g.nodes[active].line, "Close this entity with }") }
-    if !rules.is_empty() { g.styles(rules) }
-    g.render(width)?
+    if !rules.is_empty() { styles(mut g, rules) }
+    render_graph(mut g, width)?
 }

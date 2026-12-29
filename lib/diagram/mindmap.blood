@@ -1,6 +1,6 @@
 namespace diagram
 
-fn series_color(i: u64) -> u32 {
+priv fn series_color(i: u64) -> u32 {
     match i%8 {
         0 => 0x4385be, 1 => 0xda702c, 2 => 0x879a39, 3 => 0x8b7ec8
         4 => 0x3aa99f, 5 => 0xd14d41, 6 => 0xd0a215, _ => 0xce5d97
@@ -24,7 +24,7 @@ priv fn topic(t: str) -> (str, Shape) {
     (label(t),.Round)
 }
 
-fn mindmap(src: Source, width: f32) -> Drawing needs { look.Metrics } fails { Bad } {
+priv fn mindmap(src: Source, width: f32) -> Drawing needs { look.Metrics } fails { Bad } {
     let g = Graph {}
     let branches: Vec<Branch> = [Branch { parent: 0, indent: 0, color: 0 }]
     let parent: u64 = 0
@@ -36,7 +36,7 @@ fn mindmap(src: Source, width: f32) -> Drawing needs { look.Metrics } fails { Ba
         if parent == 0 && branches.len() > 1 { fail bad(row.no, "Indent this topic under the root") }
         let (title, kind) = topic(row.text)
         if title.is_empty() { fail bad(row.no,"Name this topic") }
-        let n = g.node("topic$i",row.no)?
+        let n = add_node(mut g, "topic$i",row.no)?
         g.nodes[n].title = move title
         g.nodes[n].shape = kind
         let color = if parent == 1 { palette } else { branches[parent].color }
@@ -49,7 +49,7 @@ fn mindmap(src: Source, width: f32) -> Drawing needs { look.Metrics } fails { Ba
         parent = n
     }
     if g.nodes.len() == 1 { fail bad(src.lines[0].no, "Add a root topic") }
-    g.measure_nodes()?
+    measure_nodes(mut g)?
     let compact = width < 500.0
     let gap: f32 = if compact { 25.0 } else { 42.0 }
     let spacing: f32 = if compact { 10.0 } else { 16.0 }
@@ -105,10 +105,10 @@ fn mindmap(src: Source, width: f32) -> Drawing needs { look.Metrics } fails { Ba
             let start = pt(if br.left { a.x } else { a.right() }, a.y+a.h*0.5)
             let end = pt(if br.left { b.right() } else { b.x }, b.y+b.h*0.5)
             let mid = start.mid(end)
-            d.bend(start,pt(mid.x,start.y),mid,.Series(br.color),1.5)
-            d.bend(mid,pt(mid.x,end.y),end,.Series(br.color),1.5)
+            bend(mut d, start,pt(mid.x,start.y),mid,.Series(br.color),1.5)
+            bend(mut d, mid,pt(mid.x,end.y),end,.Series(br.color),1.5)
         }
-        d.node(g.nodes[i],b)
+        draw_node(mut d, g.nodes[i],b)
     }
     d
 }

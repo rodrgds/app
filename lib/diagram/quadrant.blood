@@ -42,7 +42,7 @@ priv fn nearby(p: ui.canvas.Pt, size: ui.Size, plot: ui.Rect, taken: Vec<ui.Rect
     ui.Rect.zero()
 }
 
-fn quadrants(src: Source, width: f32) -> Drawing needs { look.Metrics } fails { Bad } {
+priv fn quadrants(src: Source, width: f32) -> Drawing needs { look.Metrics } fails { Bad } {
     let names: Vec<str> = ["","","",""]
     let points: Vec<Point> = []
     let x_axis = ""
@@ -77,25 +77,25 @@ fn quadrants(src: Source, width: f32) -> Drawing needs { look.Metrics } fails { 
         let q = pt(plot.x+p.x*plot.w, plot.bottom()-p.y*plot.h)
         coords.push(q)
         taken.push(center(q.x,q.y,10.0,10.0))
-        d.plate(center(q.x,q.y,11.0,11.0),.Series(0),.Back,1.4,5.5)
+        plate(mut d, center(q.x,q.y,11.0,11.0),.Series(0),.Back,1.4,5.5)
     }
     for i in 0..4 {
         let x = if i == 0 || i == 3 { plot.x+plot.w*0.5 } else { plot.x }
         let y = if i < 2 { plot.y } else { plot.y+h*0.5 }
         let b = ui.Rect.new(x,y,plot.w*0.5,h*0.5)
-        d.plate(b,if i%2 == 0 { .Panel } else { .Back },.Edge,1.0,0.0,true)
+        plate(mut d, b,if i%2 == 0 { .Panel } else { .Back },.Edge,1.0,0.0,true)
         if names[i].is_empty() { continue }
         let text = wrap_lines(names[i],b.w-20.0,13.0)
         let size = measure(text,13.0,ui.FACE_SEMIBOLD)
         let title = center(x+b.w*0.5,y+9.0+size.h*0.5,size.w+3.0,size.h)
-        d.write(text,title,.Quiet,13.0,ui.FACE_SEMIBOLD)
+        write_text(mut d, text,title,.Quiet,13.0,ui.FACE_SEMIBOLD)
         taken.push(title)
     }
-    d.write(ymax,ui.Rect.new(0.0,0.0,left-6.0,17.0),.Quiet,12.0,ui.FACE_REGULAR,.Right)
-    d.write(ymin,ui.Rect.new(0.0,plot.bottom()-9.0,left-6.0,17.0),.Quiet,12.0,ui.FACE_REGULAR,.Right)
+    write_text(mut d, ymax,ui.Rect.new(0.0,0.0,left-6.0,17.0),.Quiet,12.0,ui.FACE_REGULAR,.Right)
+    write_text(mut d, ymin,ui.Rect.new(0.0,plot.bottom()-9.0,left-6.0,17.0),.Quiet,12.0,ui.FACE_REGULAR,.Right)
     let line = ui.Rect.new(left,plot.bottom()+9.0,plot.w,18.0)
-    d.write(xmin,line,.Quiet,12.0,ui.FACE_REGULAR,.Left)
-    d.write(xmax,line,.Quiet,12.0,ui.FACE_REGULAR,.Right)
+    write_text(mut d, xmin,line,.Quiet,12.0,ui.FACE_REGULAR,.Left)
+    write_text(mut d, xmax,line,.Quiet,12.0,ui.FACE_REGULAR,.Right)
     for i in 0..points.len() {
         let p: view Point = points[i]
         let t = wrap_lines(p.name,100.0,12.5)
@@ -103,7 +103,7 @@ fn quadrants(src: Source, width: f32) -> Drawing needs { look.Metrics } fails { 
         let b = nearby(coords[i],size,plot,taken)
         if b.w <= 0.0 { fail bad(p.no,"Make room for this label by moving a point") }
         taken.push(b)
-        d.write(t,b,.Text,12.5)
+        write_text(mut d, t,b,.Text,12.5)
     }
     d
 }

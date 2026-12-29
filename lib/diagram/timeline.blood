@@ -32,7 +32,7 @@ priv fn periods(src: Source) -> Vec<Period> fails { Bad } {
     list
 }
 
-fn history(src: Source, width: f32) -> Drawing needs { look.Metrics } fails { Bad } {
+priv fn history(src: Source, width: f32) -> Drawing needs { look.Metrics } fails { Bad } {
     let list = periods(src)?
     let vertical = list.len().to_f32()*115.0+20.0 > width
     let d = Drawing {}
@@ -50,8 +50,8 @@ fn history(src: Source, width: f32) -> Drawing needs { look.Metrics } fails { Ba
         }
         base = top + header + 20.0
         d.size.w = cell*list.len().to_f32()
-        d.line(pt(0.0,base),pt(d.size.w,base),.Border)
-        let _ = d.tip(.Arrow,pt(d.size.w,base),-1.0,0.0,.Border)
+        line(mut d, pt(0.0,base),pt(d.size.w,base),.Border)
+        let _ = tip(mut d, .Arrow,pt(d.size.w,base),-1.0,0.0,.Border)
     } else { d.size.w = w }
     for i in 0..list.len() {
         let p: view Period = list[i]
@@ -64,12 +64,12 @@ fn history(src: Source, width: f32) -> Drawing needs { look.Metrics } fails { Ba
             if section {
                 let name = wrap_lines(p.section,w-10.0,13.0)
                 let h = measure(name,13.0).h
-                d.write(name,ui.Rect.new(0.0,y,w,h),.Quiet,13.0,ui.FACE_SEMIBOLD,.Left)
+                write_text(mut d, name,ui.Rect.new(0.0,y,w,h),.Quiet,13.0,ui.FACE_SEMIBOLD,.Left)
                 y += h+10.0
             }
             base = y+16.0
             header = measure(title,14.0).h+14.0
-            d.write(title,ui.Rect.new(0.0,y,86.0,header),.Text,14.0,ui.FACE_SEMIBOLD,.Right)
+            write_text(mut d, title,ui.Rect.new(0.0,y,86.0,header),.Text,14.0,ui.FACE_SEMIBOLD,.Right)
             x = 102.0
         } else {
             if section {
@@ -77,32 +77,32 @@ fn history(src: Source, width: f32) -> Drawing needs { look.Metrics } fails { Ba
                 while end < list.len() && list[end].section == p.section { end += 1 }
                 let span = (end-i).to_f32()*cell
                 let t = wrap_lines(p.section,span-14.0,13.0)
-                d.write(t,ui.Rect.new(i.to_f32()*cell,0.0,span,top-6.0),.Quiet,13.0,ui.FACE_SEMIBOLD)
+                write_text(mut d, t,ui.Rect.new(i.to_f32()*cell,0.0,span,top-6.0),.Quiet,13.0,ui.FACE_SEMIBOLD)
             }
             let cap = ui.Rect.new(x-cell*0.5+5.0,top,cell-10.0,header)
-            d.plate(cap,tint,.Clear,0.0,6.0)
-            d.write(title,cap,.Text,14.0,ui.FACE_SEMIBOLD)
-            d.line(pt(x,cap.bottom()),pt(x,base),ink)
+            plate(mut d, cap,tint,.Clear,0.0,6.0)
+            write_text(mut d, title,cap,.Text,14.0,ui.FACE_SEMIBOLD)
+            line(mut d, pt(x,cap.bottom()),pt(x,base),ink)
             y = base+18.0
         }
-        d.plate(center(x,base,10.0,10.0),ink,.Back,1.2,5.0)
+        plate(mut d, center(x,base,10.0,10.0),ink,.Back,1.2,5.0)
         let start = y
         for event in p.events {
             let text = wrap_lines(event,col,13.0)
             let h = measure(text,13.0).h+14.0
             let box = if vertical { ui.Rect.new(x+15.0,y,w-x-15.0,h) }
                 else { ui.Rect.new(x-cell*0.5+5.0,y,cell-10.0,h) }
-            d.plate(box,if vertical { tint } else { .Panel },.Edge,1.0,5.0)
-            d.write(text,box,.Text,13.0)
+            plate(mut d, box,if vertical { tint } else { .Panel },.Edge,1.0,5.0)
+            write_text(mut d, text,box,.Text,13.0)
             y += h+6.0
         }
         if vertical {
             y = std.num.max(y,start+header)+10.0
             if i+1 < list.len() {
                 let extra: f32 = if list[i+1].section == p.section { 16.0 } else { 0.0 }
-                d.line(pt(x,base),pt(x,y+extra),.Border)
+                line(mut d, pt(x,base),pt(x,y+extra),.Border)
             }
-        } else if !p.events.is_empty() { d.line(pt(x,base),pt(x,y-10.0),.Border,1.0,true) }
+        } else if !p.events.is_empty() { line(mut d, pt(x,base),pt(x,y-10.0),.Border,1.0,true) }
         d.size.h = std.num.max(d.size.h,y)
     }
     d

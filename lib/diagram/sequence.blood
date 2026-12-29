@@ -1,14 +1,14 @@
 namespace diagram
 
-struct Person {
+priv struct Person {
     name: str, actor: bool = false, x: f32 = 0.0, w: f32 = 0.0, h: f32 = 0.0
     left: f32 = 0.0, right: f32 = 0.0, active: Vec<f32> = []
 }
 
 @derive(Copy, Eq)
-enum EventKind { Send, Start, Stop, Left, Over, Right, Frame, Rect, Branch, End, Box }
+priv enum EventKind { Send, Start, Stop, Left, Over, Right, Frame, Rect, Branch, End, Box }
 
-struct Event {
+priv struct Event {
     kind: EventKind, line: u64, text: str = "", tag: str = ""
     a: u64 = 0, b: u64 = 0
     from: Tip = .None, to: Tip = .None, dash: bool = false
@@ -17,7 +17,7 @@ struct Event {
     color: Ink = .Clear, number: u64 = 0
 }
 
-struct Sequence { people: Vec<Person> = [], ids: Map<str, u64> = Map.new(), events: Vec<Event> = [] }
+priv struct Sequence { people: Vec<Person> = [], ids: Map<str, u64> = Map.new(), events: Vec<Event> = [] }
 
 priv fn Sequence.person(mut s: Sequence, id: str, no: u64) -> u64 fails { Bad } {
     let name = id.trim()
@@ -109,7 +109,7 @@ priv fn group_color(body: str) -> (Ink, str) {
     (.Panel, body.clone())
 }
 
-fn parse_sequence(src: Source) -> Sequence fails { Bad } {
+priv fn parse_sequence(src: Source) -> Sequence fails { Bad } {
     let s = Sequence {}
     let number: u64 = 0
     let increment: u64 = 1
