@@ -122,6 +122,7 @@ priv fn layout(text: str, width: f32) -> Drawing needs { look.Metrics } fails { 
     let src = source(text)?
     let header: view Line = src.lines[0]
     let d = match first(header.text) {
+        "mindmap" => mindmap(src, width)?
         "pie" => pie(src, width)?
         "erDiagram" => entities(src, width)?
         "classDiagram" | "classDiagram-v2" => classes(src, width)?

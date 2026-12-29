@@ -1,0 +1,114 @@
+namespace diagram
+
+fn series_color(i: u64) -> u32 {
+    match i%8 {
+        0 => 0x4385be, 1 => 0xda702c, 2 => 0x879a39, 3 => 0x8b7ec8
+        4 => 0x3aa99f, 5 => 0xd14d41, 6 => 0xd0a215, _ => 0xce5d97
+    }
+}
+
+@derive(Copy)
+priv struct Branch {
+    parent: u64, indent: u64, color: u64, left: bool = false
+    h: f32 = 0.0, used: f32 = 0.0, next: f32 = 0.0
+}
+
+priv fn topic(t: str) -> (str, Shape) {
+    for pair in ["((", "{{", "))", "[", "(", ")"] {
+        let i = t.find(pair) ?? continue
+        let close = match pair { "((" => "))", "{{" => "}}", "))" => "((", "[" => "]", "(" => ")", _ => "(" }
+        if !t.ends_with(close) || i+pair.len()+close.len() > t.len() { continue }
+        let shape: Shape = match pair { "((" => .Circle, "{{" | "))" => .Hex, "[" => .Box, "(" => .Round, _ => .Pill }
+        return (label(t[i+pair.len()..t.len()-close.len()]), shape)
+    }
+    (label(t),.Round)
+}
+
+fn mindmap(src: Source, width: f32) -> Drawing needs { look.Metrics } fails { Bad } {
+    let g = Graph {}
+    let branches: Vec<Branch> = [Branch { parent: 0, indent: 0, color: 0 }]
+    let parent: u64 = 0
+    let palette: u64 = 0
+    for i in 1..src.lines.len() {
+        let row: view Line = src.lines[i]
+        if row.text.starts_with("::") { continue }
+        while parent != 0 && branches[parent].indent >= row.indent { parent = branches[parent].parent }
+        if parent == 0 && branches.len() > 1 { fail bad(row.no, "Indent this topic under the root") }
+        let (title, kind) = topic(row.text)
+        if title.is_empty() { fail bad(row.no,"Name this topic") }
+        let n = g.node("topic$i",row.no)?
+        g.nodes[n].title = move title
+        g.nodes[n].shape = kind
+        let color = if parent == 1 { palette } else { branches[parent].color }
+        if parent == 1 { palette += 1 }
+        if parent != 0 {
+            let code = series_color(color)
+            g.nodes[n].style = Style { fill: if parent == 1 { .Tint(code) } else { .Panel }, edge: .Rim(code) }
+        }
+        branches.push(Branch { parent, indent: row.indent, color })
+        parent = n
+    }
+    if g.nodes.len() == 1 { fail bad(src.lines[0].no, "Add a root topic") }
+    g.measure_nodes()?
+    let compact = width < 500.0
+    let gap: f32 = if compact { 25.0 } else { 42.0 }
+    let spacing: f32 = if compact { 10.0 } else { 16.0 }
+    // Reserve each subtree's full height before balancing the two sides.
+    for i in 1..branches.len() {
+        let j = branches.len()-i
+        let p = branches[j].parent
+        let b = g.nodes[j].box
+        if compact && g.nodes[j].shape != .Circle {
+            g.nodes[j].box.w = std.num.max(40.0,b.w-10.0)
+            g.nodes[j].box.h = std.num.max(32.0,b.h-8.0)
+        }
+        let h = std.num.max(branches[j].used-spacing,g.nodes[j].box.h)
+        branches[j].h = h
+        branches[p].used += h+spacing
+    }
+    let left: f32 = 0.0
+    let right: f32 = 0.0
+    for i in 2..branches.len() {
+        if branches[i].parent == 1 {
+            let first = left < right && !compact
+            branches[i].left = first
+            if first { left += branches[i].h+spacing } else { right += branches[i].h+spacing }
+        } else { branches[i].left = branches[branches[i].parent].left }
+    }
+    let root = g.nodes[1].box
+    let h = std.num.max(root.h,std.num.max(left,right)-spacing)
+    g.nodes[1].box = center(0.0,h*0.5,root.w,root.h)
+    let low = -root.w*0.5
+    let high = root.w*0.5
+    left = (h-left+spacing)*0.5
+    right = (h-right+spacing)*0.5
+    for i in 2..branches.len() {
+        let br = branches[i]
+        let parent_box = g.nodes[br.parent].box
+        let b = g.nodes[i].box
+        let top = if br.parent == 1 { if br.left { left } else { right } } else { branches[br.parent].next }
+        let y = top + br.h*0.5
+        let x = if br.left { parent_box.x-gap-b.w } else { parent_box.right()+gap }
+        g.nodes[i].box = ui.Rect.new(x,y-b.h*0.5,b.w,b.h)
+        branches[i].next = y-(br.used-spacing)*0.5
+        low = std.num.min(low,x)
+        high = std.num.max(high,x+b.w)
+        if br.parent != 1 { branches[br.parent].next += br.h+spacing }
+        else if br.left { left += br.h+spacing } else { right += br.h+spacing }
+    }
+    let d = Drawing { size: ui.Size { w: high-low, h } }
+    for i in 1..branches.len() {
+        let b = g.nodes[i].box.offset(-low,0.0)
+        if i > 1 {
+            let br = branches[i]
+            let a = g.nodes[br.parent].box.offset(-low,0.0)
+            let start = pt(if br.left { a.x } else { a.right() }, a.y+a.h*0.5)
+            let end = pt(if br.left { b.right() } else { b.x }, b.y+b.h*0.5)
+            let mid = start.mid(end)
+            d.bend(start,pt(mid.x,start.y),mid,.Series(br.color),1.5)
+            d.bend(mid,pt(mid.x,end.y),end,.Series(br.color),1.5)
+        }
+        d.node(g.nodes[i],b)
+    }
+    d
+}

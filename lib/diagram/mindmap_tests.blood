@@ -1,0 +1,14 @@
+namespace diagram
+
+test "a mindmap balances siblings and changes to a one-sided tree on the phone" {
+    provide { look.Metrics.Fixed } {
+        let text = "mindmap\n root((Garden))\n  Herbs\n   Sage\n   Mint\n  Trees\n   Pear"
+        let a = read(text,700.0)
+        let b = read(text,340.0)
+        assert a.error.is_empty() && b.error.is_empty()
+        assert word_box(a,"Trees").x < word_box(a,"Garden").x && word_box(a,"Herbs").x > word_box(a,"Garden").x
+        assert word_box(b,"Trees").x > word_box(b,"Garden").x && !b.wide
+        assert word_box(b,"Sage").bottom() < word_box(b,"Mint").y
+        assert !read("mindmap\nOne\nTwo",340.0).error.is_empty()
+    }
+}
