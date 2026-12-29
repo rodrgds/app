@@ -1,0 +1,109 @@
+namespace diagram
+
+priv struct Point { name: str, x: f32, y: f32, no: u64 }
+
+priv fn axis(s: str) -> (str,str) {
+    let ends = std.text.split_once(s,"-->") ?? return (unquote(s),"")
+    (unquote(ends.before),unquote(ends.after))
+}
+
+priv fn point(t: str, no: u64) -> Point fails { Bad } {
+    let pair = std.text.split_once(t,":") ?? fail bad(no,"Put the coordinates after a colon")
+    let rest = pair.after.trim()
+    let close = rest.find("]") ?? fail bad(no,"Enclose the coordinates in brackets")
+    if !rest.starts_with("[") { fail bad(no,"Use [x, y] for a point") }
+    let coords = std.text.split_once(rest[1..close].clone(),",") ?? fail bad(no,"Separate x and y with a comma")
+    let x = number(coords.before,no)?
+    let y = number(coords.after,no)?
+    if x < 0.0 || x > 1.0 || y < 0.0 || y > 1.0 { fail bad(no,"Use coordinates between 0 and 1") }
+    Point { name: label(pair.before), x, y, no }
+}
+
+priv fn available(box: ui.Rect, plot: ui.Rect, taken: Vec<ui.Rect>) -> bool {
+    if box.x < plot.x || box.right() > plot.right() || box.y < plot.y || box.bottom() > plot.bottom() { return false }
+    for b in taken {
+        if b.right()+2.0 > box.x && b.x < box.right()+2.0 && b.bottom()+2.0 > box.y && b.y < box.bottom()+2.0 { return false }
+    }
+    true
+}
+
+priv fn nearby(p: ui.canvas.Pt, size: ui.Size, plot: ui.Rect, taken: Vec<ui.Rect>) -> ui.Rect {
+    let x = size.w*0.5+9.0
+    let y = size.h*0.5+8.0
+    let w = plot.w*0.5
+    let h = plot.h*0.5
+    let local = ui.Rect.new(if p.x < plot.x+w { plot.x } else { plot.x+w },if p.y < plot.y+h { plot.y } else { plot.y+h },w,h)
+    for bounds in [local.inset(3.0),plot] {
+        for q in [pt(x,0.0),pt(-x,0.0),pt(0.0,-y),pt(0.0,y),pt(x,-y),pt(-x,-y),pt(x,y),pt(-x,y)] {
+            let box = center(p.x+q.x,p.y+q.y,size.w,size.h)
+            if available(box,bounds,taken) { return box }
+        }
+    }
+    ui.Rect.zero()
+}
+
+fn quadrants(src: Source, width: f32) -> Drawing needs { look.Metrics } fails { Bad } {
+    let names: Vec<str> = ["","","",""]
+    let points: Vec<Point> = []
+    let x_axis = ""
+    let y_axis = ""
+    for i in 1..src.lines.len() {
+        let row: view Line = src.lines[i]
+        let cmd = first(row.text)
+        let rest = row.text[cmd.len()..].trim()
+        match cmd {
+            "x-axis" => x_axis = move rest
+            "y-axis" => y_axis = move rest
+            "quadrant-1" => names[0] = label(rest)
+            "quadrant-2" => names[1] = label(rest)
+            "quadrant-3" => names[2] = label(rest)
+            "quadrant-4" => names[3] = label(rest)
+            _ => {
+                if points.len() >= 96 { fail bad(row.no,"Too many points") }
+                points.push(point(row.text,row.no)?)
+            }
+        }
+    }
+    let (xmin,xmax) = axis(x_axis)
+    let (ymin,ymax) = axis(y_axis)
+    let w = std.num.clamp(width-20.0,310.0,570.0)
+    let left = if y_axis.is_empty() { 6.0 } else { std.num.max(measure(ymin,12.0).w,measure(ymax,12.0).w)+12.0 }
+    let h = std.num.clamp(w*0.66,278.0,370.0)
+    let plot = ui.Rect.new(left,8.0,std.num.max(226.0,w-left-6.0),h)
+    let d = Drawing { size: ui.Size { w: plot.right()+6.0, h: h+(if x_axis.is_empty() { 16.0 } else { 41.0 }) } }
+    let taken: Vec<ui.Rect> = []
+    let coords: Vec<ui.canvas.Pt> = []
+    for p in points {
+        let q = pt(plot.x+p.x*plot.w, plot.bottom()-p.y*plot.h)
+        coords.push(q)
+        taken.push(center(q.x,q.y,10.0,10.0))
+        d.plate(center(q.x,q.y,11.0,11.0),.Series(0),.Back,1.4,5.5)
+    }
+    for i in 0..4 {
+        let x = if i == 0 || i == 3 { plot.x+plot.w*0.5 } else { plot.x }
+        let y = if i < 2 { plot.y } else { plot.y+h*0.5 }
+        let b = ui.Rect.new(x,y,plot.w*0.5,h*0.5)
+        d.plate(b,if i%2 == 0 { .Panel } else { .Back },.Edge,1.0,0.0,true)
+        if names[i].is_empty() { continue }
+        let text = wrap_lines(names[i],b.w-20.0,13.0)
+        let size = measure(text,13.0,ui.FACE_SEMIBOLD)
+        let title = center(x+b.w*0.5,y+9.0+size.h*0.5,size.w+3.0,size.h)
+        d.write(text,title,.Quiet,13.0,ui.FACE_SEMIBOLD)
+        taken.push(title)
+    }
+    d.write(ymax,ui.Rect.new(0.0,0.0,left-6.0,17.0),.Quiet,12.0,ui.FACE_REGULAR,.Right)
+    d.write(ymin,ui.Rect.new(0.0,plot.bottom()-9.0,left-6.0,17.0),.Quiet,12.0,ui.FACE_REGULAR,.Right)
+    let line = ui.Rect.new(left,plot.bottom()+9.0,plot.w,18.0)
+    d.write(xmin,line,.Quiet,12.0,ui.FACE_REGULAR,.Left)
+    d.write(xmax,line,.Quiet,12.0,ui.FACE_REGULAR,.Right)
+    for i in 0..points.len() {
+        let p: view Point = points[i]
+        let t = wrap_lines(p.name,100.0,12.5)
+        let size = measure(t,12.5)
+        let b = nearby(coords[i],size,plot,taken)
+        if b.w <= 0.0 { fail bad(p.no,"Make room for this label by moving a point") }
+        taken.push(b)
+        d.write(t,b,.Text,12.5)
+    }
+    d
+}

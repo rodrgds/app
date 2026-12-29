@@ -1,0 +1,11 @@
+namespace diagram
+
+test "quadrant values run from the bottom left to the top right" {
+    provide { look.Metrics.Fixed } {
+        let d = read("quadrantChart\nx-axis Low --> High\ny-axis Near --> Far\nA: [0.2,0.1]\nB: [0.7,0.8]\nC: [0.72,0.79]",340.0)
+        assert d.error.is_empty() && !d.wide
+        assert d.plates[0].box.y > d.plates[1].box.y && d.plates[0].box.x < d.plates[1].box.x
+        assert !intersects(word_box(d,"B"),word_box(d,"C"))
+        assert !read("quadrantChart\nBad: [2,0]",340.0).error.is_empty()
+    }
+}
