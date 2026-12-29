@@ -67,6 +67,7 @@ pub fn main() -> u8 {
                 if info.focused != s.focused {
                     s.focused = info.focused
                     if s.focused {
+                        s.restart_blink()
                         if !s.watching { s.refresh() }
                     } else {
                         let _ = s.save_all()

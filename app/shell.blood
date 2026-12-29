@@ -46,6 +46,14 @@ pub enum Msg {
     Peek
 }
 
+// Stop repainting a quiet editor after about ten seconds, with a solid caret.
+const BLINK_TICKS: u8 = 20
+
+fn State.restart_blink(mut s: State) {
+    s.blink_ticks = 0
+    if s.current() is .Some(i) { s.notes[i].e.blink = true }
+}
+
 pub fn shell(s: State, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
     let size = ui.Size { w: s.w, h: s.h }
     sh.window_with(ui.app.MAIN, "rgo-app", ui.app.WindowSpec {
@@ -55,7 +63,7 @@ pub fn shell(s: State, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
     // Closing the window asks too, so an unsaved note is never lost behind a closed window.
     sh.on_close(.Quit)
     sh.on_quit(.Quit)
-    if s.focused && s.current() is .Some(i) && s.notes[i].board is .None { sh.every("blink", std.time.millis(530), .Blink) }
+    if s.focused && s.blink_ticks < BLINK_TICKS && s.current() is .Some(i) && s.notes[i].board is .None { sh.every("blink", std.time.millis(530), .Blink) }
     sh.every("look", std.time.millis(20000), .Look)
 }
 
@@ -188,6 +196,7 @@ fn handle(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
             if s.page_width() != width { s.fit() }
         }
         .Edit(m) => {
+            s.restart_blink()
             let .Some(i) = s.current() else { return }
             // While suggestions are open, the keys that move through them don't reach the note.
             if m is .Key { key, mods } && find.suggestion_key(s.find, key, mods) is .Some(pick) {
@@ -280,7 +289,10 @@ fn handle(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
         .PickTab(i) => s.pick_tab(i)
         .CloseTab(i) => s.close_tab(i)
         .Autosave(n) => if n == s.edits { let _ = s.save_all(); s.fit() }
-        .Blink => if s.current() is .Some(i) { s.notes[i].e.blink = !s.notes[i].e.blink }
+        .Blink => if s.blink_ticks < BLINK_TICKS && s.current() is .Some(i) {
+            s.blink_ticks += 1
+            s.notes[i].e.blink = s.blink_ticks % 2 == 0
+        }
         .Look => {
             let now = std.time.local(std.sys.Clock.wall()) catch { _ => return }
             if now.date != s.side.calendar.today {

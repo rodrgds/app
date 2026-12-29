@@ -1,0 +1,20 @@
+namespace app
+
+test "an idle caret stays visible until typing starts it again" {
+    provide { std.sys.Host, ui.WindowHost, Chooser.Nothing } {
+        let t = std.r#test.TempDir.with_prefix("blink")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let s = fixture(t.path())?
+        s.show(.Note("notes/A.md"), false)
+        s.focused = true
+        let cmds = ui.Cmds.new<Msg>()
+        on(mut s, .Blink, mut cmds)
+        assert !s.notes[0].e.blink
+        for _ in 0..20 { on(mut s, .Blink, mut cmds) }
+        assert s.notes[0].e.blink
+        on(mut s, .Edit(.Text("a")), mut cmds)
+        assert s.notes[0].e.blink
+        on(mut s, .Blink, mut cmds)
+        assert !s.notes[0].e.blink
+    }
+}

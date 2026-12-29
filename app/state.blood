@@ -74,6 +74,7 @@ pub struct State {
     pub h: f32 = 820.0
     pub host: u64 = 0
     pub focused: bool = false
+    pub blink_ticks: u8 = 0
     pub notice: str = ""
     /// Counts edits, so only the last pending autosave runs.
     pub edits: u64 = 0
@@ -354,7 +355,8 @@ fn State.arrive(mut s: State) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost }
     }
     for i in 0..s.notes.len() { s.notes[i].e.focused = false }
     s.land()
-    if s.current() is .Some(i) && (!s.phone() || s.hand.write) { s.notes[i].e.focused = true; s.notes[i].e.blink = true }
+    if s.current() is .Some(i) && (!s.phone() || s.hand.write) { s.notes[i].e.focused = true }
+    s.restart_blink()
     s.prune()
     s.load_place()
     s.fit()
