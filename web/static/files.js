@@ -1,5 +1,27 @@
 const notice = document.querySelector("output");
-const journal = "rgo-outbox-v1";
+// Own one durable journal for this tab. Reclaim a closed tab's unsent
+// changes on startup without racing another editor using the same origin.
+async function journalKey() {
+  const base="rgo-outbox-v1";
+  if (!navigator.locks) return base;
+  const keys=Object.keys(localStorage).filter(k=>k.startsWith(base) && localStorage.getItem(k)!=="[]");
+  const previous=sessionStorage.getItem("outbox");
+  if (previous && keys.includes(previous)) keys.unshift(previous);
+  for (const key of new Set([...keys,base,base+"-"+crypto.randomUUID()])) {
+    const acquired=await new Promise((resolve,reject)=>{
+      navigator.locks.request(key,{ifAvailable:true},lock=>{
+        resolve(!!lock);
+        if (lock) return new Promise(release=>addEventListener("pagehide",release,{once:true}));
+      }).catch(reject);
+    });
+    if (acquired) {
+      sessionStorage.setItem("outbox",key);
+      addEventListener("pageshow",e=>{ if (e.persisted) location.reload(); });
+      return key;
+    }
+  }
+  throw Error("No local journal");
+}
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 export const post = (route, body = "") => fetch("/api/" + route, {
   method: "POST", headers: {"X-Rgo":"1"}, body, signal: AbortSignal.timeout(30000)
@@ -12,6 +34,13 @@ export const picture = async path => {
   if (!response.ok) throw Error("Picture unavailable");
   return response.blob();
 };
+
+async function uploaded(op) {
+  const r=await post("file",JSON.stringify(change("picture",op.path)));
+  if (!r.ok) return false;
+  const data=new Uint8Array(await r.arrayBuffer()), binary=atob(op.text);
+  return data.length===binary.length && data.every((v,i)=>v===binary.charCodeAt(i));
+}
 
 function database() {
   return new Promise((resolve, reject) => {
@@ -49,13 +78,14 @@ function replay(rows, queue) {
 
 export async function files() {
   const cache = await database();
+  const journal = await journalKey();
   const queue = JSON.parse(localStorage.getItem(journal) || "[]");
   for (const op of queue) if (op.op === "upload") uploads.set(op.path,op.text);
   let snapshot = await cache();
   if (!snapshot) { snapshot = await bundle(); await cache(snapshot); }
   let view = replay(snapshot.rows, queue);
   const changes = Array.from(view.values()).reverse();
-  let active, emit, pending, flushing, retry, conflict, failed = false;
+  let active, emit, pending, flushing, retry, conflict, failed = false, revision=0;
   function status() {
     notice.textContent = failed ? "Storage full. Keep this window open." :
       conflict ? "Another copy changed. Open the note to resolve." :
@@ -63,7 +93,12 @@ export async function files() {
       queue.length ? "Saving…" : "";
   }
   function persist() {
-    try { localStorage.setItem(journal, JSON.stringify(queue)); failed = false; }
+    try {
+      revision++;
+      if (queue.length || journal==="rgo-outbox-v1") localStorage.setItem(journal, JSON.stringify(queue));
+      else localStorage.removeItem(journal);
+      failed = false;
+    }
     catch { failed = true; }
     status();
     return !failed;
@@ -88,9 +123,13 @@ export async function files() {
         const reply = await response.text();
         if (!reply.includes("data:")) throw Error();
         if (!reply.includes("data: []") && !reply.includes("data:[]")) {
-          const next = await bundle();
-          if (!queue.length && !flushing) { await cache(next); refresh(next); }
-          else await sleep(600);
+          if (queue.length || flushing) { await sleep(1000); continue; }
+          const generation=revision;
+          const next=await bundle();
+          if (revision===generation) {
+            await cache(next);
+            if (revision===generation) refresh(next);
+          }
         }
         retry = false; delay = 500; status();
         if (queue.length) flush();
@@ -110,6 +149,12 @@ export async function files() {
           const next = await bundle(), remote = next.rows.find(row => row.path === op.path);
           if ((op.op === "create" || op.op === "write") && remote?.text === op.text) {
             version = remote.version; // A lost acknowledgement after a successful save.
+          } else if (op.op==="rename" && !remote && next.rows.some(r=>r.path===op.to && r.version===op.version)) {
+            version=op.version;
+          } else if (op.op==="trash" && !remote) {
+            version="";
+          } else if (op.op==="upload" && remote && await uploaded(op)) {
+            version=remote.version;
           } else {
             conflict = {op, remote};
             changes.push(remote || {path:op.path, removed:true});
@@ -155,9 +200,15 @@ export async function files() {
     else op = change(code === 1 ? "write" : "create",path,data);
     op.version = previous?.version || "";
     const tail = queue.at(-1);
-    if (op.op === "write" && tail && tail !== queue[0] && tail.path === path && tail.op === "write") tail.text = data;
+    const combine=op.op==="write" && tail && tail!==queue[0] && tail.path===path && tail.op==="write";
+    const original=tail?.text;
+    if (combine) tail.text=data;
     else queue.push(op);
-    if (!persist()) return false;
+    if (!persist()) {
+      if (combine) tail.text=original;
+      else queue.pop();
+      return false;
+    }
     if (code === 3) {
       if (op.to && previous) view.set(op.to,{...previous,path:op.to});
       view.delete(path);
@@ -170,7 +221,7 @@ export async function files() {
   }
   return {
     next() { active = changes.pop(); return !active ? 0 : active.removed ? 2 : 1; },
-    field: n => n ? active?.text : active?.path,
+    field: n => n===10 ? conflict?.op.path || "" : n ? active?.text : active?.path,
     info: (path, n) => BigInt(n === 2 ? Number(path === conflict?.op.path) : view.get(path)?.[n ? "size" : "time"] ?? 0),
     media(id) {
       const media = JSON.parse(view.get("site/assets/media.json")?.text || "{}");

@@ -48,7 +48,10 @@ async function api() {
   const write=await change("write","notes/Other.md","Second",version);
   assert.equal(write.status,200);
   const next=await write.text();
-  for (const op of ["write","trash","rename"]) assert.equal((await change(op,"notes/Other.md","No",version,"notes/New.md".repeat(Number(op==="rename")))).status,409);
+  for (const op of ["write","trash","rename"]) {
+    const target=op==="rename"?"notes/New.md":"";
+    assert.equal((await change(op,"notes/Other.md","No",version,target)).status,409);
+  }
   assert.equal((await change("rename","notes/Other.md","",next,"notes/New.md")).status,200);
   assert.equal(fs.readFileSync(path.join(vault,"notes/New.md"),"utf8"),"Second");
   assert.equal((await change("trash","notes/New.md","",next)).status,204);
@@ -102,6 +105,29 @@ async function browser(br) {
   await until(()=>contents().includes("Local"));
   assert.deepEqual(errors,[]);
   console.log("Stale save raised the app conflict bar and Keep mine saved the local edit");
+  await page.mouse.click(332,145);
+  await page.evaluate(async()=>{
+    const file=new File([await (await fetch("/icon-192.png")).blob()],"photo.png",{type:"image/png"});
+    const transfer=new DataTransfer();
+    transfer.items.add(file);
+    window.dispatchEvent(new ClipboardEvent("paste",{clipboardData:transfer}));
+  });
+  await until(()=>contents().includes("![[photo.png]]"));
+  assert.deepEqual(fs.readFileSync(path.join(vault,"attachments/photo.png")),fs.readFileSync("build/web/static/icon-192.png"));
+  console.log("Clipboard picture and link saved");
+  await until(()=>page.evaluate(()=>localStorage.getItem("rgo-outbox-v1")==="[]"));
+  const other=await ctx.newPage();
+  await other.goto(origin+"/#notes%2FTest.md");
+  await other.waitForSelector("body[data-ready]");
+  await ctx.setOffline(true);
+  for (const [tab,value] of [[page,"Alpha"],[other,"Beta"]]) {
+    await tab.mouse.click(332,145);
+    await tab.keyboard.type(value);
+  }
+  const journals=await page.evaluate(()=>Object.keys(localStorage).filter(k=>k.startsWith("rgo-outbox-v1")).map(k=>localStorage.getItem(k)));
+  assert.equal(journals.length,2);
+  assert.ok(journals.some(q=>q.includes("Alpha")) && journals.some(q=>q.includes("Beta")));
+  console.log("Two offline tabs retained separate edits");
   await ctx.close();
 }
 

@@ -80,6 +80,11 @@ fn redraw(mut s: Browser, kind: u32, a: i32, b: i32)
         s.model.fit()
     }
     if kind == 101 {
+        // Keep the queued copy open before replacing the disk version in MemFs.
+        let blocked = value(10)
+        if blocked != "" && vault.lookup(s.model.index, blocked) is .Some && s.model.find_note(blocked) is .None {
+            s.model.show(.Note(blocked.clone()), true)
+        }
         let paths = receive() catch { _ => { s.model.notice = "Couldn’t load the changed files"; return } }
         for path in paths {
             if PageHost.info(path, 2) != 0 {
