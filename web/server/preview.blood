@@ -22,7 +22,7 @@ fn preview(req: http.Request, endpoint: str, pages: std.sync.Shared<std.sync.Mut
     std.sync.Shared.with_mutex(pages, { mut list =>
         list.retain { page => page.expires > now }
         if list.len() >= 4 { let _ = try list.remove(0) }
-        list.push(Frame { token: token.clone(), expires: now + 30000000000, html: site.preview_page(html) })
+        list.push(Frame { token: token.clone(), expires: now + 30000000000, html: site.preview_page(html, site.preview_path(body)) })
     })
     let path = reply.header("X-Rgo-Preview-Path") ?? ""
     http.Response.text(reply.status, "/frame/$token").with_header("X-Rgo-Preview-Path", path)

@@ -14,13 +14,17 @@ pub fn preview_request(path: str, text: str, media: str) -> str {
 
 /// Keeps the scroll position between renders. The public site doesn't have new pictures yet, so
 /// the page asks for them by number and gets them through `rgoPicture`. It asks in its title, which
-/// a web view can read, and by message, which a page around it gets.
-const SCRIPT: str = r#"<script>(function(){
+/// a web view can read, and by message, which a page around it gets. Nothing moves: the page is new
+/// after every pause in typing, and would play its entrance each time.
+const SCRIPT: str = r#"<style>*,*::before,*::after{animation-duration:0s!important;animation-delay:0s!important;transition:none!important}</style><script>(function(){
+var mm=matchMedia.bind(window),run=Element.prototype.animate;
+window.matchMedia=function(q){var no=function(){};return /reduced-motion:\s*reduce/.test(q)?{matches:true,media:q,addEventListener:no,removeEventListener:no}:mm(q)};
+Element.prototype.animate=function(){var a=run.apply(this,arguments);try{a.finish()}catch(e){}return a};
 var K="rgo-preview-y",want={},ids=[],up=parent!==window?parent:null;
 function tell(m){if(up)up.postMessage(m,"*")}
 function y(){try{return +sessionStorage.getItem(K)||0}catch(e){return 0}}
 function back(){if(y())scrollTo(0,y())}
-addEventListener("DOMContentLoaded",back);
+addEventListener("DOMContentLoaded",function(){var m=window.rgoAbout&&document.querySelector("main .read-more");if(m)m.click();back()});
 addEventListener("load",function(){back();addEventListener("scroll",function(){try{sessionStorage.setItem(K,scrollY)}catch(e){}tell({rgo:"y",y:scrollY})},{passive:true})});
 addEventListener("error",function(e){
 var t=e.target,m=t&&(t.currentSrc||t.src||"").match(/\/media\/(\d+)/);
@@ -35,13 +39,17 @@ if(p&&p.tagName==="PICTURE")p.querySelectorAll("source").forEach(function(s){s.r
 t.removeAttribute("srcset");t.src=url})};
 })()</script>"#
 
+/// The path in a request made by `preview_request`.
+pub fn preview_path(request: str) -> str { (std.json.decode<PreviewDraft>(request) catch { _ => return "" }).path }
+
 /// The rendered page with the script in its head. Pictures and styles load from the site itself.
-pub fn preview_page(html: str) -> str {
+/// The long bio is folded into the home page, so its own preview opens it.
+pub fn preview_page(html: str, path: str) -> str {
     let low = std.text.lower(html)
     let head = low.find("<head") ?? html.len()
     let at = std.text.find_byte_in(html, head, html.len(), '>') + 1
     if at > html.len() { at = 0 }
-    "${html[..at]}<base href=\"$SITE_URL/\">$SCRIPT${html[at..]}"
+    "${html[..at]}<base href=\"$SITE_URL/\">${if path == "site/pages/about.md" { "<script>rgoAbout=1</script>" } else { "" }}$SCRIPT${html[at..]}"
 }
 
 /// The pictures a page's title asks for.
