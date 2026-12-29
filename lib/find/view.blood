@@ -6,6 +6,9 @@ priv fn ink(color: ui.Color, size: f32, face: u8 = ui.FACE_REGULAR) -> ui.Style 
     ui.Style { color: .Some(color), font: ui.Font.sized(size, face), text_trim: .Cap }
 }
 
+/// Room for the last letter that fits and the ellipsis after it.
+priv const ELIDED: f32 = 22.0
+
 /// Keep complete runs at their intrinsic width. The final run alone may
 /// elide, otherwise the layout engine shortens each run independently.
 priv fn marked(mut v: ui.View<Msg>, key: str, text: str, marks: [Span], color: ui.Color,
@@ -19,13 +22,13 @@ priv fn marked(mut v: ui.View<Msg>, key: str, text: str, marks: [Span], color: u
         for span in marks {
             if at < span.start {
                 let w = v.measure_text(text[at..span.start], ui.Font.sized(size, ui.FACE_REGULAR))
-                if w > room - 12.0 { break }
+                if w > room - ELIDED { break }
                 v.label_styled(text[at..span.start], normal)
                 room -= w
                 at = span.start
             }
             let w = v.measure_text(text[span.start..span.end], ui.Font.sized(size, ui.FACE_SEMIBOLD))
-            if w > room || (span.end < text.len() && w > room - 12.0) {
+            if w > room || (span.end < text.len() && w > room - ELIDED) {
                 v.text_box("tail", text[at..], .Fill, .Hug, accent)
                 return
             }
@@ -38,7 +41,7 @@ priv fn marked(mut v: ui.View<Msg>, key: str, text: str, marks: [Span], color: u
 }
 
 /// A note's icon says which part of the vault it is in.
-priv fn icon_of(path: str) -> str {
+pub fn icon_of(path: str) -> str {
     if path.ends_with(".canvas") { return "layout-grid" }
     let top = path[..path.find("/") ?? 0]
     match top {
@@ -47,7 +50,15 @@ priv fn icon_of(path: str) -> str {
         "tasks" => "list-checks"
         "inbox" => "inbox"
         "notes" => "notebook-text"
-        "site" => "globe"
+        "site" => {
+            let rest = path[5..]
+            if rest.starts_with("posts/") { "pen-line" }
+            else if rest.starts_with("cv") { "briefcase" }
+            else if rest.starts_with("uses/") { "laptop" }
+            else if rest.starts_with("faves/") { "heart" }
+            else if rest.starts_with("socials/") { "at-sign" }
+            else { "globe" }
+        }
         _ => "file-text"
     }
 }

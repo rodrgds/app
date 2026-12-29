@@ -14,7 +14,9 @@ fn State.read_slice(mut s: State) -> bool needs { std.sys.Fs, std.sys.Clock } {
 }
 
 fn open(root: str) -> State needs { std.sys.Fs, std.sys.Clock } fails { vault.Error, std.sys.IoError } {
-    let index = vault.list(root, grid.properties())?
+    let keep = grid.properties()
+    for key in find.properties() { keep.push(key.clone()) }
+    let index = vault.list(root, move keep)?
     let today = std.time.local(std.sys.Clock.wall())?.date
     let bar = side.new(places(), today)
     bar.calendar.days = daily_days(index)

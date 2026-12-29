@@ -138,3 +138,19 @@ test "a root note also matches its complete path" {
     assert s.rows.len() == 1
     assert s.rows[0].path == "Alpha.md"
 }
+
+test "a website entry goes by its name on the site, and its file name still finds it" {
+    let s = new()
+    let index = sample()
+    let e = entry("movies-now-you-see-me", "site/faves", 1)
+    e.props.push(vault.Prop { name: "title", value: .Text("Now You See Me") })
+    index.entries.push(move e)
+    quick(mut s, index, ["site/faves/movies-now-you-see-me.md"])
+    assert s.rows[0].title == "Now You See Me"
+    s.field.set("you see")
+    refresh(mut s, index)
+    assert s.rows[0].title == "Now You See Me" && s.rows[0].marks.len() > 0
+    s.field.set("movies-now")
+    refresh(mut s, index)
+    assert s.rows[0].title == "movies-now-you-see-me"
+}

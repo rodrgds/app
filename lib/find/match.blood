@@ -103,13 +103,34 @@ priv fn order(a: Row, b: Row) -> Ordering {
     a.path.cmp(b.path)
 }
 
+/// The frontmatter fields the index has to keep for `shown_name`.
+pub fn properties() -> Vec<str> { ["title", "name", "label"] }
+
+/// What a note is called in a list. Website entries have a slug for a file name, so theirs is the
+/// name they carry on the site.
+priv fn shown_name(e: vault.Entry) -> str {
+    if e.path.starts_with("site/") {
+        for p in e.props {
+            if !(p.name == "title" || p.name == "name" || p.name == "label") { continue }
+            if p.value is .Text(name) && !name.trim().is_empty() { return name.clone() }
+        }
+    }
+    e.name.clone()
+}
+
 priv fn note(mut m: fuzzy.Matcher, query: str, e: vault.Entry, recent: u64) -> Option<Row> {
-    let row = Row { path: e.path.clone(), title: e.name.clone(), detail: e.folder.clone(), modified: e.mtime_ms, recent }
+    let shown = shown_name(e)
+    let row = Row { path: e.path.clone(), title: shown.clone(), detail: e.folder.clone(), modified: e.mtime_ms, recent }
     if query.is_empty() { return .Some(move row) }
     row.score = std.i64.MIN
-    if fuzzy_hit(mut m, query, e.name) is .Some(hit) {
+    if fuzzy_hit(mut m, query, shown) is .Some(hit) {
         row.score = hit.score + 8
         row.marks = hit.marks.clone()
+    }
+    if shown != e.name && fuzzy_hit(mut m, query, e.name) is .Some(hit) && hit.score > row.score {
+        row.score = hit.score
+        row.marks = hit.marks.clone()
+        row.title = e.name.clone()
     }
     for alias in e.aliases {
         if fuzzy_hit(mut m, query, alias) is .Some(hit) && hit.score > row.score {
