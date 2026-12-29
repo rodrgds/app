@@ -62,6 +62,8 @@ The Blood checkout for reading source, READMEs and tests is `~/.cache/rgo-app/bl
 - Preserve unknown frontmatter, metadata fields, line endings and formatting byte for byte.
 - Never open `~/2ndbrain` from a test or tool. Use `~/.cache/rgo-app/fixture-vault`, which is
   read-only and private: copy it to a temp folder to write, and never commit its contents.
+- The repository is public. Pictures and examples in it come from `tools/demo FOLDER`, an invented vault.
+  Never publish a picture of real notes.
 - Test behavior that matters, in sibling `*_tests.blood` files. A test in `foo_tests.blood`
   shares namespace `foo`, so its name must not match a function in `foo`.
 - Commits are `type(scope): subject`, with no attribution trailers.
