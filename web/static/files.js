@@ -27,11 +27,59 @@ export const post = (route, body = "", signal = AbortSignal.timeout(30000)) => f
 });
 const change = (op, path, text = "", version = "", to = "") => ({op, path, version, text, to});
 const uploads = new Map();
+// Cache only viewed pictures. Keep the LRU in the same Cache Storage bucket,
+// updating its small index on a hit instead of copying multi-megabyte blobs.
+const photoCache="rgo-pictures-v1";
+const photoLimit=60*1024*1024;
+const photoIndex="/_pictures/index";
+let currentFiles;
+async function cachedPicture(key, blob) {
+  if (!navigator.locks || !globalThis.caches) return;
+  return navigator.locks.request(photoCache,async()=>{
+    const cache=await caches.open(photoCache);
+    const saved=await cache.match(photoIndex);
+    const entries=new Map(saved ? await saved.json() : []);
+    const insert=!!blob;
+    if (!insert) {
+      if (!entries.has(key)) return;
+      const response=await cache.match(key);
+      if (!response) return;
+      blob=await response.blob();
+    }
+    entries.delete(key);
+    let used=blob.size;
+    for (const size of entries.values()) used+=size;
+    for (const [old,size] of entries) {
+      if (used<=photoLimit) break;
+      await cache.delete(old);
+      entries.delete(old);
+      used-=size;
+    }
+    entries.set(key,blob.size);
+    // Write the index first. An interrupted insert can leave a cache miss
+    // but no unaccounted image. Cache failure must never block a download.
+    try {
+      await cache.put(photoIndex,Response.json([...entries]));
+      if (insert) await cache.put(key,new Response(blob));
+    } catch { /* An offline hit still works if the cache is full. */ }
+    return blob;
+  });
+}
 export const picture = async path => {
   if (uploads.has(path)) return new Blob([Uint8Array.from(atob(uploads.get(path)), c=>c.charCodeAt(0))]);
+  const stamp=currentFiles?.get(path)?.stamp;
+  const key="/_pictures/"+encodeURIComponent(path)+"?stamp="+encodeURIComponent(stamp);
+  if (stamp) {
+    const hit=await cachedPicture(key).catch(()=>null);
+    if (hit) return hit;
+  }
   const response = await post("file", JSON.stringify(change("picture", path)));
   if (!response.ok) throw Error("Picture unavailable");
-  return response.blob();
+  const blob=await response.blob();
+  if (stamp && stamp===currentFiles.get(path)?.stamp && blob.size<=photoLimit) {
+    await cachedPicture(key,blob).catch(()=>{});
+  }
+  return blob;
 };
 
 async function uploaded(op) {
@@ -152,6 +200,7 @@ export async function files() {
   }
   let cursor=snapshot.cursor;
   const view=replay(snapshot.rows,queue);
+  currentFiles=view;
   snapshot=null;
   const changes = Array.from(view.values()).reverse();
   let active, emit, pending, flushing, retry, conflict, refused, failed = false, revision=0;

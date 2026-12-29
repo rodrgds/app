@@ -128,6 +128,11 @@ async function browser(br) {
   await rendered("External");
   console.log("Browser edit saved and external edit rendered");
   await page.waitForFunction(()=>navigator.serviceWorker.controller!==null,null,{timeout:7000});
+  const photo=()=>page.evaluate(async()=> {
+    const {picture}=await import("/files.js");
+    return (await picture("notes/Picture.png")).text();
+  });
+  assert.equal(await photo(),"First picture");
   await ctx.setOffline(true);
   await page.mouse.click(332,145);
   await page.keyboard.type("Offline");
@@ -135,7 +140,11 @@ async function browser(br) {
   assert.equal(contents(),"External edit\n");
   await page.reload();
   await rendered("Offline");
+  assert.equal(await photo(),"First picture");
+  fs.writeFileSync(path.join(vault,"notes/Picture.png"),"Next picture");
   await ctx.setOffline(false);
+  await until(async()=>await photo()==="Next picture");
+  console.log("Viewed pictures survived offline reload and changed stamps expired");
   await until(()=>contents().includes("Offline"));
   await until(()=>page.evaluate(()=>localStorage.getItem("rgo-outbox-v1")==="[]"));
   console.log("Offline reload and reconnect passed");
@@ -355,6 +364,7 @@ async function sync(br) {
 async function run() {
   fs.mkdirSync(path.dirname(file),{recursive:true});
   fs.writeFileSync(file,"Example note\n");
+  fs.writeFileSync(path.join(vault,"notes/Picture.png"),"First picture");
   fs.mkdirSync(path.join(vault,".obsidian"));
   fs.writeFileSync(path.join(vault,".obsidian/private.md"),"private");
   fs.symlinkSync(dir,path.join(vault,"escape"));
