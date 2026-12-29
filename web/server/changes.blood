@@ -1,0 +1,85 @@
+namespace server
+
+// The cursor hashes a sorted listing. Retain a short trail of path changes,
+// never note bodies. A client older than the trail requests a fresh bundle.
+const MAX_DELTA: u64 = 64
+struct Batch { from: str, paths: Vec<str> }
+struct History {
+    latest: str = ""
+    stamps: Map<str, str>
+    trail: Vec<Batch> = []
+}
+
+fn snapshot(index: vault.Index) -> Map<str, str> {
+    let out: Map<str, str> = Map.new()
+    for e in index.entries {
+        if allowed(e.path) && (note(e.ext) || picture(e.ext)) { out.insert(e.path.clone(), file_stamp(e)) }
+    }
+    out
+}
+
+fn difference(old: Map<str, str>, current: Map<str, str>) -> Vec<str> {
+    let paths: Vec<str> = []
+    for path in old.keys_view() {
+        if !current.contains(path) { paths.push(path.clone()) }
+        if paths.len() > MAX_DELTA { return [""] }
+    }
+    for path in current.keys_view() {
+        if current.lookup(path) != old.lookup(path) { paths.push(path.clone()) }
+        if paths.len() > MAX_DELTA { return [""] }
+    }
+    paths
+}
+
+fn History.record(mut h: History, index: vault.Index) {
+    let stamp = cursor(index)
+    if stamp == h.latest { return }
+    let current = snapshot(index)
+    if h.latest != "" {
+        if h.trail.len() == 32 { let _ = try h.trail.remove(0) }
+        let paths = difference(h.stamps, current)
+        if paths.contains("") { h.trail.clear() }
+        else { h.trail.push(Batch { from: h.latest.clone(), paths: move paths }) }
+    }
+    h.latest = move stamp
+    h.stamps = move current
+}
+
+fn History.since(h: History, stamp: str) -> Vec<str> {
+    if stamp == h.latest { return [] }
+    let .Some(start) = (h.trail.find_index { b => b.from == stamp }) else { return [""] }
+    let paths: Vec<str> = []
+    for i in start..h.trail.len() {
+        for p in h.trail[i].paths {
+            if !paths.contains(p) { paths.push(p.clone()) }
+            if paths.len() > MAX_DELTA { return [""] }
+        }
+    }
+    paths
+}
+
+// Capture both sides of a save. Only acknowledge a cursor advance that the
+// client can reproduce from its own operation. A concurrent writer may have
+// changed another path or immediately replaced the same one.
+fn save(root: str, c: Change, mut h: History) -> http.Response needs { std.sys.Fs } fails { vault.Error } {
+    if c.op == "picture" { return apply(root, c)? }
+    h.record(vault.list(root)?)
+    let before = h.latest.clone()
+    let reply = apply(root, c)?
+    if reply.status >= 300 { return move reply }
+    let index = vault.list(root) catch { _ => return move reply }
+    h.record(index)
+    let path = if c.op == "rename" { c.to.clone() } else { c.path.clone() }
+    for p in h.since(before) { if p != c.path && p != path { return move reply } }
+    if c.op == "trash" || c.op == "rename" {
+        if vault.lookup(index, c.path) is .Some { return move reply }
+    }
+    if c.op != "trash" {
+        let .Some(e) = vault.lookup(index, path) else { return move reply }
+        let .Text(ver) = reply.body else { return move reply }
+        let bytes = vault.read_bytes(root, path, MAX_NOTE) catch { _ => return move reply }
+        if std.enc.hex_32(std.hash.blake3(bytes.view_of())) != ver { return move reply }
+        reply = reply.with_header("X-Stamp", file_stamp(e)).with_header("X-Time", "${e.mtime_ms}").with_header("X-Size", "${e.size}")
+    }
+    reply.with_header("X-Prev-Cursor", before).with_header("X-Cursor", h.latest)
+}

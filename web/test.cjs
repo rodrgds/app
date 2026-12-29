@@ -44,17 +44,36 @@ async function api() {
   const first=await change("create","notes/Other.md","First");
   assert.equal(first.status,200);
   const version=await first.text();
+  assert.equal(first.headers.get("X-Prev-Cursor"),response.headers.get("X-Cursor"));
+  const created=first.headers.get("X-Cursor");
+  assert.ok(created && created!==response.headers.get("X-Cursor"));
+  const subset=paths=>post("files",JSON.stringify(paths));
+  const one=await subset(["notes/Other.md"]);
+  assert.equal(one.headers.get("X-Cursor"),created);
+  assert.deepEqual((await one.json()).map(r=>[r.path,r.text,r.version]),[["notes/Other.md","First",version]]);
+  for (const bad of [["../out.md"],[".obsidian/private.md"],["notes/Test.md","/out.md"],Array(65).fill("a.md")]) {
+    assert.equal((await subset(bad)).ok,false);
+  }
   assert.equal((await change("create","notes/Other.md","No")).status,409);
   const write=await change("write","notes/Other.md","Second",version);
   assert.equal(write.status,200);
   const next=await write.text();
+  assert.equal(write.headers.get("X-Prev-Cursor"),created);
   for (const op of ["write","trash","rename"]) {
     const target=op==="rename"?"notes/New.md":"";
     assert.equal((await change(op,"notes/Other.md","No",version,target)).status,409);
   }
-  assert.equal((await change("rename","notes/Other.md","",next,"notes/New.md")).status,200);
+  const renamed=await change("rename","notes/Other.md","",next,"notes/New.md");
+  assert.equal(renamed.status,200);
+  assert.equal(renamed.headers.get("X-Prev-Cursor"),write.headers.get("X-Cursor"));
+  const delta=await (await post("changes",write.headers.get("X-Cursor"))).text();
+  assert.ok(delta.includes(renamed.headers.get("X-Cursor")));
+  assert.deepEqual(JSON.parse(delta.match(/^data: *(.*)$/m)[1]).sort(),["notes/New.md","notes/Other.md"]);
   assert.equal(fs.readFileSync(path.join(vault,"notes/New.md"),"utf8"),"Second");
-  assert.equal((await change("trash","notes/New.md","",next)).status,204);
+  const trashed=await change("trash","notes/New.md","",next);
+  assert.equal(trashed.status,204);
+  assert.equal(trashed.headers.get("X-Prev-Cursor"),renamed.headers.get("X-Cursor"));
+  assert.deepEqual(await (await subset(["notes/New.md"])).json(),[]);
   assert.equal(fs.existsSync(path.join(vault,"notes/New.md")),false);
   assert.ok(fs.readdirSync(path.join(vault,".trash")).length);
   console.log("Host, Origin, header, hidden files, traversal, symlinks, versions, create, rename and trash passed");
@@ -164,7 +183,7 @@ async function run() {
   fs.writeFileSync(path.join(vault,".obsidian/private.md"),"private");
   fs.symlinkSync(dir,path.join(vault,"escape"));
   const log=fs.openSync(path.join(dir,"server.log"),"w");
-  const server=spawn("timeout",["120","build/web/server"],{env:{...process.env,RGO_VAULT:vault,RGO_ORIGIN:origin,RGO_PORT:String(port),RGO_BIND:"127.0.0.1",RGO_STATIC:"build/web/static",RGO_PREVIEW:""},detached:true,stdio:["ignore",log,log]});
+  const server=spawn("timeout",["120","build/web/server"],{env:{...process.env,RGO_VAULT:vault,RGO_ORIGIN:origin,RGO_PORT:String(port),RGO_BIND:"127.0.0.1",RGO_STATIC:process.env.RGO_TEST_STATIC || "build/web/static",RGO_PREVIEW:""},detached:true,stdio:["ignore",log,log]});
   fs.closeSync(log);
   let br;
   try {
