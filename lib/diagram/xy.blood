@@ -1,0 +1,175 @@
+namespace diagram
+
+priv struct Series { bars: bool, values: Vec<f32> = [] }
+priv struct Axis { label: str = "", low: f32 = 0.0, high: f32 = 0.0, fixed: bool = false }
+priv struct Plot {
+    x: Axis = Axis {}, y: Axis = Axis {}
+    names: Vec<str> = [], series: Vec<Series> = [], bars: u64 = 0
+}
+
+priv fn values(s: str, no: u64) -> Vec<str> fails { Bad } {
+    if !s.starts_with("[") || !s.ends_with("]") { fail bad(no,"Enclose the data in brackets") }
+    let parts: Vec<str> = []
+    let quote = false
+    let from: u64 = 1
+    for i in 1..s.len() {
+        let c = s.byte(i)
+        if c == '"' { quote = !quote }
+        if (c == ',' && !quote) || i == s.len()-1 {
+            let item = unquote(s[from..i])
+            if item.is_empty() || item.len() > 80 { fail bad(no,"Use short, nonempty data labels") }
+            parts.push(move item)
+            from = i+1
+        }
+    }
+    if quote || parts.is_empty() || parts.len() > 128 { fail bad(no,"Use between 1 and 128 values") }
+    parts
+}
+
+priv fn Axis.parse(mut a: Axis, value: str, no: u64) fails { Bad } {
+    let v = value.trim()
+    if v.starts_with("\"") {
+        let end = std.text.find_byte_in(v,1,v.len(),'"')
+        if end == v.len() { fail bad(no,"Close the axis title with a quote") }
+        a.label = v[1..end].clone()
+        v = v[end+1..].trim()
+    }
+    if v.is_empty() { return }
+    let range = std.text.split_once(v,"-->") ?? fail bad(no,"Use minimum --> maximum for the axis")
+    a.low = number(range.before,no)?
+    a.high = number(range.after,no)?
+    if a.high-a.low < 0.0001 { fail bad(no,"Choose an increasing axis range") }
+    a.fixed = true
+}
+
+priv fn tick_name(x: f32) -> str {
+    if x == std.f32.round(x) { return "${x.to_i64()}" }
+    "${std.f32.round(x*1000.0)/1000.0}"
+}
+
+priv fn parse_plot(src: Source) -> Plot fails { Bad } {
+    let p = Plot {}
+    let n: u64 = 0
+    let low: f32 = 0.0
+    let high: f32 = 0.0
+    for i in 1..src.lines.len() {
+        let row: view Line = src.lines[i]
+        let no = row.no
+        let cmd = first(row.text)
+        let rest = row.text[cmd.len()..].trim()
+        match cmd {
+            "x-axis" => {
+                let start = rest.find("[") ?? rest.len()
+                p.x.parse(rest[..start].trim(),no)?
+                if start < rest.len() { p.names = values(rest[start..].clone(),no)? }
+            }
+            "y-axis" => p.y.parse(rest,no)?
+            "line" | "bar" => {
+                if p.series.len() >= 12 { fail bad(no,"Too many data series") }
+                let s = Series { bars: cmd == "bar" }
+                if s.bars { p.bars += 1 }
+                let start = rest.find("[") ?? fail bad(no,"Add the values in brackets")
+                let items = values(rest[start..].clone(),no)?
+                if n != 0 && items.len() != n { fail bad(no,"Give every series the same number of points") }
+                n = items.len()
+                for item in items {
+                    let v = number(item,no)?
+                    low = std.num.min(low,v)
+                    high = std.num.max(high,v)
+                    s.values.push(v)
+                }
+                p.series.push(move s)
+            }
+            _ => fail bad(no,"Expected an axis, bar or line")
+        }
+    }
+    if n == 0 { fail bad(src.lines[0].no,"Add a bar or line series") }
+    if !p.y.fixed {
+        p.y.low = low
+        p.y.high = if high == low { 1.0 } else { high }
+    }
+    if p.names.is_empty() {
+        for i in 0..n {
+            if p.x.fixed { p.names.push(tick_name(p.x.low+(p.x.high-p.x.low)*i.to_f32()/std.num.max(1,n-1).to_f32())) }
+            else { p.names.push("${i+1}") }
+        }
+    }
+    if p.names.len() != n { fail bad(src.lines[0].no,"Match the category count to the data") }
+    p
+}
+
+priv fn Axis.fraction(axis: Axis, value: f32) -> f32 {
+    std.num.clamp((value-axis.low)/(axis.high-axis.low),0.0,1.0)
+}
+
+priv fn project(plot: ui.Rect, sideways: bool, across: f32, fraction: f32) -> ui.canvas.Pt {
+    if sideways { pt(plot.x+plot.w*fraction,plot.y+across) }
+    else { pt(plot.x+across,plot.bottom()-plot.h*fraction) }
+}
+
+fn xy(src: Source, width: f32) -> Drawing needs { look.Metrics } fails { Bad } {
+    let p = parse_plot(src)?
+    let sideways = src.lines[0].text.contains("horizontal")
+    let w = std.num.clamp(width-20.0,300.0,680.0)
+    let top: f32 = if p.y.label.is_empty() { 12.0 } else { 34.0 }
+    let across: f32 = p.bars.to_f32()*5.0
+    let tick: f32 = 0.0
+    for name in p.names { across = std.num.max(across,measure(name,12.0).w+10.0) }
+    let labels: Vec<str> = []
+    for i in 0..=4 {
+        let t = tick_name(p.y.low+(p.y.high-p.y.low)*i.to_f32()/4.0)
+        tick = std.num.max(tick,measure(t,12.0).w+10.0)
+        labels.push(move t)
+    }
+    let n = p.names.len().to_f32()
+    let left = if sideways { std.num.max(across,tick*0.5) } else { tick }
+    let right = if sideways { tick*0.5 } else { 4.0 }
+    let plot_w = std.num.max(w-left-right,if sideways { tick*4.0 } else { n*across })
+    let plot_h = if sideways { std.num.max(155.0,n*std.num.max(36.0,p.bars.to_f32()*5.0)) } else { std.num.clamp(w*0.48,195.0,290.0) }
+    let box = ui.Rect.new(left,top,plot_w,plot_h)
+    let slot = (if sideways { plot_h } else { plot_w })/n
+    let baseline = p.y.fraction(0.0)
+    let h = box.bottom()+26.0 + (if p.x.label.is_empty() { 0.0 } else { 24.0 })
+    let d = Drawing { size: ui.Size { w: box.right()+right, h } }
+    d.write(p.y.label,ui.Rect.new(0.0,0.0,d.size.w,18.0),.Quiet,13.0,ui.FACE_MEDIUM,.Left)
+    d.write(p.x.label,ui.Rect.new(left,h-19.0,plot_w,18.0),.Quiet,13.0,ui.FACE_MEDIUM)
+    for i in 0..labels.len() {
+        let f = i.to_f32()*0.25
+        let q = project(box,sideways,0.0,f)
+        if sideways {
+            d.write(labels[i],center(q.x,box.bottom()+15.0,tick,17.0),.Quiet,12.0)
+            d.plate(ui.Rect.new(q.x,top,1.0,plot_h),.Edge,.Clear,0.0,0.0,true)
+        } else {
+            d.write(labels[i],ui.Rect.new(0.0,q.y-8.5,left-8.0,17.0),.Quiet,12.0,ui.FACE_REGULAR,.Right)
+            d.plate(ui.Rect.new(left,q.y,plot_w,1.0),.Edge,.Clear,0.0,0.0,true)
+        }
+    }
+    for i in 0..p.names.len() {
+        let q = project(box,sideways,(i.to_f32()+0.5)*slot,0.0)
+        if sideways { d.write(p.names[i],ui.Rect.new(0.0,q.y-8.5,left-8.0,17.0),.Quiet,12.0,ui.FACE_REGULAR,.Right) }
+        else { d.write(p.names[i],center(q.x,box.bottom()+15.0,slot,17.0),.Quiet,12.0) }
+    }
+    let bar_w = std.num.min(42.0,slot*0.65/std.num.max(1,p.bars).to_f32())
+    let bars: f32 = 0.0
+    for i in 0..p.series.len() {
+        let series: view Series = p.series[i]
+        let prev = pt(0.0,0.0)
+        for k in 0..series.values.len() {
+            let t = (k.to_f32()+0.5)*slot
+            let q = project(box,sideways,t,p.y.fraction(series.values[k]))
+            if series.bars {
+                let zero = project(box,sideways,t,baseline)
+                let shift = (bars-p.bars.to_f32()*0.5)*bar_w
+                let b = if sideways { ui.Rect.new(std.num.min(q.x,zero.x),q.y+shift,(q.x-zero.x).abs(),bar_w-1.0) }
+                    else { ui.Rect.new(q.x+shift,std.num.min(q.y,zero.y),bar_w-1.0,(q.y-zero.y).abs()) }
+                d.plate(b,.Series(i),.Clear,0.0,3.0,true)
+            } else {
+                if k > 0 { d.line(prev,q,.Series(i),2.0) }
+                d.plate(center(q.x,q.y,7.0,7.0),.Series(i),.Back,1.0,3.5)
+            }
+            prev = q
+        }
+        if series.bars { bars += 1.0 }
+    }
+    d
+}

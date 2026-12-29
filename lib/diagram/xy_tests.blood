@@ -1,0 +1,15 @@
+namespace diagram
+
+test "mixed charts align bars and lines to the same categories and zero baseline" {
+    provide { look.Metrics.Fixed } {
+        let d = read("xychart-beta\nx-axis [A,B,C]\ny-axis -10 --> 10\nbar [5,-5,0]\nline [5,-5,0]",340.0)
+        assert d.error.is_empty() && !d.wide
+        assert d.plates[0].box.y < d.plates[1].box.y
+        let a = d.backs[5].box
+        let b = d.backs[6].box
+        assert a.bottom() == b.y && a.h == b.h
+        let other = read("xychart horizontal\nx-axis [North, South]\nbar [20,10]",340.0)
+        assert other.backs[5].box.w == 2.0*other.backs[6].box.w
+        assert !read("xychart-beta\nline [0,1]\nbar [2]",340.0).error.is_empty()
+    }
+}
