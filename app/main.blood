@@ -33,6 +33,7 @@ pub fn main() -> u8 {
 
         let watcher: Option<vault.native.Watcher> = .None
         defer { if move watcher is .Some(w) { w.close() } }
+        mac.keep_own_session()
         mac.listen_for_links()
         let pane = Pane.new(settings.preview)
         defer pane.close()

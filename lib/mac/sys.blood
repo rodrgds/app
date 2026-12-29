@@ -42,6 +42,9 @@ pub extern service Sys {
     @objc("title") priv fn title(view: Obj) -> Option<Obj>
     @objc("evaluateJavaScript:completionHandler:") priv fn eval(view: Obj, js: Obj, done: Option<Obj>)
 
+    @objc_class("NSUserDefaults") priv fn defaults_class() -> objc.ObjcClass
+    @objc("standardUserDefaults") priv fn defaults(c: objc.ObjcClass) -> Obj
+    @objc("setBool:forKey:") priv fn set_default(defaults: Obj, on: bool, key: Obj)
     @objc_class("NSObject") priv fn object_class() -> objc.ObjcClass
     @objc_class("NSThread") priv fn thread_class() -> objc.ObjcClass
     @objc_class("NSAppleEventManager") priv fn events_class() -> objc.ObjcClass

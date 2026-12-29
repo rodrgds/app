@@ -2,7 +2,7 @@ Package {
     name: "mac"
     ffi: Ffi {
         symbols: [
-            "NSApplication", "NSString", "NSObject", "NSThread", "mainThread", "threadDictionary", "setObject:forKey:", "objectForKey:", "removeObjectForKey:", "rgo_app_opened", "objc_allocateClassPair", "class_addMethod", "objc_registerClassPair", "NSAppearance", "NSAppleEventManager", "WKWebView", "WKWebViewConfiguration", "WKWebsiteDataStore",
+            "NSApplication", "NSString", "NSObject", "NSUserDefaults", "standardUserDefaults", "setBool:forKey:", "NSThread", "mainThread", "threadDictionary", "setObject:forKey:", "objectForKey:", "removeObjectForKey:", "rgo_app_opened", "objc_allocateClassPair", "class_addMethod", "objc_registerClassPair", "NSAppearance", "NSAppleEventManager", "WKWebView", "WKWebViewConfiguration", "WKWebsiteDataStore",
             "sharedApplication", "mainWindow", "windows", "firstObject", "contentView", "addSubview:", "removeFromSuperview", "setToolbarStyle:",
             "alloc", "init", "release", "retain", "initWithFrame:configuration:", "setWebsiteDataStore:", "nonPersistentDataStore",
             "setFrame:", "setHidden:", "setAppearance:", "appearanceNamed:", "stringWithUTF8String:", "UTF8String",

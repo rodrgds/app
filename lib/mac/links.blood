@@ -17,6 +17,13 @@ pub fn listen_for_links() needs { Sys, objc.Runtime } {
     }
 }
 
+/// The app remembers its own session, so macOS doesn't keep one, nor ask after a crash whether to
+/// bring the windows back. Call before the window opens.
+pub fn keep_own_session() needs { Sys, objc.Runtime } {
+    if !(std.os.target() is .MacOs) { return }
+    pooled() { if string("ApplePersistenceIgnoreState") is .Some(key) { Sys.set_default(Sys.defaults(Sys.defaults_class()), true, key) } }
+}
+
 /// The event dies when this returns, so its text is taken out here.
 @c_fn("rgo_app_opened")
 pub fn opened(_this: Obj, _cmd: objc.ObjcSel, event: Obj, _reply: Obj) {
