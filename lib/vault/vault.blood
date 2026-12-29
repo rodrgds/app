@@ -72,5 +72,6 @@ pub struct Index {
     pub candidates: Map<str, Vec<u64>> = Map.new()
     /// First unparsed entry, maintained by parse_some and refresh.
     pub next_entry: u64 = 0
-    priv keys: Vec<str> = []
+    /// The frontmatter fields kept in `Entry.props`.
+    pub keys: Vec<str> = []
 }
