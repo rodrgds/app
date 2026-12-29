@@ -122,6 +122,7 @@ priv fn layout(text: str, width: f32) -> Drawing needs { look.Metrics } fails { 
     let src = source(text)?
     let header: view Line = src.lines[0]
     let d = match first(header.text) {
+        "gitGraph" | "gitGraph:" => git_graph(src, width)?
         "xychart-beta" | "xychart" => xy(src, width)?
         "quadrantChart" => quadrants(src, width)?
         "gantt" => gantt(src, width)?

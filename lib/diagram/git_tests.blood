@@ -1,0 +1,13 @@
+namespace diagram
+
+test "switching branches keeps both histories and joins them at a merge" {
+    provide { look.Metrics.Fixed } {
+        let s = "gitGraph\ncommit id: \"base\"\nbranch edits\ncommit id: \"work\"\ncheckout main\ncommit id: \"doc\"\nmerge edits id: \"join\" tag: \"v1\""
+        let d = read(s,700.0)
+        assert d.error.is_empty() && word_box(d,"work").y > word_box(d,"doc").y
+        assert word_box(d,"join").x > word_box(d,"doc").x && word_box(d,"v1").y < word_box(d,"join").y
+        let phone = read(s,245.0)
+        assert word_box(phone,"join").y > word_box(phone,"doc").y
+        assert !read("gitGraph\ncommit\nmerge unknown",340.0).error.is_empty()
+    }
+}

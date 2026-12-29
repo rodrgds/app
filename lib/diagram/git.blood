@@ -1,0 +1,159 @@
+namespace diagram
+
+priv struct Track { name: str, head: u64 = 0, order: u64, index: u64 = 0 }
+priv struct Revision {
+    id: str, tag: str, lane: u64, parent: u64, merge: u64 = 0
+    kind: str, cherry: bool = false, size: f32 = 0.0, x: f32 = 0.0
+}
+priv struct History {
+    tracks: Vec<Track> = [Track { name: "main", order: 0 }]
+    branch: u64 = 0, heads: Map<str,u64> = Map.new(), refs: Map<str,u64> = Map.new()
+    revisions: Vec<Revision> = []
+}
+
+priv fn option(s: str, key: str, no: u64) -> str fails { Bad } {
+    let i = s.find(key) ?? return ""
+    let value = s[i+key.len()..].trim()
+    if value.starts_with("\"") {
+        let end = std.text.find_byte_in(value,1,value.len(),'"')
+        if end == value.len() { fail bad(no,"Close this name with a quote") }
+        return value[1..end].clone()
+    }
+    first(value)
+}
+
+priv fn History.change(mut h: History, cmd: str, body: str, no: u64) fails { Bad } {
+    let name = unquote(first(body))
+    let previous = h.tracks[h.branch].head
+    let other: u64 = 0
+    match cmd {
+        "branch" => {
+            if h.tracks.len() >= 32 || name.is_empty() || h.heads.contains_str(name) { fail bad(no,"Give this branch a new name") }
+            let order = std.num.parse_u64(option(body,"order:",no)?) ?? h.tracks.len()
+            h.branch = h.tracks.len()
+            h.heads.insert(name.clone(),h.branch)
+            h.tracks.push(Track { name: move name, head: previous, order })
+            return
+        }
+        "switch" | "checkout" => { h.branch = h.heads.get(name) ?? fail bad(no,"Create this branch before switching to it"); return }
+        "merge" => {
+            let from = h.heads.get(name) ?? fail bad(no,"Create this branch before merging it")
+            other = h.tracks[from].head
+            if from == h.branch || other == 0 || other == previous { fail bad(no,"Merge a different branch with new commits") }
+        }
+        "commit" | "cherry-pick" => {}
+        _ => fail bad(no,"Expected a Git graph command")
+    }
+    let id = option(body,"id:",no)?
+    if cmd == "cherry-pick" {
+        other = h.refs.get(id) ?? fail bad(no,"Choose an earlier commit to cherry-pick")
+        id = ""
+    }
+    if id.is_empty() { id = "c${h.revisions.len()+1}" }
+    if h.refs.contains_str(id) { fail bad(no,"Give this commit a unique ID") }
+    if h.revisions.len() >= 256 || body.len() > 320 { fail bad(no,"This Git graph is too large") }
+    let tag = option(body,"tag:",no)?
+    let kind = option(body,"type:",no)?
+    h.refs.insert(id.clone(),h.revisions.len()+1)
+    h.revisions.push(Revision { id: move id, tag: move tag, kind: move kind, lane: h.branch, parent: previous, merge: other, cherry: cmd == "cherry-pick" })
+    h.tracks[h.branch].head = h.revisions.len()
+}
+
+priv fn location(r: Revision, h: History, axis: Dir, pitch: f32, extent: f32) -> ui.canvas.Pt {
+    let lane = (h.tracks[r.lane].index.to_f32()+0.5)*pitch
+    if axis == .Right { pt(r.x,lane) }
+    else if axis == .Up { pt(lane,extent-r.x) }
+    else { pt(lane,r.x) }
+}
+
+priv fn Drawing.revision(mut d: Drawing, q: ui.canvas.Pt, r: Revision, side: bool) {
+    let ink: Ink = .Series(r.lane)
+    let merge = r.merge > 0
+    let radius: f32 = if r.kind == "HIGHLIGHT" { 3.0 } else { 8.0 }
+    d.plate(center(q.x,q.y,15.0,15.0),ink,.Back,1.3,radius)
+    if merge || r.kind == "REVERSE" {
+        d.plate(center(q.x,q.y,7.0,7.0),.Back,.Clear,0.0,3.5)
+        if r.kind == "REVERSE" { d.write("×",center(q.x,q.y,12.0,14.0),ink,11.0,ui.FACE_BOLD) }
+    }
+    let x = if side { q.x } else { q.x+11.0+r.size*0.5 }
+    let y = if side { q.y+17.0 } else { q.y }
+    let box = center(x,y,r.size,17.0)
+    d.plate(box,.Back,.Clear,0.0,3.0)
+    d.write(r.id,box,.Quiet,12.0,look.MONO)
+    if !r.tag.is_empty() {
+        let b = center(x,if side { q.y-19.0 } else { y+18.0 },r.size,18.0)
+        d.plate(b,.Tint(series_color(r.lane)),.Clear,0.0,4.0)
+        d.write(r.tag,b,.Text,12.0,ui.FACE_MEDIUM)
+    }
+}
+
+fn git_graph(src: Source, width: f32) -> Drawing needs { look.Metrics } fails { Bad } {
+    let h = History {}
+    h.heads.insert("main",0)
+    for i in 1..src.lines.len() {
+        let row: view Line = src.lines[i]
+        let cmd = first(row.text)
+        h.change(cmd,row.text[cmd.len()..].trim(),row.no)?
+    }
+    if h.revisions.is_empty() { fail bad(src.lines[0].no,"Add a commit to the Git graph") }
+    let order: Vec<u64> = []
+    let names: f32 = 50.0
+    for i in 0..h.tracks.len() {
+        order.push(i)
+        names = std.num.max(names,measure(h.tracks[i].name,13.0,ui.FACE_SEMIBOLD).w+18.0)
+    }
+    order.sort_by { a,b => h.tracks[a].order.cmp(h.tracks[b].order).then(a.cmp(b)) }
+    for i in 0..order.len() { h.tracks[order[i]].index = i }
+    let prefix = names+10.0
+    let extent = prefix
+    let pitch = std.num.max(names,92.0)
+    for i in 0..h.revisions.len() {
+        let label = std.num.max(measure(h.revisions[i].id,12.0,look.MONO).w,measure(h.revisions[i].tag,12.0).w)+12.0
+        h.revisions[i].size = label
+        let span = std.num.max(58.0,label+18.0)
+        pitch = std.num.max(pitch,label*2.0+25.0)
+        h.revisions[i].x = extent+span*0.5
+        extent += span
+    }
+    let head: view str = src.lines[0].text
+    let axis: Dir = if head.contains("BT") { .Up } else if head.contains("TB") || (extent+20.0 > width && !head.contains("LR")) { .Down } else { .Right }
+    let side = axis == .Right
+    if side { pitch = 63.0 }
+    else {
+        for i in 0..h.revisions.len() { h.revisions[i].x = 54.0+i.to_f32()*48.0 }
+        extent = 40.0+h.revisions.len().to_f32()*48.0
+    }
+    let breadth = h.tracks.len().to_f32()*pitch
+    let d = Drawing { size: if side { ui.Size { w: extent, h: breadth } } else { ui.Size { w: breadth, h: extent } } }
+    for i in 0..h.tracks.len() {
+        let t: view Track = h.tracks[i]
+        let pos = (t.index.to_f32()+0.5)*pitch
+        let box = if side { center(names*0.5,pos,names,25.0) } else { center(pos,if axis == .Up { extent-13.0 } else { 13.0 },names,25.0) }
+        d.plate(box,.Tint(series_color(i)),.Clear,0.0,5.0)
+        d.write(t.name,box,.Text,13.0,ui.FACE_SEMIBOLD)
+        if side { d.line(pt(names,pos),pt(extent,pos),.Edge,1.0,true) }
+        else { d.line(pt(pos,0.0),pt(pos,extent),.Edge,1.0,true) }
+    }
+    for r in h.revisions {
+        let q = location(r,h,axis,pitch,extent)
+        for id in [r.parent,r.merge] {
+            if id == 0 { continue }
+            let prev: view Revision = h.revisions[id-1]
+            let a = location(prev,h,axis,pitch,extent)
+            let ink: Ink = .Series(if id == r.merge { prev.lane } else { r.lane })
+            let dash = r.cherry && id == r.merge
+            if r.lane == prev.lane { d.line(a,q,ink,1.8,dash) }
+            else {
+                let b = if side { pt(q.x-r.size*0.5-6.0,a.y) } else { pt(a.x,q.y+(if axis == .Up { 21.0 } else { -21.0 })) }
+                let c = if side { pt(b.x,q.y) } else { pt(q.x,b.y) }
+                let start = if side { pt(b.x-14.0,b.y) } else { pt(b.x,b.y+(if axis == .Up { 14.0 } else { -14.0 })) }
+                d.line(a,start,ink,1.8,dash)
+                let mid = b.mid(c)
+                d.bend(start,b,mid,ink,1.8,dash)
+                d.bend(mid,c,q,ink,1.8,dash)
+            }
+        }
+        d.revision(q,r,side)
+    }
+    d
+}
