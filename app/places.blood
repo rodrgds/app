@@ -1,0 +1,55 @@
+/// The pages behind the sidebar: what they load, and what their actions do to files.
+namespace app
+
+/// Which grid the current tab shows, if it shows one.
+fn State.grid_kind(s: State) -> Option<grid.Kind> {
+    match s.tabs[s.at].page {
+        .View(id) => if id == "notes" { .Some(.Notes) } else if id == "people" { .Some(.People) } else { .None }
+        _ => .None
+    }
+}
+
+/// Bring the grid on screen in step with the index. Away from it, only its pictures are dropped.
+fn State.load_grid(mut s: State) needs { std.sys.Fs, ui.WindowHost } {
+    let kind = s.grid_kind()
+    if kind != .Some(s.grid.kind) {
+        for im in s.grid.images { let _ = ui.WindowHost.release_image(s.host, im.id.raw.to_u64()) }
+        s.grid.images.clear()
+    }
+    let .Some(k) = kind else { return }
+    if s.grid.kind != k { s.grid = grid.new(k) }
+    grid.refresh(mut s.grid, s.index)
+    for path in grid.wants(s.grid) {
+        let doc = vault.read(s.root, path) catch { e => { s.notice = "${why(e)}: $path"; continue } }
+        grid.put(mut s.grid, s.index, path, doc.text)
+    }
+}
+
+fn State.on_grid(mut s: State, a: grid.Action, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
+    match a {
+        .Open { path, new_tab } => s.show(.Note(path.clone()), new_tab)
+        .New => if s.grid.kind is .People { s.create("notes/New person", "---\ntags:\n  - person\n---\n") } else { s.create("notes/Untitled", "") }
+        .Set { path, name, value } => s.set_property(path, name, value)
+        .Trash(path) => { trash(mut s, path); s.load_grid(); s.fit() }
+        .Focus(id) => cmds.focus(id)
+    }
+}
+
+/// Create a note under a free name close to the wanted one, and open it.
+pub fn State.create(mut s: State, wanted: str, text: str) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
+    let path = "$wanted.md"
+    let n: u64 = 1
+    while vault.lookup(s.index, path) is .Some { n += 1; path = "$wanted $n.md" }
+    let _ = vault.create(s.root, path, text) catch { e => { s.notice = why(e); return } }
+    s.reindex()
+    s.show(.Note(path), false)
+}
+
+/// Change one frontmatter property of a note, open or not.
+pub fn State.set_property(mut s: State, path: str, name: str, value: Option<vault.Value>) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
+    if !s.save_all() { s.notice = "Some edits aren't saved yet"; return }
+    let doc = vault.read(s.root, path) catch { e => { s.notice = why(e); return } }
+    let text = vault.edit_property(doc.text, name, value) catch { _ => { s.notice = "The properties of this note can't be read"; return } }
+    let _ = vault.write(s.root, path, text, doc.version) catch { e => { s.notice = why(e); return } }
+    s.refresh()
+}

@@ -75,3 +75,18 @@ test "picking a [[ suggestion finishes the link and keeps the keyboard in the no
         assert r.s.find.mode is .Closed
     }
 }
+
+test "pinning a card writes one property into its note and moves the card up" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let t = std.r#test.TempDir.with_prefix("rgo-app")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let r = rig(fixture(t.path())?)
+        let cmds = ui.Cmds.new<Msg>()
+        on(mut r.s, .Side(.Open("notes")), mut cmds)
+        on(mut r.s, .Grid(.Pin("notes/B.md")), mut cmds)
+        assert vault.read(r.s.root, "notes/B.md")?.text == "---\npinned: true\n---\nold\n"
+        on(mut r.s, .Grid(.Pin("notes/B.md")), mut cmds)
+        assert !vault.read(r.s.root, "notes/B.md")?.text.contains("pinned")
+        assert r.s.notice.is_empty()
+    }
+}

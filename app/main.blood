@@ -8,7 +8,7 @@ fn open(root: str) -> State needs { std.sys.Fs, std.sys.Clock } fails { vault.Er
     let today = std.time.local(std.sys.Clock.wall())?.date
     let bar = side.new(places(), today)
     bar.calendar.days = daily_days(index)
-    State { root: root.clone(), index: move index, side: move bar, find: find.new(), tabs: [Tab { page: .Empty }] }
+    State { root: root.clone(), index: move index, side: move bar, find: find.new(), grid: grid.new(.Notes), tabs: [Tab { page: .Empty }] }
 }
 
 pub fn main() -> u8 {
@@ -52,6 +52,8 @@ pub fn main() -> u8 {
             // Links, tags and properties are read once the window is already up.
             if frames == 2 {
                 vault.parse_all(mut s.index) catch { e => s.notice = why(e) }
+                s.load_grid()
+                s.fit()
                 let _ = r.send(mut s, ui.app.MAIN, .Settle, { mut s, move m, mut cmds => on(mut s, move m, mut cmds) })
                 r.wake_now()
             }

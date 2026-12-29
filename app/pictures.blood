@@ -2,34 +2,48 @@
 /// per frame, scaled to the size it is shown at, and handed to the window.
 namespace app
 
-/// Load the next wanted image of the current note. True when there was one.
+/// Load the next picture the page is waiting for. True when there was one.
 pub fn State.next_picture(mut s: State) -> bool needs { std.sys.Fs, ui.WindowHost } {
-    let .Some(i) = s.current() else { return false }
     if s.host == 0 { return false }
+    if s.grid_kind() is .Some {
+        let .Some(want) = s.grid.wanted() else { return false }
+        // One that can't be read stays an empty frame.
+        let (id, size) = s.upload(want.path, want.room) ?? (ui.ImageId { raw: 0 }, ui.Size { w: 16.0, h: 10.0 })
+        s.grid.add_image(grid.Image { path: want.path.clone(), id, w: size.w, h: size.h })
+        s.fit()
+        return true
+    }
+    let .Some(i) = s.current() else { return false }
     let target = s.notes[i].e.wanted.pop() ?? return false
     for im in s.notes[i].e.images { if im.target == target { return true } }
     let .Some(path) = vault.resolve(s.index, s.notes[i].path, target) else { return true }
-    let ext = std.text.lower(std.path.extension(path) ?? "")
-    if !(ext == "png" || ext == "jpg" || ext == "jpeg" || ext == "webp") { return true }
-    let bytes = std.sys.Fs.read("${s.root}/$path") catch { _ => return true }
-    // Two pixels per point is all the screen can show.
     let room = s.notes[i].e.picture_room(target)
+    let .Some(got) = s.upload(path, room) else { return true }
+    let (id, size) = got
+    s.notes[i].e.images.push(edit.Image { target: move target, id, w: size.w, h: size.h })
+    s.notes[i].e.relayout()
+    s.fit()
+    true
+}
+
+/// Decode a picture no larger than `room` needs and give it to the window. The size is in points:
+/// screenshots are saved at twice their size on this display.
+fn State.upload(mut s: State, path: str, room: ui.Size) -> Option<(ui.ImageId, ui.Size)> needs { std.sys.Fs, ui.WindowHost } {
+    let ext = std.text.lower(std.path.extension(path) ?? "")
+    if !(ext == "png" || ext == "jpg" || ext == "jpeg" || ext == "webp") { return .None }
+    let bytes = std.sys.Fs.read("${s.root}/$path") catch { _ => return .None }
     let need = ui.Size { w: room.w * 2.0, h: room.h * 2.0 }
-    let picture = decode(bytes.view_of(), need) catch { _ => return true }
+    let picture = decode(bytes.view_of(), need) catch { _ => return .None }
     let w = picture.w.to_f32()
     let h = picture.h.to_f32()
     let k = std.num.min(1.0, std.num.min(need.w / w, need.h / h))
     if k < 1.0 {
-        picture = image.resize(picture, (w * k).to_u32(), std.num.max(1, (h * k).to_u32())) catch { _ => return true }
+        picture = image.resize(picture, std.num.max(1, (w * k).to_u32()), std.num.max(1, (h * k).to_u32())) catch { _ => return .None }
     }
     s.last_image += 1
     let id = s.last_image
-    if ui.WindowHost.image(s.host, id.to_u64(), picture.pixels.view_of(), picture.w.to_u64(), picture.h.to_u64()) == 0 { return true }
-    // Screenshots are saved at twice their size on this display.
-    s.notes[i].e.images.push(edit.Image { target: move target, id: ui.ImageId { raw: id }, w: w * k / 2.0, h: h * k / 2.0 })
-    s.notes[i].e.relayout()
-    s.fit()
-    true
+    if ui.WindowHost.image(s.host, id.to_u64(), picture.pixels.view_of(), picture.w.to_u64(), picture.h.to_u64()) == 0 { return .None }
+    .Some((ui.ImageId { raw: id }, ui.Size { w: w * k / 2.0, h: h * k / 2.0 }))
 }
 
 /// Phone photos are many times larger than they are shown, and JPEG can skip that detail up front.

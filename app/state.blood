@@ -44,6 +44,10 @@ pub struct State {
     /// Read when the Tasks page first opens, then kept in step with the files.
     pub planner: Option<Planner> = .None
     pub find: find.State
+    /// The Notes and People pages.
+    pub grid: grid.State
+    /// A saved note may hold tasks the Tasks page hasn't read.
+    pub tasks_stale: bool = false
     /// Note texts are handed to search the first time it opens, then kept in step.
     pub searchable: bool = false
     /// Notes in the order they were last shown, newest first.
@@ -94,8 +98,9 @@ fn name_of(path: str) -> str {
 
 /// Lay the current note out for the window's size.
 pub fn State.fit(mut s: State) needs { ui.WindowHost } {
-    let .Some(i) = s.current() else { return }
     if s.host == 0 { return }
+    if s.grid_kind() is .Some { provide { look.Metrics.Host(s.host) } { s.grid.settle(s.page_width(), s.h - BAR) } }
+    let .Some(i) = s.current() else { return }
     let room = s.page_width()
     let col = std.num.min(room - 96.0, look.LINE_WIDTH)
     s.notes[i].e.left = std.f32.floor((room - col) / 2.0)
@@ -115,9 +120,8 @@ pub fn State.save(mut s: State, i: u64) -> bool needs { std.sys.Fs } {
     }
     s.notes[i].version = v
     s.notes[i].saved = rev
-    for k in 0..s.index.entries.len() {
-        if s.index.entries[k].path == path { vault.parse(mut s.index.entries[k], text); break }
-    }
+    vault.refresh(mut s.index, [path.clone()]) catch { e => s.notice = why(e) }
+    s.tasks_stale = true
     if s.searchable { find.put(mut s.find, path, text) }
     true
 }
@@ -147,6 +151,7 @@ pub fn State.refresh(mut s: State) needs { std.sys.Fs, std.sys.Clock, ui.WindowH
     if !paths.is_empty() {
         vault.refresh(mut s.index, paths) catch { e => { s.notice = why(e); return } }
         s.side.calendar.days = daily_days(s.index)
+        s.load_grid()
         if s.planner is .Some { s.load_tasks() }
         if s.searchable {
             // An empty path asks for a full rescan.
@@ -226,8 +231,9 @@ fn State.arrive(mut s: State) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost }
     for i in 0..s.notes.len() { s.notes[i].e.focused = false }
     if s.current() is .Some(i) { s.notes[i].e.focused = true; s.notes[i].e.blink = true }
     s.prune()
+    s.load_grid()
     s.fit()
-    if s.tabs[s.at].page is .View(path) && path == TASKS && s.planner is .None { s.load_tasks() }
+    if s.tabs[s.at].page is .View(path) && path == TASKS && (s.planner is .None || s.tasks_stale) { s.load_tasks() }
 }
 
 fn State.load(mut s: State, path: str) -> bool needs { std.sys.Fs } {
@@ -325,6 +331,7 @@ pub fn State.today(s: State) -> str { "${s.side.calendar.today}" }
 /// Read tasks, goals and events again.
 pub fn State.load_tasks(mut s: State) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
     let today = s.today()
+    s.tasks_stale = false
     let store = tasks.load(s.root, today) catch { _ => { s.notice = "Couldn't read the tasks"; return } }
     match std.mem.replace(mut s.planner, .None) {
         .Some(old) => {

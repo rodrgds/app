@@ -1,0 +1,181 @@
+/// Paints the cards on screen. All positions come from `settle`.
+namespace grid
+
+fn tint(name: str, p: look.Palette) -> Option<ui.Color> {
+    match name {
+        "red" => .Some(p.red)
+        "orange" => .Some(p.accent)
+        "yellow" => .Some(p.yellow)
+        "green" => .Some(p.green)
+        "cyan" => .Some(p.cyan)
+        "blue" => .Some(p.blue)
+        "purple" => .Some(p.purple)
+        _ => .None
+    }
+}
+
+fn write(mut v: ui.View<Msg>, t: str, x: f32, y: f32, w: f32, h: f32, color: ui.Color, size: f32, face: u8, align: ui.TextAlign = .Left) {
+    let _ = v.paint_text(t, ui.PaintText { at: ui.Rect { x, y, w: w + 8.0, h }, color, font: ui.Font.aligned(size, face, align) })
+}
+
+fn fill(mut v: ui.View<Msg>, x: f32, y: f32, w: f32, h: f32, color: ui.Color, radius: f32) {
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x, y, w, h }, fill: color, radius })
+}
+
+fn small_button(mut v: ui.View<Msg>, key: str, icon: str, label: str, ink: ui.Color, back: ui.Color, move msg: Msg) {
+    let st = v.style(ui.Style { hover_bg: .Some(back), pressed_bg: .Some(back), radius: look.RADIUS })
+    v.row(key, ui.Box { w: .Fixed(26.0), h: .Fixed(26.0), align: .Center, justify: .Center, style: st }) { mut v =>
+        look.icon(mut v, "icon", icon, 14.0, ink)
+    }
+    v.on_click(move msg)
+    v.describe_click_label(label)
+}
+
+fn swatch(mut v: ui.View<Msg>, i: u64, name: str, path: str, chosen: bool, p: look.Palette) {
+    let color = tint(name, p)
+    let st = v.style(ui.Style {
+        bg: .Some(color ?? p.bg), radius: 9.0
+        border: .Some(if chosen { p.text } else { p.faint }), border_w: if chosen || color is .None { 1.5 } else { 0.0 }
+    })
+    v.col_ix(i, ui.Box { w: .Fixed(18.0), h: .Fixed(18.0), style: st }) { _v => }
+    v.on_click(.Color(path.clone(), name.clone()))
+    v.describe_click_label(if name.is_empty() { "No color" } else { name })
+}
+
+fn note(s: State, c: Card, p: look.Palette, mut v: ui.View<Msg>) {
+    let ink = tint(c.color, p)
+    let base = if ink is .Some(t) { ui.Color.over_srgb(p.bg, t, if p.dark { 0.13 } else { 0.15 }) } else { p.bg }
+    let over = ui.Color.over_srgb(base, p.text, 0.10)
+    for i in 0..c.rows.len() {
+        let r = c.rows[i]
+        if i < c.title_rows { write(mut v, r.text, PAD, r.y, s.column - PAD * 2.0, TITLE_ROW, p.text, TITLE_PT, look.SERIF); continue }
+        let x = PAD + indent(r.shape)
+        let mid = r.y + BODY_ROW / 2.0
+        if r.first {
+            match r.shape {
+                .Bullet => fill(mut v, PAD + 3.0, mid - 2.0, 4.0, 4.0, p.muted, 2.0)
+                .Task => { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: PAD, y: mid - 6.5, w: 13.0, h: 13.0 }, fill: ui.Color.clear(), radius: 3.5, border_w: 1.25, border_color: p.muted }) }
+                .Done => {
+                    fill(mut v, PAD, mid - 6.5, 13.0, 13.0, p.faint, 3.5)
+                    write(mut v, "✓", PAD + 2.0, mid - 8.0, 12.0, 15.0, base, 10.0, ui.FACE_BOLD)
+                }
+                _ => {}
+            }
+        }
+        let color = if r.shape is .Done { p.muted } else if r.shape is .Heading { p.text } else { p.side_muted }
+        write(mut v, r.text, x, r.y, s.column - x - PAD, BODY_ROW, color, BODY_PT, face_of(r.shape))
+    }
+    if c.picture_h > 0.0 {
+        let hold = v.style(ui.Style { bg: .Some(p.raised), clip_children: true, radii: .Some(ui.CornerRadii { tl: 9.0, tr: 9.0, br: 0.0, bl: 0.0 }) })
+        v.col("picture", ui.Box { w: .Fixed(s.column), h: .Fixed(c.picture_h), style: hold }) { mut v =>
+            if s.image(c.picture) is .Some(im) { v.image("image", ui.Size { w: s.column, h: im.h * s.column / im.w }, im.id) }
+        }
+    }
+    v.spacer("rest", .Fill, .Fill)
+    let open = s.coloring == c.path
+    let show = v.style(ui.Style { opacity: if open { 1.0 } else { 0.0 }, hover_opacity: .Some(1.0), inherit_hover: true })
+    v.row("tools", ui.Box { h: .Fixed(30.0), gap: if open { 6.0 } else { 2.0 }, align: .Center, pad: ui.Insets { left: if open { PAD } else { 9.0 }, right: 9.0 }, style: show }) { mut v =>
+        if open {
+            swatch(mut v, 0, "", c.path, c.color.is_empty(), p)
+            for i in 0..COLORS.len() { swatch(mut v, i + 1, COLORS[i], c.path, c.color == COLORS[i], p) }
+        } else {
+            small_button(mut v, "pin", "pin", if c.pinned { "Unpin" } else { "Pin" }, if c.pinned { p.accent } else { p.side_muted }, over, .Pin(c.path.clone()))
+            small_button(mut v, "colors", "palette", "Color", p.side_muted, over, .Colors(c.path.clone()))
+            v.spacer("gap", .Fill, .Fixed(1.0))
+            small_button(mut v, "trash", "trash-2", "Move to trash", p.side_muted, over, .Trash(c.path.clone()))
+        }
+    }
+}
+
+fn initials(name: str) -> str {
+    let out = ""
+    for word in name.split(" ") {
+        if out.len() < 2 && !word.is_empty() { out.push(word[..word.floor_char_boundary(if word.byte(0) < 128 { 1 } else { 2 })]) }
+    }
+    std.text.upper(out)
+}
+
+fn person(s: State, i: u64, c: Card, p: look.Palette, mut v: ui.View<Msg>) {
+    let colors = [p.accent, p.green, p.cyan, p.blue, p.purple, p.yellow]
+    let color = tint(c.color, p) ?? colors[i % colors.len()]
+    write(mut v, c.title, 4.0, s.column + 8.0, s.column - 16.0, 22.0, p.text, 16.0, look.SERIF, .Center)
+    let hold = v.style(ui.Style { bg: .Some(ui.Color.over_srgb(p.bg, color, 0.16)), radius: 14.0, clip_children: true })
+    v.col("portrait", ui.Box { w: .Fixed(s.column), h: .Fixed(s.column), align: .Center, justify: .Center, style: hold }) { mut v =>
+        if s.image(c.picture) is .Some(im) {
+            // Fill the square and crop what hangs over.
+            let k = std.num.max(s.column / im.w, s.column / im.h)
+            v.image("image", ui.Size { w: im.w * k, h: im.h * k }, im.id)
+        } else {
+            v.text("initials", initials(c.title), v.style(ui.Style { color: .Some(color), font: ui.Font.sized(s.column * 0.3, look.SERIF) }))
+        }
+    }
+}
+
+fn card(s: State, i: u64, list: ui.Id, p: look.Palette, mut v: ui.View<Msg>) {
+    let c = s.cards[i]
+    let people = s.kind is .People
+    let ink = tint(c.color, p)
+    let st = v.style(if people {
+        ui.Style { radius: 14.0, hover_bg: .Some(p.hover), pressed_bg: .Some(p.active) }
+    } else {
+        ui.Style {
+            bg: .Some(if ink is .Some(t) { ui.Color.over_srgb(p.bg, t, if p.dark { 0.13 } else { 0.15 }) } else { p.bg })
+            border: .Some(if ink is .Some(t) { ui.Color.over_srgb(p.bg, t, 0.30) } else { p.active })
+            hover_border: .Some(if ink is .Some(t) { ui.Color.over_srgb(p.bg, t, 0.60) } else { p.faint })
+            border_w: 1.0, radius: 10.0
+        }
+    })
+    v.col_ix(i, ui.Box { w: .Fixed(s.column), h: .Fixed(c.h), style: st }) { mut v =>
+        if people { person(s, i, c, p, mut v) } else { note(s, c, p, mut v) }
+    }
+    v.on_click(.Open(c.path.clone(), false))
+    v.describe_click_label(c.title)
+    v.on_input_masked(ui.InputMask.of(.Key)) { move ev =>
+        match ev.kind {
+            .Key { key, .. } if ev.mods == ui.Mods {} && key is .Up | .Down | .Left | .Right => .Send(.Move(list, i, key))
+            _ => .Pass
+        }
+    }
+}
+
+pub fn draw<M: std.Clone + std.Storable>(s: State, p: look.Palette, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    v.scope("grid", |move msg: Msg| -> M { wrap(move msg) }) { mut v =>
+        let clip = v.style(ui.Style { bg: .Some(p.bg), clip_children: true })
+        v.stack("page", ui.Box { w: .Fill, h: .Fill, style: clip }) { mut v =>
+            let people = s.kind is .People
+            write(mut v, if people { "People" } else { "Notes" }, MARGIN, 26.0 - s.off, 400.0, 44.0, p.text, 34.0, look.SERIF)
+            if s.split > 0.0 || (!people && !s.cards.is_empty() && s.cards[0].pinned) {
+                write(mut v, "Pinned", MARGIN + 2.0, HEAD - s.off, 200.0, 18.0, p.muted, 12.5, ui.FACE_SEMIBOLD)
+            }
+            if s.split > 0.0 { write(mut v, "Recent", MARGIN + 2.0, s.split - s.off, 200.0, 18.0, p.muted, 12.5, ui.FACE_SEMIBOLD) }
+            if s.cards.is_empty() {
+                write(mut v, if people { "Notes tagged person show up here." } else { "Nothing here yet." }, MARGIN, HEAD, 500.0, 24.0, p.muted, 15.0, ui.FACE_REGULAR)
+            }
+            v.row("columns", ui.Box { w: .Fill, h: .Fill, gap: GAP, pad: ui.Insets { left: MARGIN, right: MARGIN } }) { mut v =>
+                let list = v.scope_id()
+                for c in 0..s.columns.len() {
+                    let from = s.columns[c].find_index { n => s.cards[n].y + s.cards[n].h > s.off } ?? s.columns[c].len()
+                    let top = if from < s.columns[c].len() { s.cards[s.columns[c][from]].y - s.off } else { 0.0 }
+                    v.col_ix(c, ui.Box { w: .Fixed(s.column), h: .Fill, pad: ui.Insets { top } }) { mut v =>
+                        let end = top
+                        for k in from..s.columns[c].len() {
+                            let n = s.columns[c][k]
+                            let gap = s.cards[n].y - s.off - end
+                            if gap > s.height { break }
+                            if k > from { v.col_ix(n + s.cards.len(), ui.Box { h: .Fixed(gap) }) { _v => } }
+                            card(s, n, list, p, mut v)
+                            end = s.cards[n].y - s.off + s.cards[n].h
+                            if end > s.height { break }
+                        }
+                    }
+                }
+            }
+            v.row("head", ui.Box { h: .Fixed(HEAD), justify: .End, align: .Center, pad: ui.Insets { top: 6.0 - s.off * 2.0, right: MARGIN } }) { mut v =>
+                look.text_button(mut v, "new", p, if people { "New person" } else { "New note" }, .Plain, .New)
+            }
+        }
+        v.on_input_masked(ui.InputMask.of(.Wheel)) { move ev =>
+            match ev.kind { .Wheel { dy, .. } => .Send(.Wheel(-dy)), _ => .Pass }
+        }
+    }
+}

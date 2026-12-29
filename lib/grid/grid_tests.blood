@@ -1,0 +1,72 @@
+namespace grid
+
+fn entry(path: str, when: i64, move props: Vec<vault.Prop> = [], move tags: Vec<str> = []) -> vault.Entry {
+    let name = std.path.file_name(path) ?? ""
+    vault.Entry {
+        path: path.clone(), name: name[..name.len() - 3].clone(), folder: std.path.parent(path) ?? "", ext: "md"
+        size: 1, mtime_ms: when, ctime_ms: when, modified_ns: when * 1000000
+        props: move props, tags: move tags, aliases: [], links: [], headings: []
+    }
+}
+
+fn sample() -> vault.Index {
+    vault.Index { root: "", folders: [], entries: [
+        entry("notes/Old.md", 1)
+        entry("notes/New.md", 5)
+        entry("inbox/Pinned.md", 2, [vault.Prop { name: "pinned", value: .Bool(true) }])
+        entry("notes/Ana Sá.md", 9, [], ["person"])
+        entry("daily/2026-12-29.md", 9)
+    ] }
+}
+
+fn names(s: State) -> Vec<str> { s.cards.map { c => c.path.clone() } }
+
+test "pinned notes come first, then the newest, and people have a page of their own" {
+    let index = sample()
+    let notes = new(.Notes)
+    refresh(mut notes, index)
+    assert names(notes) == ["inbox/Pinned.md", "notes/New.md", "notes/Old.md"]
+    let people = new(.People)
+    refresh(mut people, index)
+    assert names(people) == ["notes/Ana Sá.md"]
+}
+
+test "a card shows the start of the note as read, and only a changed file is read again" {
+    provide { look.Metrics.Fixed } {
+        let index = sample()
+        let s = new(.Notes)
+        refresh(mut s, index)
+        assert wants(s).len() == 3
+        put(mut s, index, "notes/New.md", "---\ncolor: red\n---\n# New\n\nSome **bold** and [[Page|a link]].\n- [x] done\n%% hidden %%\n")
+        s.settle(1000.0, 700.0)
+        let card = s.cards[1]
+        assert card.rows.map { r => r.text.clone() } == ["New", "Some bold and a link.", "done"]
+        refresh(mut s, index)
+        assert wants(s) == ["inbox/Pinned.md", "notes/Old.md"]
+        for e in mut index.entries { if e.name == "New" { e.modified_ns += 1 } }
+        refresh(mut s, index)
+        assert wants(s).contains("notes/New.md")
+    }
+}
+
+test "a thousand cards never overlap, and only those on screen are drawn" {
+    provide { look.Metrics.Fixed } {
+        let index = vault.Index { root: "", folders: [], entries: [] }
+        for i in 0..1000 { index.entries.push(entry("notes/N$i.md", i.to_i64())) }
+        let s = new(.Notes)
+        refresh(mut s, index)
+        for i in 0..1000 { put(mut s, index, "notes/N$i.md", "word ".repeat(i % 40)) }
+        s.settle(1000.0, 700.0)
+        for list in s.columns { for k in 1..list.len() {
+            let above = s.cards[list[k - 1]]
+            assert above.y + above.h <= s.cards[list[k]].y
+        } }
+        let w = ui.Scene.open<Msg>(2048, 1000.0, 700.0)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, { s, mut v => draw(s, look.dark(), mut v) { move m => m } })
+        let list = ui.key("grid").child("page").child("columns")
+        assert w.rect_of(list.index(0).index(0)).is_some()
+        assert w.rect_of(list.index(0).index(s.columns[0][200])).is_none()
+        w.close()
+    }
+}

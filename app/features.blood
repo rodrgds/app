@@ -89,7 +89,7 @@ pub fn run(mut s: State, cmd: Command) needs { std.sys.Fs, std.sys.Clock, ui.Win
         }
         .Tasks => s.show(.View(TASKS), false)
         .Today => s.open_or_create("daily/${s.side.calendar.today}.md")
-        .NewNote => new_note(mut s, "inbox")
+        .NewNote => s.create("inbox/Untitled", "")
         .NewTab => s.new_tab()
         .CloseTab => s.close_tab(s.at)
         .Back => s.travel(false)
@@ -122,12 +122,4 @@ pub fn title(page: Page) -> str {
         .Note(path) => name_of(path)
         .View(id) => place_name(id) ?? name_of(id)
     }
-}
-
-pub fn new_note(mut s: State, folder: str) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
-    let at = if folder.is_empty() { "" } else { "$folder/" }
-    let path = "${at}Untitled.md"
-    let n: u64 = 1
-    while vault.lookup(s.index, path) is .Some { n += 1; path = "${at}Untitled $n.md" }
-    s.open_or_create(path)
 }

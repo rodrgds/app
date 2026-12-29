@@ -1,3 +1,241 @@
+/// Notes as a mosaic of cards, and people as portraits. A card keeps a few hundred bytes of its
+/// note, never the whole text. The app reads files and pictures; this package says which ones.
+///
+///     grid.refresh(mut s, index)
+///     for path in grid.wants(s) { grid.put(mut s, index, path, text) }
+///     s.settle(width, height)
 namespace grid
 
-pub const VERSION: u8 = 0
+@derive(Copy, Eq)
+pub enum Kind { Notes, People }
+
+/// Colors a card can have, by the name kept in the note's `color` property.
+pub const COLORS: [str; 7] = ["red", "orange", "yellow", "green", "cyan", "blue", "purple"]
+
+pub struct Image { pub path: str, pub id: ui.ImageId, pub w: f32, pub h: f32 }
+
+/// A picture to load, by vault path, and the most room it can take in points.
+pub struct Want { pub path: str, pub room: ui.Size }
+
+@derive(Copy, Eq)
+enum Shape { Text, Heading, Bullet, Task, Done }
+
+struct Line { shape: Shape, text: str }
+
+/// One painted row of a card, measured from its corner.
+struct Row { text: str, y: f32, shape: Shape, first: bool }
+
+struct Card {
+    path: str
+    title: str
+    lines: Vec<Line> = []
+    /// Vault path of the picture on top.
+    picture: str = ""
+    color: str = ""
+    pinned: bool = false
+    when: i64
+    stamp: i64
+    /// The file changed since its lines were read.
+    stale: bool = true
+    names: Vec<str> = []
+    rows: Vec<Row> = []
+    title_rows: u64 = 0
+    picture_h: f32 = 0.0
+    y: f32 = 0.0
+    h: f32 = 0.0
+}
+
+pub struct State {
+    pub kind: Kind
+    pub images: Vec<Image> = []
+    cards: Vec<Card> = []
+    /// Card numbers in each column, from the top.
+    columns: Vec<Vec<u64>> = []
+    width: f32 = 0.0
+    height: f32 = 0.0
+    column: f32 = 0.0
+    /// Height of everything, and where the notes that aren't pinned start.
+    total: f32 = 0.0
+    split: f32 = 0.0
+    off: f32 = 0.0
+    dirty: bool = true
+    /// The card whose colors are being picked.
+    coloring: str = ""
+}
+
+pub fn new(kind: Kind) -> State { State { kind } }
+
+pub enum Msg {
+    Open(str, bool)
+    New
+    Pin(str)
+    Colors(str)
+    Color(str, str)
+    Trash(str)
+    Wheel(f32)
+    Move(ui.Id, u64, ui.KeyIn)
+}
+
+/// Set asks for one frontmatter property to be changed, or removed when there is no value.
+pub enum Action {
+    Open { path: str, new_tab: bool }
+    New
+    Set { path: str, name: str, value: Option<vault.Value> }
+    Trash(str)
+    Focus(ui.Id)
+}
+
+fn prop(e: vault.Entry, name: str) -> Option<view vault.Value> from { e } {
+    for p in e.props { if p.name == name { return .Some(p.value) } }
+    .None
+}
+
+fn belongs(kind: Kind, e: vault.Entry) -> bool {
+    if e.ext != "md" { return false }
+    let person = e.tags.contains("person")
+    match kind {
+        .People => person
+        .Notes => !person && (e.folder == "notes" || e.folder.starts_with("notes/") || e.folder == "inbox")
+    }
+}
+
+/// The vault path of the note's picture, from a property like `cover: "[[me.jpg]]"`.
+fn picture_of(index: vault.Index, e: vault.Entry) -> str {
+    for name in ["cover", "picture", "photo"] {
+        if prop(e, name) is .Some(.Text(t)) {
+            let target = t.trim().replace("![[", "").replace("[[", "").replace("]]", "")
+            if vault.resolve(index, e.path, target) is .Some(path) { return path }
+        }
+    }
+    ""
+}
+
+/// Bring the cards in step with the vault. Cards of unchanged files are kept as they are.
+pub fn refresh(mut s: State, index: vault.Index) {
+    let old = std.mem.replace(mut s.cards, [])
+    let kept: Map<str, Card> = Map.new()
+    for c in move old { kept.insert(c.path.clone(), move c) }
+    for e in index.entries {
+        if !belongs(s.kind, e) { continue }
+        let stamp = e.modified_ns ^ e.changed_ns
+        let c = match kept.remove(e.path) {
+            .Some(c) => if c.stamp == stamp { move c } else { Card { stale: true, stamp, when: e.mtime_ms, ..move c } }
+            .None => Card { path: e.path.clone(), title: "", when: e.mtime_ms, stamp }
+        }
+        c.title = if e.name.starts_with("Untitled") { "" } else { e.name.clone() }
+        c.pinned = prop(e, "pinned") is .Some(.Bool(true))
+        c.color = if prop(e, "color") is .Some(.Text(t)) { t.clone() } else { "" }
+        let cover = picture_of(index, e)
+        if !cover.is_empty() { c.picture = move cover }
+        c.names = e.aliases.clone()
+        s.cards.push(move c)
+    }
+    let people = s.kind is .People
+    s.cards.sort_by { a, b =>
+        if people { return std.text.lower(a.title).cmp(std.text.lower(b.title)) }
+        if a.pinned != b.pinned { return b.pinned.cmp(a.pinned) }
+        if a.when != b.when { return b.when.cmp(a.when) }
+        a.path.cmp(b.path)
+    }
+    s.dirty = true
+}
+
+/// The notes whose text is needed.
+pub fn wants(s: State) -> Vec<str> {
+    let out: Vec<str> = []
+    for c in s.cards { if c.stale { out.push(c.path.clone()) } }
+    out
+}
+
+const LINES: u64 = 12
+
+/// Keep the beginning of a note for its card.
+pub fn put(mut s: State, index: vault.Index, path: str, text: str) {
+    let i = s.cards.find_index { c => c.path == path } ?? return
+    let lines: Vec<Line> = []
+    let picture = ""
+    let state = mark.State.Start
+    let out = mark.Line {}
+    for raw in text.lines() {
+        if lines.len() == LINES { break }
+        state = mark.line(raw, state, mut out)
+        for t in out.targets {
+            if picture.is_empty() && is_picture(t) { picture = vault.resolve(index, path, t) ?? "" }
+        }
+        let shape: Shape = match out.block {
+            .Frontmatter | .FrontmatterRule | .Fence | .Rule | .TableRule | .Embed | .Blank => continue
+            .Heading { .. } => .Heading
+            .Task { done } => if done { .Done } else { .Task }
+            .Bullet | .Ordered => .Bullet
+            _ => .Text
+        }
+        let line = ""
+        for sp in out.spans {
+            if (sp.flags & (mark.SYNTAX | mark.HIDDEN | mark.EMBED)) != 0 || line.len() > 300 { continue }
+            let from = std.num.max(sp.start, out.marker_end)
+            if from < sp.end { line.push(raw[from.to_u64()..sp.end.to_u64()]) }
+        }
+        // Many notes repeat their name as the first heading.
+        if !line.trim().is_empty() && line.trim() != s.cards[i].title { lines.push(Line { shape, text: line.trim() }) }
+    }
+    // A cover chosen in the properties wins over the first picture in the text.
+    let e = vault.lookup(index, path)
+    let chosen = if e is .Some(entry) { !picture_of(index, entry).is_empty() } else { false }
+    if !chosen { s.cards[i].picture = move picture }
+    s.cards[i].lines = move lines
+    s.cards[i].stale = false
+    s.dirty = true
+}
+
+fn is_picture(t: str) -> bool {
+    let e = mark.lower(std.path.extension(t) ?? "")
+    e == "png" || e == "jpg" || e == "jpeg" || e == "webp"
+}
+
+pub fn on(mut s: State, move msg: Msg, mut out: Vec<Action>) {
+    match move msg {
+        .Open(path, new_tab) => out.push(.Open { path: move path, new_tab })
+        .New => out.push(.New)
+        .Trash(path) => out.push(.Trash(move path))
+        .Pin(path) => {
+            let i = s.cards.find_index { c => c.path == path } ?? return
+            let value: Option<vault.Value> = if s.cards[i].pinned { .None } else { .Some(.Bool(true)) }
+            out.push(.Set { path: move path, name: "pinned", value: move value })
+        }
+        .Colors(path) => s.coloring = if s.coloring == path { "" } else { path.clone() }
+        .Color(path, name) => {
+            s.coloring = ""
+            out.push(.Set { path: move path, name: "color", value: if name.is_empty() { .None } else { .Some(.Text(name.clone())) } })
+        }
+        .Wheel(dy) => scroll(mut s, s.off - dy)
+        .Move(list, i, key) => if neighbor(s, i, key) is .Some(to) {
+            let (c, n) = to
+            let card = s.cards[n]
+            if card.y - s.off < 20.0 { scroll(mut s, card.y - 80.0) }
+            else if card.y + card.h - s.off > s.height - 20.0 { scroll(mut s, card.y + card.h - s.height + 40.0) }
+            out.push(.Focus(list.index(c).index(n)))
+        }
+    }
+}
+
+fn scroll(mut s: State, to: f32) { s.off = std.num.clamp(to, 0.0, std.num.max(0.0, s.total - s.height)) }
+
+/// The card an arrow key goes to, with its column.
+fn neighbor(s: State, i: u64, key: ui.KeyIn) -> Option<(u64, u64)> {
+    let c = s.columns.find_index { list => list.contains(i) } ?? return .None
+    let at = s.columns[c].find_index { n => n == i } ?? return .None
+    match key {
+        .Up => return if at > 0 { .Some((c, s.columns[c][at - 1])) } else { .None }
+        .Down => return if at + 1 < s.columns[c].len() { .Some((c, s.columns[c][at + 1])) } else { .None }
+        _ => {}
+    }
+    if key is .Left && c == 0 || key is .Right && c + 1 == s.columns.len() { return .None }
+    let side = if key is .Left { c - 1 } else { c + 1 }
+    let best: Option<(u64, u64)> = .None
+    let far: f32 = 1000000.0
+    for n in s.columns[side] {
+        let d = std.f32.abs(s.cards[n].y - s.cards[i].y)
+        if d < far { far = d; best = .Some((side, n)) }
+    }
+    best
+}

@@ -6,6 +6,7 @@ pub enum Msg {
     Edit(edit.Msg)
     Board(board.Msg)
     Find(find.Msg)
+    Grid(grid.Msg)
     /// Nothing happened, but pending focus should be given.
     Settle
     Run(Command)
@@ -62,6 +63,7 @@ fn page(s: State, p: look.Palette, mut v: ui.View<Msg>) {
                     let .Some(pl) = s.planner else { return }
                     board.draw(pl.board, pl.store, s.today(), p, mut v) { move m => Msg.Board(move m) }
                 }
+                .View(_) if s.grid_kind() is .Some => grid.draw(s.grid, p, mut v) { move m => Msg.Grid(move m) }
                 .View(path) => blank(title(s.tabs[s.at].page), "This page isn't built yet", p, mut v)
                 .Empty => blank("", "", p, mut v)
             }
@@ -184,6 +186,11 @@ fn handle(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
                     .After(ms, m) => cmds.after(std.time.millis(ms), .Board(m.clone()))
                 }
             }
+        }
+        .Grid(m) => {
+            let out: Vec<grid.Action> = []
+            grid.on(mut s.grid, move m, mut out)
+            for a in out { s.on_grid(a, mut cmds) }
         }
         .Find(m) => {
             let out: Vec<find.Action> = []
