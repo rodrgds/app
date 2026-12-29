@@ -1,0 +1,140 @@
+namespace diagram
+
+/// Geometry is in points, local to the diagram. A theme or scroll change only repaints.
+pub struct Drawing {
+    pub size: ui.Size = ui.Size { w: 0.0, h: 0.0 }
+    pub wide: bool = false
+    pub error: str = ""
+    backs: Vec<Plate> = []
+    plates: Vec<Plate> = []
+    words: Vec<Word> = []
+    paths: Vec<Mark> = []
+    batches: Vec<Batch> = []
+}
+
+struct Bad { line: u64, message: str }
+struct Line { no: u64, text: str, indent: u64 }
+struct Source { title: str = "", lines: Vec<Line> = [] }
+
+fn bad(line: u64, message: str) -> Bad { Bad { line, message: message.clone() } }
+
+fn at(s: str, i: u64, token: str) -> bool {
+    if i + token.len() > s.len() { return false }
+    for k in 0..token.len() { if s.byte(i + k) != token.byte(k) { return false } }
+    true
+}
+
+fn blank(c: u8) -> bool { c == ' ' || c == '\t' || c == '\r' }
+fn skip(s: str, mut i: u64) {
+    while i < s.len() && blank(s.byte(i)) { i += 1 }
+}
+
+fn first(s: str) -> str {
+    let i: u64 = 0
+    while i < s.len() && !blank(s.byte(i)) { i += 1 }
+    s[..i].clone()
+}
+
+fn unquote(s: str) -> str {
+    let t = s.trim()
+    if t.len() >= 2 && t.starts_with("\"") && t.ends_with("\"") { return t[1..t.len()-1].clone() }
+    t
+}
+
+fn label(s: str) -> str {
+    let t = unquote(s)
+    if t.contains("<") { return t.replace("<br>", "\n").replace("<br/>", "\n").replace("<br />", "\n") }
+    t
+}
+
+fn source(text: str) -> Source fails { Bad } {
+    if text.len() > 65536 { fail bad(1, "This diagram is too large") }
+    let src = Source {}
+    let front = false
+    let block = false
+    let directive = false
+    let no: u64 = 0
+    for raw in std.text.lines_views(text) {
+        no += 1
+        if raw.len() > 4096 { fail bad(no, "This line is too long") }
+        let line = raw.trim()
+        if line.is_empty() { continue }
+        if line == "---" && (front || src.lines.is_empty()) { front = !front; continue }
+        if front {
+            if line.starts_with("title:") { src.title = unquote(line[6..]) }
+            continue
+        }
+        if directive || line.starts_with("%%{") { directive = !line.contains("}%%"); continue }
+        if block || line.starts_with("accDescr {") { block = !line.contains("}"); continue }
+        if line.starts_with("accTitle:") || line.starts_with("accDescr:") { continue }
+        let indent: u64 = 0
+        skip(raw, mut indent)
+        let start: u64 = 0
+        let quoted = false
+        let nesting: u64 = 0
+        for i in 0..=line.len() {
+            if i < line.len() {
+                let b = line.byte(i)
+                if b == '"' { quoted = !quoted }
+                if quoted { continue }
+                if b == '[' || b == '(' { nesting += 1 }
+                if (b == ']' || b == ')') && nesting > 0 { nesting -= 1 }
+                if nesting > 0 || (b != ';' && !at(line, i, "%%")) { continue }
+            }
+            let t = line[start..i].trim()
+            if !t.is_empty() {
+                if src.lines.len() >= 1536 { fail bad(no, "Too many statements") }
+                src.lines.push(Line { no, text: move t, indent })
+            }
+            if i == line.len() || line.byte(i) == '%' { break }
+            start = i + 1
+        }
+    }
+    if front || block || directive { fail bad(no, "This block needs a closing line") }
+    if src.lines.is_empty() { fail bad(1, "Start with a diagram type") }
+    if src.title.len() > 512 { fail bad(1, "This title is too long") }
+    src
+}
+
+fn measure(t: str, size: f32, face: u8 = ui.FACE_REGULAR) -> ui.Size needs { look.Metrics } {
+    if t.is_empty() { return ui.Size { w: 0.0, h: 0.0 } }
+    let w: f32 = 0.0
+    let h: f32 = 0.0
+    for row in std.text.lines_views(t) {
+        w = std.num.max(w, look.text_width(row, size, face))
+        h += size + 4.0
+    }
+    ui.Size { w, h }
+}
+
+fn center(x: f32, y: f32, w: f32, h: f32) -> ui.Rect { ui.Rect.new(x-w*0.5, y-h*0.5, w, h) }
+
+priv fn layout(text: str, width: f32) -> Drawing needs { look.Metrics } fails { Bad } {
+    let src = source(text)?
+    let header: view Line = src.lines[0]
+    let d = match first(header.text) {
+        "graph" | "flowchart" => flow(src, width)?
+        _ => fail bad(header.no, "I don't know this diagram type")
+    }
+    let title = measure(src.title, 16.0, ui.FACE_SEMIBOLD)
+    let w = std.num.max(title.w, d.size.w)
+    let dy: f32 = if title.h > 0.0 { title.h + 16.0 } else { 0.0 }
+    let dx = 10.0 + (w - d.size.w)*0.5
+    let h = d.size.h + dy + 20.0
+    w += 20.0
+    let scale = std.num.clamp(width / w, 0.6, 1.0)
+    if dy > 0.0 {
+        d.write(src.title, ui.Rect.new(10.0-dx, -dy, w-20.0, title.h), .Text, 16.0, ui.FACE_SEMIBOLD)
+    }
+    d.dashes()?
+    d.finish(dx, dy+10.0, scale)
+    d.size = ui.Size { w: w*scale, h: h*scale }
+    d.wide = d.size.w > width + 0.01
+    d
+}
+
+pub fn read(text: str, width: f32) -> Drawing needs { look.Metrics } {
+    layout(text, if width > 0.0 { width } else { 1.0 }) catch {
+        Bad { line, message } => Drawing { error: "Line $line: $message" }
+    }
+}

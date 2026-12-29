@@ -1,0 +1,346 @@
+namespace diagram
+
+// Each group is a little graph. Route links at the lowest common ancestor of
+// their ends. Work in (across, along) coordinates until the last step.
+struct Route {
+    group: u64, a: u64, b: u64
+    points: Vec<ui.canvas.Pt> = []
+    label: ui.Rect = ui.Rect.zero()
+    dir: Dir = .Down
+    start: f32 = 0.0, end: f32 = 0.0
+}
+
+struct Plan { boxes: Vec<ui.Rect> = [], routes: Vec<Route> = [] }
+
+priv struct Cell {
+    across: f32, along: f32
+    rank: u64 = 0, x: f32 = 0.0, y: f32 = 0.0
+    before: Vec<u64> = [], after: Vec<u64> = []
+    extra: f32 = 0.0
+}
+
+priv struct Layer { ids: Vec<u64> = [], depth: f32 = 0.0 }
+@derive(Copy)
+priv struct Link { edge: u64, a: u64, b: u64, start: u64 = 0, count: u64 = 0, caption: u64 = 0, loop_gap: f32 = 0.0 }
+priv struct Group { children: Vec<u64> = [], links: Vec<Link> = [], dir: Dir = .Down }
+
+fn horizontal(dir: Dir) -> bool { dir == .Right || dir == .Left }
+
+priv fn cell(w: f32, h: f32, sideways: bool) -> Cell {
+    if sideways { Cell { across: h, along: w } } else { Cell { across: w, along: h } }
+}
+
+priv fn route(g: Graph, a: u64, b: u64, no: u64) -> Route fails { Bad } {
+    let x = a
+    while x != 0 {
+        let y = b
+        while y != 0 {
+            if g.nodes[x].parent == g.nodes[y].parent {
+                if x == y && a != b { fail bad(no, "A group cannot link to its own contents") }
+                return Route { a: x, b: y, group: g.nodes[x].parent }
+            }
+            y = g.nodes[y].parent
+        }
+        x = g.nodes[x].parent
+    }
+    fail bad(no, "These nodes have no common group")
+}
+
+// Topological order, breaking a cycle at the vertex with fewest remaining
+// incoming links. Reversed links still point to the original destination.
+priv fn ranks(mut cells: Vec<Cell>, links: Vec<Link>, edges: Vec<Edge>) -> u64 {
+    let incoming: Vec<u64> = []
+    let queue: Vec<u64> = []
+    for _ in cells { incoming.push(0) }
+    for k in 0..links.len() {
+        let l: view Link = links[k]
+        if l.a == l.b { continue }
+        cells[l.a].after.push(k)
+        cells[l.b].before.push(k)
+        incoming[l.b] += 1
+    }
+    for i in 0..cells.len() { if incoming[i] == 0 { queue.push(i) } }
+    let next: u64 = 0
+    let high: u64 = 0
+    while next < cells.len() {
+        if next == queue.len() {
+            let best: u64 = 0
+            for i in 1..cells.len() { if incoming[i] < incoming[best] { best = i } }
+            queue.push(best)
+        }
+        let i = queue[next]
+        next += 1
+        incoming[i] = std.u64.MAX
+        let r = cells[i].rank
+        high = std.num.max(high, r)
+        for k in 0..cells[i].after.len() {
+            let e: view Link = links[cells[i].after[k]]
+            if incoming[e.b] == std.u64.MAX { continue }
+            cells[e.b].rank = std.num.max(cells[e.b].rank, r + edges[e.edge].span*2)
+            incoming[e.b] -= 1
+            if incoming[e.b] == 0 { queue.push(e.b) }
+        }
+        for k in 0..cells[i].before.len() {
+            let e: view Link = links[cells[i].before[k]]
+            if incoming[e.a] != std.u64.MAX {
+                cells[e.a].rank = std.num.max(cells[e.a].rank, r + edges[e.edge].span*2)
+            }
+        }
+        cells[i].after.clear()
+        cells[i].before.clear()
+    }
+    high
+}
+
+priv fn connect(mut cells: Vec<Cell>, a: u64, b: u64) {
+    cells[a].after.push(b)
+    cells[b].before.push(a)
+}
+
+// Odd ranks are gutters. A label consumes its own slot here, even on a
+// long link. Empty waypoints leave a clear lane through intervening ranks.
+priv fn extend(mut cells: Vec<Cell>, mut links: Vec<Link>, edges: Vec<Edge>, side: bool, mut budget: u64) fails { Bad } {
+    for k in 0..links.len() {
+        let a = links[k].a
+        let b = links[k].b
+        let edge: view Edge = edges[links[k].edge]
+        if a == b {
+            let gap = if side { edge.size.h } else { edge.size.w }
+            links[k].loop_gap = cells[a].extra + 25.0
+            cells[a].extra += gap + 38.0
+            cells[a].along = std.num.max(cells[a].along, if side { edge.size.w } else { edge.size.h })
+            continue
+        }
+        let back = cells[a].rank > cells[b].rank
+        let lo = if back { b } else { a }
+        let hi = if back { a } else { b }
+        let r = cells[lo].rank
+        let count = cells[hi].rank - r - 1
+        if count > budget { fail bad(edge.line, "Too many long connections") }
+        budget -= count
+        let mid = (count / 2) / 2 * 2
+        links[k].start = cells.len()
+        links[k].count = count
+        links[k].caption = cells.len() + mid
+        let prev = lo
+        for j in 0..count {
+            let id = cells.len()
+            let c = if j == mid && !edge.text.is_empty() {
+                cell(edge.size.w + 12.0, edge.size.h + 5.0, side)
+            } else { cell(0.0, 0.0, side) }
+            c.rank = r + j + 1
+            cells.push(move c)
+            connect(mut cells, prev, id)
+            prev = id
+        }
+        connect(mut cells, prev, hi)
+    }
+}
+
+priv fn average(ids: Vec<u64>, cells: Vec<Cell>, fallback: f32) -> f32 {
+    if ids.is_empty() { return fallback }
+    let sum: f32 = 0.0
+    for i in ids { sum += cells[i].x }
+    sum / ids.len().to_f32()
+}
+
+@derive(Copy)
+priv struct Block { start: u64, sum: f32, n: f32 }
+
+// Project the desired centres onto the minimum separations. Merging adjacent
+// conflicting blocks keeps a fan centred without pushing a whole row sideways.
+priv fn sweep(mut layer: Layer, mut cells: Vec<Cell>, forward: bool, gap: f32, mut blocks: Vec<Block>) {
+    if layer.ids.is_empty() { return }
+    for id in layer.ids {
+        let target = if forward { average(cells[id].before, cells, cells[id].x) }
+                     else { average(cells[id].after, cells, cells[id].x) }
+        cells[id].x = target
+    }
+    if layer.ids.len() < 2 { return }
+    layer.ids.sort_by { a, b =>
+        if cells[a].x < cells[b].x { .Less } else if cells[a].x > cells[b].x { .Greater } else { .Equal }
+    }
+    blocks.clear()
+    let x: f32 = 0.0
+    for k in 0..layer.ids.len() {
+        let i = layer.ids[k]
+        x += cells[i].across * 0.5
+        let b = Block { start: k, sum: cells[i].x-x, n: 1.0 }
+        cells[i].x = x
+        x += cells[i].across*0.5 + cells[i].extra + gap
+        while !blocks.is_empty() {
+            let prev = blocks[blocks.len()-1]
+            if prev.sum*b.n <= b.sum*prev.n { break }
+            let _ = blocks.pop() ?? break
+            b.sum += prev.sum
+            b.start = prev.start
+            b.n += prev.n
+        }
+        blocks.push(b)
+    }
+    let k: u64 = 0
+    for b in blocks {
+        let offset = b.sum/b.n
+        while k < b.start + b.n.to_u64() {
+            cells[layer.ids[k]].x += offset
+            k += 1
+        }
+    }
+}
+
+priv fn place(mut cells: Vec<Cell>, high: u64, compact: bool) -> (f32, f32) {
+    let layers: Vec<Layer> = []
+    for _ in 0..=high { layers.push(Layer {}) }
+    for i in 0..cells.len() {
+        let r = cells[i].rank
+        layers[r].ids.push(i)
+        layers[r].depth = std.num.max(layers[r].depth, cells[i].along)
+    }
+    let gap: f32 = if compact { 16.0 } else { 30.0 }
+    let lane: f32 = if compact { 9.0 } else { 14.0 }
+    let step: f32 = if compact { 15.0 } else { 22.0 }
+    let length: f32 = 0.0
+    for layer in layers {
+        let x: f32 = 0.0
+        for i in layer.ids {
+            cells[i].x = x + cells[i].across*0.5
+            cells[i].y = length + layer.depth*0.5
+            x += cells[i].across + cells[i].extra + gap
+        }
+        for i in layer.ids { cells[i].x -= (x-gap)*0.5 }
+        length += layer.depth + step
+    }
+    let blocks: Vec<Block> = []
+    for _ in 0..3 {
+        for j in 1..layers.len() { sweep(mut layers[j], mut cells, true, if j%2 == 1 { lane } else { gap }, mut blocks) }
+        for j in 1..layers.len() { sweep(mut layers[high-j], mut cells, false, if j%2 == 1 { lane } else { gap }, mut blocks) }
+    }
+    let low: f32 = 1e9
+    let top: f32 = -1e9
+    for c in cells {
+        low = std.num.min(low, c.x-c.across*0.5)
+        top = std.num.max(top, c.x+c.across*0.5+c.extra)
+    }
+    for i in 0..cells.len() { cells[i].x -= low }
+    (top-low, length-step)
+}
+
+priv fn position(c: Cell, dir: Dir, length: f32, dx: f32, dy: f32) -> ui.canvas.Pt {
+    let y = if dir == .Left || dir == .Up { length-c.y } else { c.y }
+    if horizontal(dir) { pt(y+dx, c.x+dy) } else { pt(c.x+dx, y+dy) }
+}
+
+priv fn spread(ids: Vec<u64>, id: u64, cells: Vec<Cell>) -> f32 {
+    if ids.len() <= 1 { return 0.0 }
+    let n: u64 = 0
+    for i in ids {
+        if cells[i].x < cells[id].x { n += 1 }
+    }
+    (n.to_f32()+1.0) / (ids.len().to_f32()+1.0) - 0.5
+}
+
+priv fn Plan.group(mut plan: Plan, mut group: Group, id: u64, g: Graph, compact: bool, mut budget: u64) fails { Bad } {
+    let dir = group.dir
+    let side = horizontal(dir)
+    let cells: Vec<Cell> = []
+    if group.children.is_empty() { fail bad(g.nodes[id].line, "Add a node to this diagram or group") }
+    for i in group.children {
+        let b = plan.boxes[i]
+        cells.push(cell(b.w, b.h, side))
+    }
+    let high = ranks(mut cells, group.links, g.edges)
+    extend(mut cells, mut group.links, g.edges, side, mut budget)?
+    let (breadth, length) = place(mut cells, high, compact)
+    let w = if side { length } else { breadth }
+    let h = if side { breadth } else { length }
+    let title = g.nodes[id].title_size
+    let pad: f32 = if id == 0 { 0.0 } else if compact { 12.0 } else { 18.0 }
+    let dx = pad + std.num.max(0.0, (title.w-w)*0.5)
+    let dy = pad + (if title.h > 0.0 { title.h+10.0 } else { 0.0 })
+    plan.boxes[id] = ui.Rect.new(0.0, 0.0, w+2.0*dx, h+dy+pad)
+    for k in 0..group.children.len() {
+        let i = group.children[k]
+        let b = plan.boxes[i]
+        let p = position(cells[k], dir, length, dx, dy)
+        plan.boxes[i] = center(p.x, p.y, b.w, b.h)
+    }
+    for l in group.links {
+        let e: view Edge = g.edges[l.edge]
+        let back = cells[l.a].rank > cells[l.b].rank
+        plan.routes[l.edge].dir = dir
+        if l.a == l.b {
+            let b = plan.boxes[group.children[l.a]]
+            let pos = if side { pt(b.x+b.w*0.5, b.bottom()+l.loop_gap) } else { pt(b.right()+l.loop_gap, b.y+b.h*0.5) }
+            plan.routes[l.edge].points.push(pos)
+            plan.routes[l.edge].label = if side { center(pos.x, pos.y+e.size.h*0.5+3.0, e.size.w+10.0, e.size.h+4.0) }
+                                        else { center(pos.x+e.size.w*0.5+5.0, pos.y, e.size.w+10.0, e.size.h+4.0) }
+            continue
+        }
+        let last = l.start+l.count-1
+        if back {
+            plan.routes[l.edge].start = spread(cells[l.a].before, last, cells)
+            plan.routes[l.edge].end = spread(cells[l.b].after, l.start, cells)
+        } else {
+            plan.routes[l.edge].start = spread(cells[l.a].after, l.start, cells)
+            plan.routes[l.edge].end = spread(cells[l.b].before, last, cells)
+        }
+        for j in 0..l.count {
+            let i = if back { last-j } else { l.start+j }
+            let p = position(cells[i], dir, length, dx, dy)
+            plan.routes[l.edge].points.push(p)
+            if i == l.caption { plan.routes[l.edge].label = center(p.x, p.y, e.size.w+10.0, e.size.h+4.0) }
+        }
+    }
+}
+
+fn Graph.arrange(g: Graph, dir: Dir, compact: bool) -> Plan fails { Bad } {
+    let groups: Vec<Group> = []
+    let local: Vec<u64> = []
+    let p = Plan {}
+    for i in 0..g.nodes.len() {
+        let n: view Node = g.nodes[i]
+        p.boxes.push(n.box)
+        let parent = n.parent
+        let axis = if i == 0 { dir } else { n.dir ?? groups[parent].dir }
+        groups.push(Group { dir: axis })
+        local.push(groups[parent].children.len())
+        if i > 0 { groups[parent].children.push(i) }
+    }
+    for k in 0..g.edges.len() {
+        let e: view Edge = g.edges[k]
+        let r = route(g, e.a, e.b, e.line)?
+        groups[r.group].links.push(Link { edge: k, a: local[r.a], b: local[r.b] })
+        p.routes.push(move r)
+    }
+    let budget: u64 = 8192
+    for k in 0..groups.len() {
+        let i = groups.len()-1-k
+        if g.nodes[i].shape == .Group { p.group(mut groups[i], i, g, compact, mut budget)? }
+    }
+    for i in 1..p.boxes.len() {
+        let origin = p.boxes[g.nodes[i].parent]
+        p.boxes[i] = p.boxes[i].offset(origin.x, origin.y)
+    }
+    for k in 0..p.routes.len() {
+        let origin = p.boxes[p.routes[k].group]
+        p.routes[k].label = p.routes[k].label.offset(origin.x, origin.y)
+        for j in 0..p.routes[k].points.len() {
+            p.routes[k].points[j] = p.routes[k].points[j].translate(origin.x, origin.y)
+        }
+    }
+    p
+}
+
+fn Graph.plan(g: Graph, width: f32) -> Plan fails { Bad } {
+    let best = g.arrange(g.dir, false)?
+    if best.boxes[0].w + 20.0 <= width { return best }
+    let other: Dir = if horizontal(g.dir) { .Down } else { .Right }
+    for attempt in 0..3 {
+        let axis = if attempt == 0 { g.dir } else { other }
+        let compact = attempt != 1
+        let option = g.arrange(axis, compact)?
+        if option.boxes[0].w < best.boxes[0].w { best = move option }
+        if best.boxes[0].w + 20.0 <= width { break }
+    }
+    best
+}

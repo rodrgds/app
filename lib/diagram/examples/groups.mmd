@@ -1,0 +1,10 @@
+flowchart TD
+    subgraph S [Weather station]
+        direction LR
+        T((Air)) & R((Rain)) --> A[Sampler]
+    end
+    A -->|Hourly| B[(Archive)]
+    B --> C[[Forecast]]
+    B --> D[/Report/]
+    C & D --> E{{Publish}}
+    style E fill:#3aa99f,stroke:#24837b

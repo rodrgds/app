@@ -20,6 +20,7 @@ Package {
         Dep { name: "grid", source: .Path { path: "../lib/grid" } }
         Dep { name: "year", source: .Path { path: "../lib/year" } }
         Dep { name: "canvas", source: .Path { path: "../lib/canvas" } }
+        Dep { name: "diagram", source: .Path { path: "../lib/diagram" } }
         Dep { name: "side", source: .Path { path: "../lib/side" } }
         Dep { name: "board", source: .Path { path: "../lib/board" } }
         Dep { name: "sync", source: .Path { path: "../lib/sync" } }

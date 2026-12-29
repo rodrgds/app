@@ -1,0 +1,10 @@
+---
+title: A day at the print shop
+---
+flowchart LR
+    A([Manuscript]) --> B{Ready?}
+    B -->|Yes| C[Typeset] --> E([Print])
+    B -->|No| D[Edit copy] -.-> B
+    classDef done fill:#879a39,stroke:#66800b
+    class E done
+    style B fill:#da702c,stroke:#bc5215

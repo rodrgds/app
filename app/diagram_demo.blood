@@ -1,0 +1,98 @@
+/// BOX=diagram WITH=diagram tools/pkg app build app.diagram_demo.main --release
+/// build/pkg/diagram/ws/out/app.diagram_demo.main FILE.mmd [--width 700] [--light] [--shot out.png]
+namespace app.diagram_demo
+
+priv struct Demo {
+    drawing: diagram.Drawing, width: f32, height: f32, light: bool
+    offset_x: f32 = 0.0, offset_y: f32 = 0.0
+}
+
+priv fn draw(d: Demo, mut v: ui.View<u8>) {
+    let p = if d.light { look.light() } else { look.dark() }
+    let size = d.drawing.size
+    let x = std.num.max(0.0, (v.width()-size.w)*0.5) + d.offset_x
+    let y = std.num.max(0.0, (v.height()-size.h)*0.5) + d.offset_y
+    let style = v.style(ui.Style { bg: .Some(p.bg) })
+    v.stack("page", ui.Box { h: .Fill, style }) { mut v =>
+        diagram.draw(d.drawing, ui.Rect.new(x, y, size.w, size.h), p, mut v)
+    }
+}
+
+priv fn benchmark(n: u64) needs { std.sys.Clock, std.sys.Stdio, look.Metrics } {
+    let s = "flowchart TD\n"
+    for i in 1..n { s.push("n${(i-1)/2} --> n$i[Step $i]\n") }
+    let times: Vec<u64> = []
+    for i in 0..55 {
+        let start = std.sys.Clock.now()
+        let drawing = diagram.read(s, 700.0)
+        let elapsed = std.sys.Clock.now() - start
+        if !drawing.error.is_empty() { std.sys.Stdio.eprintln(drawing.error); return }
+        if i >= 5 { times.push(elapsed) }
+    }
+    times.sort()
+    std.sys.Stdio.eprintln("$n nodes, read at 700 pt, median ${times[25]/1000} us, p95 ${times[47]/1000} us")
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost, std.sys.Host } {
+        let args = std.os.args()
+        if args.is_empty() { std.sys.Stdio.eprintln("Pass a .mmd file or --bench"); return 1 }
+        if args[0] == "--bench" {
+            provide { look.Metrics.Fixed } { benchmark(40); benchmark(300) }
+            return 0
+        }
+        let text = std.sys.Fs.read_text(args[0]) ?? return 1
+        let shot = ""
+        let light = false
+        let width: f32 = 700.0
+        let dx: f32 = 0.0
+        let dy: f32 = 0.0
+        let bench = false
+        let i: u64 = 1
+        while i < args.len() {
+            match args[i] {
+                "--light" | "light" => light = true
+                "--dark" | "dark" => light = false
+                "--bench" => bench = true
+                "--shot" => { i += 1; shot = args.get(i) ?? return 1 }
+                "--left" => { i += 1; dx = -(std.num.parse_u64(args.get(i) ?? return 1) ?? return 1).to_f32() }
+                "--up" => { i += 1; dy = -(std.num.parse_u64(args.get(i) ?? return 1) ?? return 1).to_f32() }
+                _ => {
+                    if args[i] == "--width" { i += 1 }
+                    width = (std.num.parse_u64(args.get(i) ?? return 1) ?? return 1).to_f32()
+                }
+            }
+            i += 1
+        }
+        width = std.num.clamp(width, 120.0, 2400.0)
+        let sketch = provide { look.Metrics.Fixed } { diagram.read(text, width) }
+        if !sketch.error.is_empty() { std.sys.Stdio.eprintln(sketch.error); return 2 }
+        let height = std.num.clamp(sketch.size.h + 50.0, 200.0, 850.0)
+        let d = Demo { drawing: move sketch, light, width, height, offset_x: dx, offset_y: dy }
+        let r = ui.app.Runner.open<ui.app.Main, u8>()
+        defer r.close()
+        r.set_fonts(look.faces())
+        let frames: u64 = 0
+        while r.next(mut d, { d, mut sh => sh.window(ui.app.MAIN, "rgo-app · Diagram", d.width, d.height) },
+            { _id, d, mut v => draw(d, mut v) }, { mut _d, move _msg, mut _cmds => {} }) {
+            let host = r.window_handle(ui.app.MAIN)
+            if host == 0 { continue }
+            if frames == 0 {
+                provide { look.Metrics.Host(host) } {
+                    d.drawing = diagram.read(text, width)
+                    if bench { benchmark(40); benchmark(300) }
+                }
+                std.sys.Stdio.eprintln("${d.drawing.size.w} × ${d.drawing.size.h} pt, wide=${d.drawing.wide}")
+                r.invalidate_all()
+            }
+            frames += 1
+            if shot.is_empty() { continue }
+            if frames == 10 {
+                r.with_window(ui.app.MAIN) { mut w => let _ = w.screenshot(shot) }
+                r.request_quit()
+            }
+            r.wake_now()
+        }
+        0
+    }
+}

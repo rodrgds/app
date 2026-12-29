@@ -1,0 +1,84 @@
+namespace diagram
+
+fn intersects(a: ui.Rect, b: ui.Rect) -> bool {
+    a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom()
+}
+
+test "chains and joins keep names, quoted punctuation and edge labels" {
+    let g = parse_flow(source("%%{init: {}}%%\ngraph RL; a[\"Tea; coffee<br/>and milk\"] & b -->|hot| c -- then --> d; d -.-> a %% loop")?)?
+    assert g.nodes.len() == 5 && g.edges.len() == 4 && g.nodes[1].title == "Tea; coffee\nand milk"
+    assert g.edges[0].a == 1 && g.edges[1].a == 2 && g.edges[1].b == 3
+    assert g.edges[0].text == "hot" && g.edges[2].text == "then"
+    assert g.edges[2].a == 3 && g.edges[2].b == 4 && g.edges[3].b == 1
+}
+
+test "labels reserve their own clear lanes through ranks and cycles" {
+    provide { look.Metrics.Fixed } {
+        for dir in ["TD", "LR", "BT", "RL", "TB"] {
+            let g = parse_flow(source("flowchart $dir\na --> b & c --> d\na ---->|long label| d\nd -->|again| a\nc -->|retry| c")?)?
+            g.measure_nodes()?
+            let p = g.plan(700.0)?
+            for i in 1..p.boxes.len() {
+                let b = p.boxes[i]
+                assert b.x >= -0.01 && b.y >= -0.01 && b.right() <= p.boxes[0].w+0.01 && b.bottom() <= p.boxes[0].h+0.01
+                for j in i+1..p.boxes.len() { assert !intersects(b, p.boxes[j]) }
+                for k in 0..g.edges.len() {
+                    if !g.edges[k].text.is_empty() { assert !intersects(b, p.routes[k].label) }
+                }
+            }
+        }
+    }
+}
+
+test "an arrow starts on the source border and reaches the target border" {
+    provide { look.Metrics.Fixed } {
+        for dir in ["LR", "RL", "TD", "BT"] {
+            let d = read("graph $dir; a --> b", 700.0)
+            assert d.error.is_empty() && d.plates.len() == 2
+            let a = d.plates[0].box
+            let b = d.plates[1].box
+            let tip = d.paths[0].a
+            let start = d.paths[1].a
+            match dir {
+                "LR" => assert start.x == a.right() && tip.x == b.x
+                "RL" => assert start.x == a.x && tip.x == b.right()
+                "TD" => assert start.y == a.bottom() && tip.y == b.y
+                _ => assert start.y == a.y && tip.y == b.bottom()
+            }
+        }
+    }
+}
+
+test "nested directions survive a change of page width and a wide drawing can scroll" {
+    provide { look.Metrics.Fixed } {
+        let s = "---\ntitle: Kitchen\n---\nflowchart LR\naccTitle: Lunch\nsubgraph kitchen [Kitchen]\ndirection TB\nsubgraph oven\ndirection LR\na --> b\nend\nb --> c\nend\nc --> d[Serve lunch] --> e[Wash plates] --> f"
+        let d = read(s, 340.0)
+        assert d.error.is_empty() && !d.wide && d.size.w <= 340.0
+        assert d.backs.len() == 2 && d.words[2].box.x < d.words[3].box.x && d.words[3].box.y < d.words[4].box.y
+        let tiny = read("graph TD; x[This label cannot fit at a readable scale]", 60.0)
+        assert tiny.wide && tiny.size.w > 60.0 && tiny.words[0].size >= 8.0
+    }
+}
+
+test "mixed shapes and link decorations produce visible marks" {
+    provide { look.Metrics.Fixed } {
+        let d = read("graph TB; a([Tea]):::warm <--> b[[Grind]]; c[(Jar)] --o d((Cup)); e{Ready} --x f{{Water}}; g[/Serve/] ==> h>Done]; i(Boil) --- j; classDef warm fill:#abc,stroke:blue,color:#333", 700.0)
+        assert d.error.is_empty() && d.words.len() == 10 && d.paths.len() >= 20
+    }
+}
+
+test "malformed and excessive diagrams return a line instead of a partial scene" {
+    provide { look.Metrics.Fixed } {
+        for s in ["", "unknown", "flowchart LR\nx -->", "graph TD\nsubgraph X\na --> b", "graph TB\nx --> y[", "graph LR\na -- text", "graph\nend"] {
+            let d = read(s, 340.0)
+            assert d.error.starts_with("Line ") && d.words.is_empty()
+        }
+        assert read("graph TB\n%% ok\nx --> z[", 340.0).error.starts_with("Line 3:")
+        let fan = "a"
+        for i in 0..40 { fan.push(" & n$i") }
+        assert !read("flowchart TD\n$fan --> $fan", 340.0).error.is_empty()
+        let chain = "graph TD\n"
+        for i in 0..400 { chain.push("n$i --> n${i+1}\nn0 --> n$i\n") }
+        assert !read(chain, 340.0).error.is_empty()
+    }
+}

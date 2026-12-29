@@ -29,6 +29,7 @@ What each view is for is in `docs/views.md`. Read it before touching any UI.
 | `grid` | the Notes mosaic and the People grid |
 | `year` | the Daily calendar and the Quarters view |
 | `canvas` | JSON Canvas boards |
+| `diagram` | native Mermaid layout and drawing |
 | `side` | sidebar places and the small calendar |
 | `find` | quick switcher, command palette and global search modals |
 | `site` | writing, checking and publishing the website in `site/` |

@@ -1,0 +1,308 @@
+namespace diagram
+
+@derive(Copy, Eq)
+enum Dir { Down, Up, Right, Left }
+@derive(Copy, Eq)
+enum Shape { Box, Round, Pill, Subroutine, Store, Circle, Diamond, Hex, Slant, Flag, Group }
+@derive(Copy, Eq)
+enum Tip { None, Arrow, Dot, Cross, Open }
+
+@derive(Copy)
+struct Style { fill: Ink = .Panel, edge: Ink = .Border, text: Ink = .Text }
+
+struct Node {
+    title: str, parent: u64, line: u64
+    shape: Shape = .Box, style: Style = Style {}, class: str = ""
+    title_size: ui.Size = ui.Size { w: 0.0, h: 0.0 }
+    dir: Option<Dir> = .None
+    box: ui.Rect = ui.Rect.zero()
+}
+
+struct Edge {
+    a: u64, b: u64, line: u64
+    text: str = "", from: Tip = .None, to: Tip = .Arrow
+    span: u64 = 1, dash: bool = false, heavy: bool = false
+    size: ui.Size = ui.Size { w: 0.0, h: 0.0 }
+}
+
+struct Graph {
+    nodes: Vec<Node> = [Node { title: "", parent: 0, line: 1, shape: .Group }]
+    ids: Map<str, u64> = Map.new()
+    edges: Vec<Edge> = []
+    dir: Dir = .Down
+    group: u64 = 0
+}
+
+fn direction(s: str, no: u64) -> Dir fails { Bad } {
+    match s {
+        "TD" | "TB" => .Down
+        "BT" => .Up
+        "LR" => .Right
+        "RL" => .Left
+        _ => fail bad(no, "Use TD, TB, BT, LR or RL for the direction")
+    }
+}
+
+fn Graph.node(mut g: Graph, name: str, no: u64) -> u64 fails { Bad } {
+    if name.is_empty() || name.len() > 256 { fail bad(no, "Use a short name for this node") }
+    if g.ids.get_cloned_str(name) is .Some(i) { return i }
+    let i = g.nodes.len()
+    if i > 512 { fail bad(no, "Too many nodes") }
+    g.ids.insert(name.clone(), i)
+    g.nodes.push(Node { title: name.clone(), parent: g.group, line: no })
+    i
+}
+
+fn Graph.open(mut g: Graph, name: str, title: str, no: u64) fails { Bad } {
+    if g.ids.contains_str(name) { fail bad(no, "Give this group a unique name") }
+    let p = g.group
+    let depth: u64 = 0
+    while p != 0 {
+        p = g.nodes[p].parent
+        depth += 1
+        if depth >= 12 { fail bad(no, "Too many nested groups") }
+    }
+    let i = g.node(name, no)?
+    g.nodes[i].title = label(title)
+    g.nodes[i].shape = .Group
+    g.group = i
+}
+
+fn Graph.close(mut g: Graph, no: u64) fails { Bad } {
+    if g.group == 0 { fail bad(no, "There is no group to close") }
+    g.group = g.nodes[g.group].parent
+}
+
+fn Graph.link(mut g: Graph, move e: Edge) fails { Bad } {
+    if g.edges.len() >= 1024 { fail bad(e.line, "Too many connections") }
+    if e.text.len() > 512 { fail bad(e.line, "This label is too long") }
+    g.edges.push(move e)
+}
+
+priv fn name_end(s: str, start: u64) -> u64 {
+    let i = start
+    while i < s.len() {
+        let c = s.byte(i)
+        if c == '-' && !at(s, i, "--") && !at(s, i, "-.") { i += 1; continue }
+        if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '.' || c >= 128) { break }
+        i += 1
+    }
+    i
+}
+
+priv fn shape(s: str, i: u64) -> (Shape, u64, str) {
+    if at(s, i, "([") { return (.Pill, 2, "])") }
+    if at(s, i, "((") { return (.Circle, 2, "))") }
+    if at(s, i, "[[") { return (.Subroutine, 2, "]]") }
+    if at(s, i, "[(") { return (.Store, 2, ")]") }
+    if at(s, i, "[/") { return (.Slant, 2, "/]") }
+    if at(s, i, "{{") { return (.Hex, 2, "}}") }
+    match s.byte(i) {
+        '[' => (.Box, 1, "]")
+        '(' => (.Round, 1, ")")
+        '{' => (.Diamond, 1, "}")
+        '>' => (.Flag, 1, "]")
+        _ => (.Box, 0, "")
+    }
+}
+
+priv fn enclosed(s: str, mut i: u64, end: str, no: u64) -> str fails { Bad } {
+    let start = i
+    let quoted = false
+    while i < s.len() {
+        if s.byte(i) == '"' { quoted = !quoted }
+        if !quoted && at(s, i, end) {
+            let t = label(s[start..i])
+            i += end.len()
+            return t
+        }
+        i += 1
+    }
+    fail bad(no, "This label needs a closing delimiter")
+}
+
+priv fn Graph.endpoints(mut g: Graph, s: str, mut i: u64, no: u64) -> Vec<u64> fails { Bad } {
+    let result: Vec<u64> = []
+    loop {
+        skip(s, mut i)
+        let start = i
+        i = name_end(s, i)
+        if i == start { fail bad(no, "Expected a node here") }
+        let n = g.node(s[start..i].clone(), no)?
+        result.push(n)
+        if i < s.len() {
+            let (kind, prefix, end) = shape(s, i)
+            if prefix > 0 {
+                i += prefix
+                if g.nodes[n].shape == .Group { fail bad(no, "This name belongs to a group") }
+                g.nodes[n].title = enclosed(s, mut i, end, no)?
+                g.nodes[n].shape = kind
+            }
+            if at(s, i, ":::") {
+                i += 3
+                let from = i
+                i = name_end(s, i)
+                if i == from { fail bad(no, "Give this class a name") }
+                g.nodes[n].class = s[from..i].clone()
+            }
+        }
+        skip(s, mut i)
+        if i == s.len() || s.byte(i) != '&' { break }
+        i += 1
+    }
+    result
+}
+
+priv fn arrow(s: str, mut i: u64, no: u64) -> Edge fails { Bad } {
+    let e = Edge { a: 0, b: 0, line: no, to: .None }
+    e.from = match s.byte(i) { '<' => .Arrow, 'o' => .Dot, 'x' => .Cross, _ => .None }
+    if e.from != .None { i += 1 }
+    if i == s.len() || (s.byte(i) != '-' && s.byte(i) != '=') { fail bad(no, "I don't know this arrow") }
+    e.heavy = s.byte(i) == '='
+    let code = s.byte(i)
+    let start = i
+    while i < s.len() && (s.byte(i) == code || s.byte(i) == '.') {
+        if s.byte(i) == '.' { e.dash = true }
+        i += 1
+    }
+    let len = i-start
+    if len == 2 && (i == s.len() || s.byte(i) != '>' && s.byte(i) != 'x' && s.byte(i) != 'o') {
+        let close = if e.heavy { "==" } else if e.dash { ".-" } else { "--" }
+        let j = std.text.find_sub_in(s, i, s.len(), close) ?? fail bad(no, "Finish the arrow after its label")
+        e.text = label(s[i..j])
+        i = j + 2
+        while i < s.len() && s.byte(i) == code { i += 1 }
+        len = i-j
+    }
+    if len < 2 { fail bad(no, "I don't know this arrow") }
+    if i < s.len() {
+        e.to = match s.byte(i) { '>' => .Arrow, 'o' => .Dot, 'x' => .Cross, _ => .None }
+        if e.to != .None { i += 1 }
+    }
+    if len == 2 && e.to == .None && e.from == .None { fail bad(no, "Finish the arrow") }
+    let normal: u64 = if e.dash || e.to == .None { 3 } else { 2 }
+    if len > normal { e.span += len-normal }
+    if e.span > 16 { fail bad(no, "This arrow is too long") }
+    skip(s, mut i)
+    if at(s, i, "|") { i += 1; e.text = enclosed(s, mut i, "|", no)? }
+    e
+}
+
+priv fn Graph.chain(mut g: Graph, s: str, no: u64) fails { Bad } {
+    let i: u64 = 0
+    let left = g.endpoints(s, mut i, no)?
+    while i < s.len() {
+        let e = arrow(s, mut i, no)?
+        let right = g.endpoints(s, mut i, no)?
+        if left.len()*right.len() + g.edges.len() > 1024 { fail bad(no, "Too many connections") }
+        for a in left {
+            for b in right {
+                g.link(Edge { a, b, line: no, text: e.text.clone(), from: e.from, to: e.to, span: e.span, dash: e.dash, heavy: e.heavy })?
+            }
+        }
+        left = move right
+    }
+}
+
+fn rgb(name: str) -> Option<u32> {
+    let s = std.text.lower(name)
+    if !s.starts_with("#") {
+        return match s {
+            "red" => .Some(0xd14d41), "green" => .Some(0x879a39), "blue" => .Some(0x4385be)
+            "purple" => .Some(0x8b7ec8), "cyan" => .Some(0x3aa99f), "orange" => .Some(0xda702c)
+            "yellow" => .Some(0xd0a215), "pink" => .Some(0xce5d97), "white" => .Some(0xffffff)
+            "black" => .Some(0), "gray" | "grey" => .Some(0x878580), _ => .None
+        }
+    }
+    if s.len() != 4 && s.len() != 7 { return .None }
+    let n: u32 = 0
+    for i in 1..s.len() {
+        let .Some(v) = std.enc.hex_nibble(s.byte(i)) else { return .None }
+        n = if s.len() == 4 { n*256 + v.to_u32()*17 } else { n*16 + v.to_u32() }
+    }
+    .Some(n)
+}
+
+priv fn style(s: str, base: Style) -> Style {
+    let st = base
+    for part in s.split(",") {
+        let kv = std.text.split_once(part, ":") ?? continue
+        let .Some(c) = rgb(kv.after.trim()) else { continue }
+        match kv.before.trim() {
+            "fill" => st.fill = .Tint(c)
+            "stroke" => st.edge = .Rim(c)
+            "color" => st.text = .Type(c)
+            _ => {}
+        }
+    }
+    st
+}
+
+priv fn Graph.styles(mut g: Graph, rules: Vec<str>) {
+    let defs: Map<str, Style> = Map.new()
+    for s in rules {
+        let names = first(s)
+        let body = s[names.len()..].trim()
+        if names == "classDef" {
+            let key = first(body)
+            let st = style(body[key.len()..], Style {})
+            for name in key.split(",") { defs.insert(name.clone(), st) }
+        } else if names == "class" {
+            let ids = first(body)
+            let key = body[ids.len()..].trim()
+            for id in ids.split(",") {
+                let i = g.ids.get(id) ?? continue
+                g.nodes[i].class = key.clone()
+            }
+        }
+    }
+    let fallback = defs.get("default") ?? Style {}
+    for i in 1..g.nodes.len() { g.nodes[i].style = defs.get(g.nodes[i].class) ?? fallback }
+    for s in rules {
+        if s.starts_with("style ") {
+            let body = s[6..].trim()
+            let ids = first(body)
+            for id in ids.split(",") {
+                let i = g.ids.get(id) ?? continue
+                g.nodes[i].style = style(body[ids.len()..], g.nodes[i].style)
+            }
+        }
+    }
+}
+
+fn parse_flow(src: Source) -> Graph fails { Bad } {
+    let g = Graph {}
+    let head: view Line = src.lines[0]
+    let dir = head.text[first(head.text).len()..].trim()
+    if !dir.is_empty() { g.dir = direction(dir, head.no)? }
+    let rules: Vec<str> = []
+    for k in 1..src.lines.len() {
+        let row: view Line = src.lines[k]
+        let s: view str = row.text
+        let cmd = first(s)
+        let no = row.no
+        match cmd {
+            "classDef" | "class" | "style" => rules.push(s.to_owned())
+            "subgraph" => {
+                let rest = s[8..].trim()
+                if rest.contains("[") && rest.ends_with("]") {
+                    let pos = rest.find("[") ?? 0
+                    g.open(rest[..pos].trim(), rest[pos+1..rest.len()-1].clone(), no)?
+                } else { g.open(rest, rest, no)? }
+            }
+            "end" => g.close(no)?
+            "direction" => {
+                let d = direction(s[9..].trim(), no)?
+                if g.group == 0 { g.dir = d } else { g.nodes[g.group].dir = .Some(d) }
+            }
+            _ => g.chain(s, no)?
+        }
+    }
+    if !rules.is_empty() { g.styles(rules) }
+    g
+}
+
+fn flow(src: Source, width: f32) -> Drawing needs { look.Metrics } fails { Bad } {
+    let g = parse_flow(src)?
+    g.render(width)?
+}

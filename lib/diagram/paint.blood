@@ -1,0 +1,193 @@
+namespace diagram
+
+@derive(Copy)
+enum Ink { Clear, Back, Panel, Border, Edge, Wire, Text, Quiet, Accent, Tint(u32), Rim(u32), Type(u32) }
+
+fn Ink.color(i: Ink, p: look.Palette) -> ui.Color {
+    match i {
+        .Clear => ui.Color.clear()
+        .Back => p.bg
+        .Panel => p.raised
+        .Border => ui.Color.over_srgb(p.edge, p.muted, 0.46)
+        .Edge => p.edge
+        .Wire => ui.Color.over_srgb(p.muted, p.text, 0.26)
+        .Text => p.text
+        .Quiet => p.side_muted
+        .Accent => p.accent
+        .Tint(rgb) => ui.Color.over_srgb(p.bg, ui.Color.from_rgb(rgb, 1.0), if p.dark { 0.22 } else { 0.30 })
+        .Rim(rgb) => ui.Color.over_srgb(p.muted, ui.Color.from_rgb(rgb, 1.0), 0.68)
+        .Type(rgb) => ui.Color.over_srgb(p.text, ui.Color.from_rgb(rgb, 1.0), 0.37)
+    }
+}
+
+@derive(Copy)
+struct Plate { box: ui.Rect, fill: Ink, edge: Ink, width: f32, radius: f32 }
+struct Word { box: ui.Rect, text: str, ink: Ink, size: f32, face: u8, align: ui.TextAlign }
+@derive(Copy)
+struct Mark {
+    a: ui.canvas.Pt, b: ui.canvas.Pt, c: ui.canvas.Pt
+    ink: Ink, width: f32, dash: bool = false, tri: bool = false
+}
+
+struct Batch { start: u64, end: u64, key: str, bounds: ui.Rect }
+
+fn pt(x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt.new(x, y) }
+
+fn Drawing.plate(mut d: Drawing, box: ui.Rect, fill: Ink, edge: Ink = .Clear, width: f32 = 0.0, radius: f32 = 0.0, back: bool = false) {
+    let q = Plate { box, fill, edge, width, radius }
+    if back { d.backs.push(q) } else { d.plates.push(q) }
+}
+
+fn Drawing.write(mut d: Drawing, text: str, box: ui.Rect, ink: Ink = .Text, size: f32 = 14.0, face: u8 = ui.FACE_REGULAR, align: ui.TextAlign = .Center) {
+    if text.is_empty() { return }
+    let lines = std.text.lines_views(text)
+    let h = size + 4.0
+    let y = box.y + (box.h - lines.len().to_f32()*h)*0.5
+    for line in lines {
+        d.words.push(Word { box: ui.Rect.new(box.x, y, box.w, h), text: line.to_owned(), ink, size, face, align })
+        y += h
+    }
+}
+
+fn Drawing.line(mut d: Drawing, a: ui.canvas.Pt, b: ui.canvas.Pt, ink: Ink = .Wire, width: f32 = 1.35, dash: bool = false) {
+    d.paths.push(Mark { a, b: a.mid(b), c: b, ink, width, dash })
+}
+
+fn Drawing.bend(mut d: Drawing, a: ui.canvas.Pt, b: ui.canvas.Pt, c: ui.canvas.Pt, ink: Ink, width: f32, dash: bool = false) {
+    d.paths.push(Mark { a, b, c, ink, width, dash })
+}
+
+fn Drawing.triangle(mut d: Drawing, a: ui.canvas.Pt, b: ui.canvas.Pt, c: ui.canvas.Pt, ink: Ink) {
+    d.paths.push(Mark { a, b, c, ink, width: 0.0, tri: true })
+}
+
+priv fn transform(r: ui.Rect, dx: f32, dy: f32, k: f32) -> ui.Rect {
+    ui.Rect.new((r.x+dx)*k, (r.y+dy)*k, r.w*k, r.h*k)
+}
+
+priv fn prepare(mut plates: Vec<Plate>, dx: f32, dy: f32, k: f32) {
+    for i in 0..plates.len() {
+        let q = plates[i]
+        plates[i].box = transform(q.box, dx, dy, k)
+        plates[i].radius *= k
+        plates[i].width *= k
+    }
+}
+
+priv fn mix(a: ui.canvas.Pt, b: ui.canvas.Pt, t: f32) -> ui.canvas.Pt {
+    pt(a.x+(b.x-a.x)*t, a.y+(b.y-a.y)*t)
+}
+
+// Some hosts draw a solid stroke regardless of dash_period. Subdivide only
+// dashed runs at layout time, keeping an explicit budget for very long links.
+fn Drawing.dashes(mut d: Drawing) fails { Bad } {
+    let count: u64 = 0
+    for m in d.paths { if m.dash { count += 1 } }
+    if count == 0 { return }
+    let out: Vec<Mark> = []
+    for m in d.paths {
+        if !m.dash { out.push(m); continue }
+        let n = std.num.max(1, (ui.canvas.quad_len(m.a, m.b, m.c)/7.0).to_u64())
+        if out.len()+n > 32768 { fail bad(1, "Too many dashed lines") }
+        for i in 0..n {
+            let t = i.to_f32()/n.to_f32()
+            let u = (i.to_f32()+0.53)/n.to_f32()
+            let a = mix(m.a, m.b, t)
+            let b = mix(m.b, m.c, t)
+            let start = mix(a, b, t)
+            let end = mix(mix(m.a, m.b, u), mix(m.b, m.c, u), u)
+            out.push(Mark { a: start, b: mix(a, b, u), c: end, ink: m.ink, width: m.width })
+        }
+    }
+    d.paths = move out
+}
+
+fn Drawing.finish(mut d: Drawing, dx: f32, dy: f32, k: f32) {
+    prepare(mut d.backs, dx, dy, k)
+    prepare(mut d.plates, dx, dy, k)
+    for i in 0..d.words.len() {
+        let box = d.words[i].box
+        d.words[i].box = transform(box, dx, dy, k)
+        d.words[i].size *= k
+    }
+    let start: u64 = 0
+    while start < d.paths.len() {
+        let end = start
+        let strokes: u64 = 0
+        let tris: u64 = 0
+        let x: f32 = 1e9
+        let y: f32 = 1e9
+        let right: f32 = -1e9
+        let bottom: f32 = -1e9
+        while end < d.paths.len() && strokes < ui.canvas.CTX_STROKES && tris < ui.canvas.CTX_TRIS {
+            let m = d.paths[end]
+            m.a = pt((m.a.x+dx)*k, (m.a.y+dy)*k)
+            m.b = pt((m.b.x+dx)*k, (m.b.y+dy)*k)
+            m.c = pt((m.c.x+dx)*k, (m.c.y+dy)*k)
+            m.width *= k
+            x = std.num.min(x, std.num.min(m.a.x, std.num.min(m.b.x, m.c.x)))
+            y = std.num.min(y, std.num.min(m.a.y, std.num.min(m.b.y, m.c.y)))
+            right = std.num.max(right, std.num.max(m.a.x, std.num.max(m.b.x, m.c.x)))
+            bottom = std.num.max(bottom, std.num.max(m.a.y, std.num.max(m.b.y, m.c.y)))
+            if m.tri { tris += 1 } else { strokes += 1 }
+            d.paths[end] = m
+            end += 1
+        }
+        d.batches.push(Batch { start, end, key: "path$start", bounds: ui.Rect.new(x-3.0, y-3.0, right-x+6.0, bottom-y+6.0) })
+        start = end
+    }
+}
+
+priv fn visible(b: ui.Rect, size: ui.Size) -> bool {
+    b.x < size.w && b.y < size.h && b.right() > 0.0 && b.bottom() > 0.0
+}
+
+priv fn plates<M>(items: Vec<Plate>, x: f32, y: f32, size: ui.Size, p: look.Palette, mut v: ui.View<M>) {
+    for q in items {
+        let box = q.box.offset(x, y)
+        if visible(box, size) {
+            let _ = v.paint_rect(ui.PaintRect { at: box, fill: q.fill.color(p), radius: q.radius, border_color: q.edge.color(p), border_w: q.width })
+        }
+    }
+}
+
+/// Place this in a viewport-sized stack. Apply the origin to marks, including offscreen origins.
+pub fn draw<M>(d: Drawing, at: ui.Rect, p: look.Palette, mut v: ui.View<M>) {
+    let size = ui.Size { w: v.width(), h: v.height() }
+    let x = at.x
+    let y = at.y
+    if !d.error.is_empty() || !visible(ui.Rect.new(x, y, d.size.w, d.size.h), size) { return }
+    let style = v.style(ui.Style { clip_children: true })
+    v.stack("diagram", ui.Box { h: .Fill, style }) { mut v =>
+        if !v.is_probe {
+            plates(d.backs, x, y, size, p, mut v)
+            for batch in d.batches {
+                if !visible(batch.bounds.offset(x, y), size) { continue }
+                v.canvas_static(batch.key, size) { mut c =>
+                    for i in batch.start..batch.end {
+                        let m = d.paths[i]
+                        let a = m.a.translate(x, y)
+                        let b = m.b.translate(x, y)
+                        let end = m.c.translate(x, y)
+                        let ink = m.ink.color(p)
+                        if m.tri { c.tri_solid(a, b, end, ink, 0) }
+                        else {
+                            c.quad_bezier(a, b, end, ui.canvas.StrokeStyle {
+                                ink, width: m.width, caps: ui.CAP_ROUND
+                            })
+                        }
+                    }
+                }
+            }
+            v.stack("labels", ui.Box.fill()) { mut v =>
+                plates(d.plates, x, y, size, p, mut v)
+                for w in d.words {
+                    let box = w.box.offset(x, y)
+                    if visible(box, size) {
+                        let _ = v.paint_text(w.text, ui.PaintText { at: box, color: w.ink.color(p), font: ui.Font.aligned(w.size, w.face, w.align) })
+                    }
+                }
+            }
+        }
+    }
+}
