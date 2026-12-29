@@ -261,3 +261,23 @@ test "a click places the caret inside a link on the current line, and opens it f
         assert (out.map { a => a is .OpenLink { .. } }).contains(true)
     }
 }
+
+test "hidden properties can't be reached or removed by typing" {
+    provide { look.Metrics.Fixed } {
+        for src in ["---\na: 1\n---\none\ntwo", "---\na: 1\n---\n", "---\na: 1\n---"] {
+            let s = edit.State.open(src, "note")
+            s.focused = true
+            s.rewind()
+            s.set_head(.Some(40.0))
+            s.settle(600.0, 400.0)
+            assert s.head_y() == .Some(PAD_TOP + TITLE_H)
+            assert s.line_y(3) == PAD_TOP + TITLE_H + 40.0
+            press_all(mut s, [.Up, .Left, .Backspace])
+            assert s.doc.text().trim() == src.trim()
+            let out: Vec<edit.Action> = []
+            edit.on(mut s, .Key { key: .Char { ch: 'a' }, mods: ui.Mods { cmd: true } }, mut out)
+            typed(mut s, "new")
+            assert s.doc.text() == "---\na: 1\n---\nnew"
+        }
+    }
+}

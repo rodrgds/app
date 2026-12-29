@@ -17,6 +17,11 @@ pub struct State {
     pub text_pt: f32 = 17.0
     /// Shown above the text, scrolling with it.
     pub title: str = ""
+    /// Height of the panel the app draws between title and text for the note's properties. The
+    /// frontmatter is hidden and can't be typed in while this is set.
+    head: Option<f32> = .None
+    /// First line after the hidden frontmatter.
+    body: u64 = 0
     pub images: Vec<edit.Image> = []
     failed: Set<str> = Set.new()
     /// Lines that may hold a layout. Those far off the screen are dropped.
@@ -135,6 +140,7 @@ pub fn State.selection(s: edit.State) -> (edit.Pos, edit.Pos) {
 pub fn State.settle(mut s: edit.State, width: f32, height: f32) needs { look.Metrics } {
     s.width = width
     s.height = height
+    s.hide_front()
     s.top = std.num.min(s.top, s.doc.lines.len() - 1)
     s.lay(s.top)
     while s.off < 0.0 && s.top > 0 {
@@ -169,7 +175,35 @@ pub fn State.settle(mut s: edit.State, width: f32, height: f32) needs { look.Met
     s.kept_to = high
 }
 
-fn head_h(s: edit.State) -> f32 { PAD_TOP + (if s.title.is_empty() { 0.0 } else { TITLE_H }) }
+fn head_h(s: edit.State) -> f32 { PAD_TOP + (if s.title.is_empty() { 0.0 } else { TITLE_H }) + (s.head ?? 0.0) }
+
+/// Give the properties panel its height. What is on screen moves with it.
+pub fn State.set_head(mut s: edit.State, head: Option<f32>) {
+    if s.top == 0 && s.off < 0.0 { s.off -= (head ?? 0.0) - (s.head ?? 0.0) }
+    s.head = head
+}
+
+/// Top of the properties panel in the pane, unless it is scrolled away.
+pub fn State.head_y(s: edit.State) -> Option<f32> {
+    if s.top > 0 || s.head is .None || s.off >= 0.0 { return .None }
+    .Some(-s.off - (s.head ?? 0.0))
+}
+
+pub fn State.head_height(s: edit.State) -> f32 { s.head ?? 0.0 }
+
+/// Find where the text starts and keep caret and selection out of the hidden lines.
+fn State.hide_front(mut s: edit.State) {
+    s.body = 0
+    if s.head is .None || s.doc.lines[0].text != "---" { return }
+    for i in 1..s.doc.lines.len() { if s.doc.lines[i].text == "---" { s.body = i + 1; break } }
+    if s.body == 0 { return }
+    // A note that ends with its properties still needs a line to write on.
+    if s.body == s.doc.lines.len() { s.doc.open_end() }
+    s.caret = s.below_front(s.caret)
+    s.anchor = s.below_front(s.anchor)
+}
+
+fn State.below_front(s: edit.State, p: edit.Pos) -> edit.Pos { if p.line < s.body { edit.Pos { line: s.body, col: 0 } } else { p } }
 
 /// Top of a line relative to the viewport. The line must be laid out or above the viewport.
 fn State.line_y(mut s: edit.State, line: u64) -> f32 needs { look.Metrics } {
@@ -198,7 +232,7 @@ pub fn State.reveal(mut s: edit.State) needs { look.Metrics } {
     let y = s.line_y(s.caret.line) + s.doc.lines[s.caret.line].laid.top + c.row.to_f32() * h
     let margin: f32 = 36.0
     if y < margin { s.off -= margin - y } else if y + h > s.height - margin { s.off += y + h - (s.height - margin) }
-    if s.caret.line == 0 && c.row == 0 { s.top = 0; s.off = -head_h(s) }
+    if s.caret.line <= s.body && c.row == 0 { s.top = 0; s.off = -head_h(s) }
     s.settle(s.width, s.height)
 }
 
@@ -282,6 +316,8 @@ fn State.vertical(mut s: edit.State, down: bool, extend: bool, rows: u64) needs 
 /// Replace the selection. New lines take the file's own ending.
 pub fn State.insert(mut s: edit.State, text: str) {
     let (a, b) = s.selection()
+    a = s.below_front(a)
+    b = s.below_front(b)
     if a != b { s.doc.seal() }
     let plain = text.replace("\r\n", "\n")
     s.caret = s.doc.replace(a, b, if s.doc.eol == .CrLf { plain.replace("\n", "\r\n") } else { plain }, s.caret)
@@ -482,7 +518,7 @@ pub fn on(mut s: edit.State, move msg: edit.Msg, mut out: Vec<edit.Action>) need
         .Up => { s.drag = .None; return }
         .Down { x, y, clicks, shift, cmd } => {
             s.focused = true
-            if s.top == 0 && y < -s.off - 14.0 && !s.title.is_empty() { out.push(.Title); return }
+            if s.top == 0 && y < -s.off - (s.head ?? 0.0) - 14.0 && !s.title.is_empty() { out.push(.Title); return }
             let p = s.hit(x, y)
             let lx = x - s.doc.lines[p.line].laid.left
             if s.doc.lines[p.line].laid.block is .Task { .. } && lx < -2.0 && lx > -LIST_STEP - 4.0 {

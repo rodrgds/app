@@ -100,7 +100,7 @@ fn State.lay(mut s: edit.State, i: u64) needs { look.Metrics } {
     s.kept_to = std.num.max(s.kept_to, i + 1)
     if s.gallery_at(i) is .Some(g) { s.lay_gallery(g.0, g.1); return }
     let active = s.focused && i >= std.num.min(s.anchor.line, s.caret.line) && i <= std.num.max(s.anchor.line, s.caret.line)
-    let key = (s.width.to_u64() * 2 + (if active { 1 } else { 0 }) + 2).to_u32()
+    let key = (s.width.to_u64() * 2 + (if active { 1 } else { 0 }) + (if i < s.body { 1000000 } else { 2 })).to_u32()
     // Every row of a table depends on the widths of all the others.
     let edges: Vec<f32> = if table_line(s.doc.lines[i].text) { s.columns(i) } else { [] }
     for e in edges { key = key.wrapping_mul(31).wrapping_add(e.to_u32()) }
@@ -267,6 +267,7 @@ fn State.lay_line(mut s: edit.State, i: u64, key: u32, active: bool, edges: Vec<
             _ => {}
         }
     }
+    if i < s.body { o.h = 0.0 }
     s.doc.lines[i].laid = move o
 }
 

@@ -189,11 +189,11 @@ pub fn draw<M: std.Clone + std.Storable>(s: edit.State, p: look.Palette, mut v: 
     v.stack("editor", ui.Box { w: .Fill, h: .Fill, style: box }) { mut v =>
         let y = -s.off
         if s.top == 0 && !s.title.is_empty() {
-            write(mut v, s.title, s.left, y - TITLE_H, s.width, 48.0, p.text, s.text_pt * 2.0, look.SERIF)
+            write(mut v, s.title, s.left, y - TITLE_H - (s.head ?? 0.0), s.width, 48.0, p.text, s.text_pt * 2.0, look.SERIF)
         }
         let i = s.top
         while i < s.doc.lines.len() && y - s.doc.lines[i].laid.lift < s.height {
-            s.paint_line(i, s.left, y, p, mut v)
+            if i >= s.body { s.paint_line(i, s.left, y, p, mut v) }
             y += s.doc.lines[i].laid.h
             i += 1
         }

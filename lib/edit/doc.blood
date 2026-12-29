@@ -80,6 +80,14 @@ pub fn Doc.text(d: edit.Doc) -> str {
     o
 }
 
+/// Add an empty last line. It only reaches the file with a real edit.
+fn Doc.open_end(mut d: edit.Doc) {
+    let n = d.lines.len()
+    d.lines[n - 1].eol = d.eol
+    d.lines.push(edit.Ln { text: "" })
+    d.restate(n, n + 1)
+}
+
 pub fn Doc.end(d: edit.Doc) -> edit.Pos {
     let l = d.lines.len() - 1
     edit.Pos { line: l, col: d.lines[l].text.len() }
