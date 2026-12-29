@@ -82,3 +82,17 @@ test "legacy labels and their colors match new quick adds" {
         assert search(s, "Important").len() == 2 && search(s, "ımportant").len() == 2
     }
 }
+
+test "one malformed event cannot hide valid calendar neighbors" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("tinta-events")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let root = temp.path()
+        let _ = vault.create(root, EVENTS, r#"{"version":1,"day":"2027-01-01","events":[
+            {"calendarName":"A","title":"Later","start":"2027-01-03","allDay":true},
+            {"calendarName":"B","title":"Bad","start":"no","allDay":true}, null,
+            {"calendarName":"A","title":"First","start":"2027-01-01","allDay":true}]}"#)?
+        let s = load(root, "2027-01-01")?
+        assert s.events.len() == 2 && s.events[0].title == "First" && s.events[1].title == "Later"
+    }
+}

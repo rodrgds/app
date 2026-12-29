@@ -48,22 +48,24 @@ priv fn stamp(text: str, all_day: bool) -> (str, str) needs { std.sys.Clock } fa
 priv fn calendar(raw: str) -> Vec<Event> needs { std.sys.Clock } fails { Error } {
     if raw.len() > 2000000 { fail .Invalid(EVENTS) }
     let data = std.json.Value.parse(raw) catch { _ => fail .Invalid(EVENTS) }
-    let rows = data.get("events") ?? .Null
+    let .Some(rows) = data.get_view("events") else { fail .Invalid(EVENTS) }
     if number(data, "version", 0) != 1 || !valid_date(field(data, "day")) || !rows.is_array() || rows.len() > 10000 {
         fail .Invalid(EVENTS)
     }
     let events: Vec<Event> = []
     let calendars: Vec<str> = []
     for i in 0..rows.len() {
-        let .Some(row) = rows.at_view(i) else { fail .Invalid(EVENTS) }
+        let .Some(row) = rows.at_view(i) else { continue }
         let start = field(row, "start")
         let end = field(row, "end")
         let title = field(row, "title")
-        let calendar_name = field(row, "calendarName")
-        let .Some(all_day) = (row.get("allDay") ?? .Null).as_bool() else { fail .Invalid(EVENTS) }
-        if title.trim() == "" || !(row.get("calendarName") ?? .Null).is_str() { fail .Invalid(EVENTS) }
-        let (date, start_time) = stamp(start, all_day)?
-        let (end_date, end_time) = if end == "" { ("", "") } else { stamp(end, all_day)? }
+        let .Some(name) = row.get_view("calendarName") else { continue }
+        let .Some(calendar_name) = name.as_str() else { continue }
+        let .Some(flag) = row.get_view("allDay") else { continue }
+        let .Some(all_day) = flag.as_bool() else { continue }
+        if title.trim_view() == "" { continue }
+        let (date, start_time) = stamp(start, all_day) ?? continue
+        let (end_date, end_time) = if end == "" { ("", "") } else { stamp(end, all_day) ?? continue }
         let code = field(row, "googleRef")
         if !calendars.contains(calendar_name) { calendars.push(calendar_name.clone()) }
         events.push(Event {
