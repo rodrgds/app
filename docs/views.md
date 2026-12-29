@@ -39,6 +39,18 @@ Ctrl works in place of Cmd for these. Cmd+F finds in the open note, Cmd+Shift+A 
 anywhere, Cmd+; adds a property, Cmd+E shows the page on the website, Cmd+Option+Left and Right
 step through daily notes. Everything else is in `app/features.blood`.
 
+## Phone
+
+Below 680 pt with a touch screen the app has its own layout: a header, a drawer, a round button at the
+bottom left and sheets. The gesture rules are written at the top of `app/mobile.blood`.
+
+- `look.modal` turns into a sheet by itself. Contents that need a height take it from
+  `p.sheet.room(v.height())`.
+- Ask `p.sheet.on` before giving something to press less than `look.TOUCH` (44 pt).
+- Nothing may depend on hovering or on a key.
+- `RGO_PHONE=1` opens the app as a phone (`RGO_PHONE=360x740` for another size) and `RGO_TOUCH` plays
+  a finger for pictures. `app/finger.blood` lists its steps.
+
 ## Speed and memory
 
 These two goals outrank features. Measure them in a release build and put the numbers in the report.
