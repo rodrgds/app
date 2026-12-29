@@ -8,7 +8,8 @@ files. A place is a view that knows its content.
 
 Short and flat: Tasks, Notes, People, Quarters, Daily, then Site with its own places (Posts, Pages,
 CV, Uses, Faves, Socials). No individual files, no Favorites copy of Notes, no Trips for now. The
-small calendar stays at the bottom. Its collapse button must not take a row of its own.
+small calendar stays at the bottom. Its collapse button sits first in the tab
+bar and stays there when the sidebar is hidden.
 
 ## Places
 
@@ -28,6 +29,13 @@ small calendar stays at the bottom. Its collapse button must not take a row of i
   by the app itself. With the caret inside, the text shows with the diagram under it.
 - **Site** (`lib/site`): writing for rgo.pt. Posts at a glance with status, quick new post, an editor
   that suits a post, pictures, preview, checks and publishing.
+
+## Mouse
+
+A right click opens `look.menu` at the pointer for what is under it (a tab, a card, a task), never a
+window in the middle. A middle click or Cmd+click on something that opens a note opens it in a new
+tab, and a middle click on a tab closes it. What can be undone needs no confirmation: it shows an
+Undo for a few seconds.
 
 ## Metadata
 
