@@ -1,6 +1,6 @@
 import {openWindow} from "./window.js";
 import {renderer, FACES} from "./render.js";
-import {files, picture} from "./files.js";
+import {files, picture, post} from "./files.js";
 import {input} from "./input.js";
 
 const canvas = document.querySelector("canvas");
@@ -101,7 +101,7 @@ function status(p,n,dark,typing,more,blocked) {
   const next = read(p,n);
   if (page !== next) {
     page = next;
-    if (page !== current()) history.replaceState(null,"",page ? "#"+encodeURIComponent(page) : "/");
+    if (page !== current()) history.replaceState(null,"",page ? "/#"+encodeURIComponent(page) : "/");
   }
   const name = dark ? "dark" : "light";
   if (name !== themeName) {
@@ -111,6 +111,66 @@ function status(p,n,dark,typing,more,blocked) {
     localStorage.setItem("theme", name);
   }
 }
+// Every draft gets a short-lived URL at an opaque origin. The frame may
+// request only image IDs in the site's own media manifest.
+function preview(vault) {
+  let pane, timer, pending, y = 0;
+  let requested = new Set();
+  addEventListener("message",async e=>{
+    if (!pane || e.source !== pane.contentWindow || e.origin !== "null") return;
+    if (e.data?.rgo === "y" && Number.isFinite(e.data.y)) y=e.data.y;
+    if (e.data?.rgo !== "pictures" || !Array.isArray(e.data.ids)) return;
+    const batch = requested;
+    for (const id of e.data.ids.slice(0,100)) {
+      if (batch !== requested || !pane) return;
+      if (typeof id !== "string" || !/^[0-9]{1,20}$/.test(id) || batch.has(id)) continue;
+      batch.add(id);
+      try {
+        const blob = await vault.media(id);
+        if (!blob) continue;
+        const reader = new FileReader();
+        reader.onload = () => {
+          if (batch === requested) pane?.contentWindow.postMessage({rgo:"picture",id,url:reader.result},"*");
+        };
+        reader.readAsDataURL(blob);
+      } catch { /* Missing pictures keep the site's placeholder. */ }
+    }
+  });
+  return {
+    rgo_preview(active,x,top,w,h) {
+      if (!active) {
+        if (pane) { pane.remove(); pane=null; clearInterval(timer); pending=null; y=0; }
+        return;
+      }
+      if (!pane) {
+        pane=document.createElement("iframe");
+        pane.title="Site preview";
+        pane.sandbox="allow-scripts allow-popups";
+        pane.onload=()=>pane?.contentWindow.postMessage({rgo:"y",y},"*");
+        canvas.parentElement.append(pane);
+        timer=setInterval(()=>{ if (!pending) send(107); },150);
+      }
+      pane.hidden=!w;
+      if (w) Object.assign(pane.style,{left:x+"px",top:top+"px",width:w+"px",height:h+"px"});
+    },
+    async rgo_draft(p,n) {
+      const target = pending = pane;
+      let code=0;
+      try {
+        const r=await post("preview",read(p,n));
+        const path=await r.text();
+        if (target !== pane) return;
+        code=r.status;
+        host.at=r.headers.get("X-Rgo-Preview-Path") || "";
+        if ((code===200 || code===422) && /^\/frame\/[a-f0-9]{48}$/.test(path)) {
+          requested=new Set();
+          pane.src=path;
+        }
+      } catch { host.at=""; }
+      if (target === pane) { pending=null; send(108,0,code); }
+    }
+  };
+}
 async function main() {
   const [wasm, vault, painter] = await Promise.all([
     fetch("/app.wasm").then(r=>r.arrayBuffer()), files(), renderer(canvas),
@@ -118,12 +178,13 @@ async function main() {
   ]);
   draw = painter[1];
   host.env = {
+    ...preview(vault),
     rgo_wall:()=>BigInt(Date.now())*1000000n,
     rgo_offset:ns=>BigInt(-new Date(Number(ns/1000000n)).getTimezoneOffset()*60),
     rgo_now:()=>BigInt(Math.floor(performance.now()*1e6)),
     rgo_next:vault.next,
     rgo_info:(p,n,k)=>vault.info(read(p,n),k),
-    rgo_field:(k,p,n)=>write(p,n,k===4 ? host.text : k===2 ? current() : k===3 ? color() : vault.field(k)),
+    rgo_field:(k,p,n)=>write(p,n,k===8 ? host.at : k===9 ? location.search : k===4 ? host.text : k===2 ? current() : k===3 ? color() : vault.field(k)),
     rgo_queue:(op,p,n,q,m)=>vault.enqueue(op,read(p,n),read(q,m)),
     rgo_link:(p,n)=>{ const url=read(p,n); if(!/^(https?:\/\/|mailto:)/.test(url)) return false; window.open(url,"_blank","noopener,noreferrer"); return true; },
     rgo_status:status,
@@ -132,18 +193,26 @@ async function main() {
     blood_ui_clipboard_read:(_,p,n)=>BigInt(write(p,n,host.clipboard)),
     blood_ui_image:upload,
     blood_ui_image_release:(_,id)=>{textures.get(Number(id))?.close?.(); textures.delete(Number(id)); return 1n;},
-    blood_ui_measure_text:(_,p,n,size)=>{ metrics.font=size+"px system-ui"; return metrics.measureText(read(p,n)).width; },
+    blood_ui_adopt:handle=>handle,
+    blood_ui_measure_text:(_,p,n,size,face)=>{ metrics.font=(FACES[face] ?? FACES[0]).replace("{s}",size); return metrics.measureText(read(p,n)).width; },
     blood_ui_gpu_fence:()=>0n, blood_ui_present_frame:()=>0n, blood_ui_toggle_fullscreen:()=>0n,
-    blood_ui_a11y_update:()=>0n, blood_ui_font_metrics:()=>0n, blood_ui_set_ime_cursor:()=>0n, blood_ui_set_overlay_hits:()=>0n
+    blood_ui_a11y_update:()=>0n, blood_ui_font_metrics:(_,size,face,out)=>{
+      metrics.font=(FACES[face] ?? FACES[0]).replace("{s}",size);
+      const m=metrics.measureText("H");
+      new Float32Array(host.memory.buffer,out,4).set([m.fontBoundingBoxAscent,m.fontBoundingBoxDescent,0,m.actualBoundingBoxAscent]);
+      return 4n;
+    }, blood_ui_set_ime_cursor:()=>0n, blood_ui_set_overlay_hits:()=>0n
   };
   resize();
   ui = await openWindow(wasm,width,height,matchMedia("(prefers-reduced-motion: reduce)").matches,host);
-  send();
+  const navigate = () => send(location.search && !location.hash ? 109 : 102);
+  if (location.search && !location.hash) navigate();
+  else send();
   vault.start(send);
   input(canvas,send,host,()=>frame,ui);
   addEventListener("resize",resize);
   visualViewport?.addEventListener("resize",resize);
-  addEventListener("hashchange",()=>send(102));
+  addEventListener("popstate",navigate);
   addEventListener("pagehide",()=>send(100));
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js",{updateViaCache:"none"});
 }

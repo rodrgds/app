@@ -1,0 +1,129 @@
+// Run from the repository root with Playwright and its Chromium installed.
+const {chromium} = require("playwright");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const http = require("node:http");
+const os = require("node:os");
+const path = require("node:path");
+const {spawn} = require("node:child_process");
+const {setTimeout: delay} = require("node:timers/promises");
+
+const dir = fs.mkdtempSync(path.join(os.tmpdir(),"rgo-web-"));
+const vault = path.join(dir,"vault"), file = path.join(vault,"notes/Test.md");
+const port = 20000 + Math.floor(Math.random()*20000), origin = "http://127.0.0.1:"+port;
+const headers = {Origin:origin, "X-Rgo":"1"};
+const post = (name, body="", h=headers)=>fetch(origin+"/api/"+name,{method:"POST",body,headers:h,signal:AbortSignal.timeout(6000)});
+const change = (op, path, text="", version="", to="")=>post("file",JSON.stringify({op,path,text,version,to}));
+const contents = ()=>fs.readFileSync(file,"utf8");
+
+async function until(check) {
+  for (let i=0;i<100;i++) { if (await check()) return; await delay(50); }
+  throw Error("Timed out waiting for "+check);
+}
+
+async function api() {
+  assert.equal((await post("bundle","",{...headers,Origin:"https://other.invalid"})).status,403);
+  assert.equal((await post("bundle","",{Origin:origin})).status,403);
+  const hostStatus = await new Promise((resolve,reject)=>{
+    http.get(origin,{headers:{Host:"other.invalid"}},r=>{ r.resume(); resolve(r.statusCode); }).on("error",reject);
+  });
+  assert.equal(hostStatus,403);
+  assert.equal((await fetch(origin+"/notes/Test.md")).ok,false);
+  assert.equal((await fetch(origin+"/api/bundle")).ok,false);
+  const response=await post("bundle");
+  assert.equal(response.status,200);
+  assert.equal(response.headers.get("access-control-allow-origin"),null);
+  const rows=await response.json();
+  assert.ok(rows.every(r=>!r.path.startsWith(".") && !r.path.includes("/.") && !r.path.includes("escape")));
+  assert.ok(rows.some(r=>r.path==="notes/Test.md" && r.text===contents()));
+  for (const name of ["../out.md","/out.md","a/../../out.md",".git/a.md","notes/.obsidian/a.md",".trash/a.md","escape/out.md"]) {
+    assert.equal((await change("create",name,"No")).ok,false,name);
+  }
+  assert.equal(fs.existsSync(path.join(dir,"out.md")),false);
+  assert.equal((await post("file","[]")).ok,false);
+  const first=await change("create","notes/Other.md","First");
+  assert.equal(first.status,200);
+  const version=await first.text();
+  assert.equal((await change("create","notes/Other.md","No")).status,409);
+  const write=await change("write","notes/Other.md","Second",version);
+  assert.equal(write.status,200);
+  const next=await write.text();
+  for (const op of ["write","trash","rename"]) assert.equal((await change(op,"notes/Other.md","No",version,"notes/New.md".repeat(Number(op==="rename")))).status,409);
+  assert.equal((await change("rename","notes/Other.md","",next,"notes/New.md")).status,200);
+  assert.equal(fs.readFileSync(path.join(vault,"notes/New.md"),"utf8"),"Second");
+  assert.equal((await change("trash","notes/New.md","",next)).status,204);
+  assert.equal(fs.existsSync(path.join(vault,"notes/New.md")),false);
+  assert.ok(fs.readdirSync(path.join(vault,".trash")).length);
+  console.log("Host, Origin, header, hidden files, traversal, symlinks, versions, create, rename and trash passed");
+}
+
+async function browser(br) {
+  const ctx=await br.newContext({viewport:{width:1100,height:800}});
+  const page=await ctx.newPage();
+  const errors=[];
+  page.on("pageerror",err=>errors.push(err.message));
+  await page.addInitScript(()=>{
+    const proto=CanvasRenderingContext2D.prototype, fill=proto.fillText, clear=proto.clearRect;
+    window.runs=[];
+    proto.fillText=function(text,x,y,...args){ window.runs.push({text,x,y}); return fill.call(this,text,x,y,...args); };
+    proto.clearRect=function(...args){ if(this.canvas.isConnected) window.runs=[]; return clear.apply(this,args); };
+  });
+  const rendered = value=>page.waitForFunction(value=>window.runs.some(run=>run.text.includes(value)),value,{timeout:5000});
+  await page.goto(origin+"/?file=notes%2FTest.md");
+  await rendered("Example");
+  await page.mouse.click(332,145);
+  await page.keyboard.type("Browser");
+  await until(()=>contents().includes("Browser"));
+  await until(()=>page.evaluate(()=>localStorage.getItem("rgo-outbox-v1")==="[]"));
+  fs.writeFileSync(file,"External edit\n");
+  await rendered("External");
+  console.log("Browser edit saved and external edit rendered");
+  await page.waitForFunction(()=>navigator.serviceWorker.controller!==null,null,{timeout:7000});
+  await ctx.setOffline(true);
+  await page.mouse.click(332,145);
+  await page.keyboard.type("Offline");
+  await rendered("Offline");
+  assert.equal(contents(),"External edit\n");
+  await page.reload();
+  await rendered("Offline");
+  await ctx.setOffline(false);
+  await until(()=>contents().includes("Offline"));
+  await until(()=>page.evaluate(()=>localStorage.getItem("rgo-outbox-v1")==="[]"));
+  console.log("Offline reload and reconnect passed");
+  await ctx.setOffline(true);
+  await page.mouse.click(332,145);
+  await page.keyboard.type("Local");
+  fs.writeFileSync(file,"Other writer\n");
+  await ctx.setOffline(false);
+  await rendered("Keep mine");
+  assert.equal(contents(),"Other writer\n");
+  const pos=await page.evaluate(()=>window.runs.find(r=>r.text==="Keep mine"));
+  await page.mouse.click(pos.x+10,pos.y-4);
+  await until(()=>contents().includes("Local"));
+  assert.deepEqual(errors,[]);
+  console.log("Stale save raised the app conflict bar and Keep mine saved the local edit");
+  await ctx.close();
+}
+
+async function run() {
+  fs.mkdirSync(path.dirname(file),{recursive:true});
+  fs.writeFileSync(file,"Example note\n");
+  fs.mkdirSync(path.join(vault,".obsidian"));
+  fs.writeFileSync(path.join(vault,".obsidian/private.md"),"private");
+  fs.symlinkSync(dir,path.join(vault,"escape"));
+  const log=fs.openSync(path.join(dir,"server.log"),"w");
+  const server=spawn("timeout",["120","build/web/server"],{env:{...process.env,RGO_VAULT:vault,RGO_ORIGIN:origin,RGO_PORT:String(port),RGO_BIND:"127.0.0.1",RGO_STATIC:"build/web/static",RGO_PREVIEW:""},detached:true,stdio:["ignore",log,log]});
+  fs.closeSync(log);
+  let br;
+  try {
+    await until(async()=>{assert.equal(server.exitCode,null);return fetch(origin).then(r=>r.ok,()=>false);});
+    await api();
+    br=await chromium.launch();
+    await browser(br);
+  } finally {
+    await br?.close();
+    if (server.exitCode===null) server.kill();
+    fs.rmSync(dir,{recursive:true,force:true});
+  }
+}
+run().catch(e=>{console.error(e);process.exitCode=1;});

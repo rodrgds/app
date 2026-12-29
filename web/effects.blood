@@ -1,6 +1,8 @@
 namespace app
 
 shareable extern service PageHost {
+    fn draft(body: [u8]) = "rgo_draft"
+    fn preview(active: bool, x: f32, y: f32, w: f32, h: f32) = "rgo_preview"
     fn wall() -> i64 = "rgo_wall"
     fn offset(ns: i64) -> i64 = "rgo_offset"
     fn now() -> u64 = "rgo_now"

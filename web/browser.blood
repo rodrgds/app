@@ -2,7 +2,7 @@ namespace app
 
 linear struct Browser {
     model: State
-    surface: ui.web.Surface<Msg>
+    surface: webui.Surface<Msg>
     volume: std.sys.MemoryVolume
 }
 
@@ -28,7 +28,8 @@ pub fn open_surface(width: f32, height: f32, reduced: bool) -> u64 {
         model.show(page_for(if page == "" { TASKS } else { page.clone() }), false)
         let volume = std.sys.MemoryVolume.new()
         std.sys.VolumeSwap.swap(mut volume)
-        let surface = ui.web.Surface.open<Msg>(width, height, reduced)
+        let surface = webui.Surface.open<Msg>(width, height, reduced)
+        surface.shell.core = ui.engine.ShellCore.adopt_host(1, .Dark)
         match move std.hot.try_box_new<Browser>(Browser { model: move model, surface: move surface, volume: move volume }) {
             .Ok(h) => h
             .Err(s) => { drop_browser(move s); 0 }
@@ -100,6 +101,14 @@ pub fn step_surface(handle: u64, now_ns: u64, kind: u32, mods: u32, a: i32, b: i
                 ui.dispatch_with(mut s.surface.win, mut s.model, .Settle, draw, { mut m, move msg, move cmds => update_browser(mut m, move msg, move cmds) })
             }
             let rev = s.model.edits
+            if kind == 107 && s.model.next_draft() is .Some(body) { PageHost.draft(body) }
+            if kind == 108 {
+                s.model.previewed(match a { 200 => .Ready, 422 => .Problems, 0 => .Offline, _ => .Refused(a.to_u64()) }, value(8))
+                s.surface.win.invalidate()
+            }
+            if kind == 109 {
+                ui.dispatch_with(mut s.surface.win, mut s.model, .Link(value(9)), draw, { mut m, move msg, move cmds => update_browser(mut m, move msg, move cmds) })
+            }
             if kind == 104 {
                 s.surface.win.input_with(mut s.model, .Commit { text: value(4) }, draw, { mut m, move msg, move cmds => update_browser(mut m, move msg, move cmds) })
             }
@@ -109,8 +118,11 @@ pub fn step_surface(handle: u64, now_ns: u64, kind: u32, mods: u32, a: i32, b: i
             if more { s.surface.win.invalidate() }
             let path = match s.model.tabs[s.model.at].page { .Note(p) | .View(p) => p.clone(), _ => "" }
             let typing = s.model.current() is .Some(i) && s.model.notes[i].board is .None && !s.model.finding()
+            if s.model.preview_box() is .Some(box) {
+                PageHost.preview(true, box.x, box.y, box.w, box.h)
+            } else { PageHost.preview(s.model.preview is .Some, 0.0, 0.0, 0.0, 0.0) }
             PageHost.status(path, s.model.dark, typing, more || s.model.find.pending, s.model.notes.any { n => n.conflict })
-            ui.web.write_header(h, mut header)
+            webui.write_header(h, mut header)
         }
         std.sys.VolumeSwap.swap(mut s.volume)
         result

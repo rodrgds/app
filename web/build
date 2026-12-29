@@ -9,13 +9,28 @@ next=$(mktemp -d "$out/source.XXXXXX")
 trap 'rm -rf "$next"' EXIT
 git archive HEAD workspace.blood app assets lib | tar -xf - -C "$next"
 cp web/*.blood "$next/app/"
+# Do not lower the AppKit entry point or its WKWebView into the Wasm module.
+rm "$next/app/pane.blood"
+sed -i '/^pub fn main()/,$d' "$next/app/main.blood"
+echo 'pub fn main() -> u8 { 0 }' >> "$next/app/main.blood"
+sed -i '/name: "mac"/d; /name: "objc"/d' "$next/app/package.blood"
 sed -i "s/^fn State.upload(/fn State.upload_desktop(/" "$next/app/pictures.blood"
+# The sample uses fixed-width OutlineText and removes text drawn by DOM inputs.
+# Use the host text path and keep text fields in the same canvas as the editor.
+mkdir -p "$next/lib/surface"
+printf '%s\n' 'Package { name: "webui", deps: [Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }, Dep { name: "ui.authority", source: .Blood }, Dep { name: "ui.doc", source: .Blood }, Dep { name: "abi", source: .Blood }] }' > "$next/lib/surface/package.blood"
+sed -e 's/namespace ui.web/namespace webui/' -e '/^pub fn Surface.step_with</,/^}/s/) -> FrameHeader {/) -> FrameHeader needs { ui.WindowHost } {/' \
+    -e 's/s.win.step_with(app, mut s.shell, ui.OutlineText {}, draw)/s.win.step_host_with(app, mut s.shell, draw)/' \
+    -e '/^    filter_non_editable_runs(/,/^    )$/c\
+    s.runs.clear()\
+    for run in fb.runs.view_of() { s.runs.push(run) }
+' "$B/pkg/ui/web/surface.blood" > "$next/lib/surface/surface.blood"
 sed -e 's/ffi: Ffi {}/ffi: Ffi { symbols: ["open_surface", "step_surface", "edit_surface", "close_surface", "read_surface_*", "rgo_*"], common: Link { ld_flags: ["--allow-undefined"] } }/' \
     -e '/deps: \[/a\
-        Dep { name: "ui.web", source: .Blood }
+        Dep { name: "webui", source: .Path { path: "../lib/surface" } }
 ' "$next/app/package.blood" > "$next/manifest"
 mv "$next/manifest" "$next/app/package.blood"
-sed -n '/^\/\/ Reborrow/,$p' "$B/tools/ui-preview/frame.blood" | sed 's/<State>/<Browser>/g' >> "$next/app/browser.blood"
+sed -n '/^\/\/ Reborrow/,$p' "$B/tools/ui-preview/frame.blood" | sed 's/<State>/<Browser>/g;s/ui.web./webui./g' >> "$next/app/browser.blood"
 rsync -rc --delete --exclude /package.lock "$next/" "$ws/"
 cd "$ws"
 blood pkg lock

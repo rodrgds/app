@@ -1,7 +1,7 @@
 const notice = document.querySelector("output");
 const journal = "rgo-outbox-v1";
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-const post = (route, body = "") => fetch("/api/" + route, {
+export const post = (route, body = "") => fetch("/api/" + route, {
   method: "POST", headers: {"X-Rgo":"1"}, body, signal: AbortSignal.timeout(30000)
 });
 const change = (op, path, text = "", version = "", to = "") => ({op, path, version, text, to});
@@ -163,6 +163,11 @@ export async function files() {
     next() { active = changes.pop(); return !active ? 0 : active.removed ? 2 : 1; },
     field: n => n ? active?.text : active?.path,
     info: (path, n) => BigInt(n === 2 ? Number(path === conflict?.op.path) : view.get(path)?.[n ? "size" : "time"] ?? 0),
+    media(id) {
+      const media = JSON.parse(view.get("site/assets/media.json")?.text || "{}");
+      const item = media.files?.find(f => String(f.id) === id);
+      if (item && /^[^.\\/][^\\/]*\.(png|jpe?g|gif|webp)$/i.test(item.file)) return picture("site/assets/" + item.file);
+    },
     enqueue,
     start(send) {
       emit = send; status(); flush(); watch();
