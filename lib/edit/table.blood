@@ -76,3 +76,37 @@ fn State.table_enter(mut s: edit.State) -> bool {
     s.new_row(line, cuts)
     true
 }
+
+/// All rows, including the separator, move as one surface. The first
+/// line remembers the position for rows laid out on the next scroll.
+fn State.pan_table(mut s: edit.State, line: u64, to: f32) {
+    let first = line
+    while first > 0 && table_line(s.doc.lines[first - 1].text) { first -= 1 }
+    s.doc.lines[first].laid.pan = to
+    let i = first
+    while i < s.doc.lines.len() && table_line(s.doc.lines[i].text) {
+        if s.doc.lines[i].laid.limit > 0.0 {
+            s.doc.lines[i].laid.pan = to
+            s.doc.lines[i].laid.left = -to
+        }
+        i += 1
+    }
+}
+
+fn State.reveal_column(mut s: edit.State) {
+    let line = s.caret.line
+    let o: view edit.Laid = s.doc.lines[line].laid
+    if o.limit <= 0.0 || !(o.block is .TableRow { .. }) { return }
+    let x = o.cell(s.caret.col).x
+    // The caret line has just populated the column cache. Tab should
+    // bring the whole destination cell into view when it fits.
+    let left = x - 4.0
+    let right = x + 12.0
+    for j in 1..s.edges.len() {
+        if x >= s.edges[j] { continue }
+        if s.edges[j] - s.edges[j - 1] <= s.width { left = s.edges[j - 1]; right = s.edges[j] }
+        break
+    }
+    if left < o.pan { s.pan_to(line, left) }
+    else if right > o.pan + s.width { s.pan_to(line, right - s.width) }
+}

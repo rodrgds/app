@@ -134,12 +134,16 @@ fn State.columns(mut s: edit.State, i: u64) -> Vec<f32> needs { look.Metrics } {
     if s.table == now && !s.edges.is_empty() { return s.edges.clone() }
     // Measuring every cell on each key would be slow, so only the longest of each column are.
     let longest: Vec<Vec<edit.Wide>> = []
+    let words: Vec<edit.Wide> = []
     let k = first
     while k < s.doc.lines.len() && k < first + TABLE_ROWS && table_line(s.doc.lines[k].text) {
         let _ = mark.line(s.doc.lines[k].text, s.doc.lines[k].state, mut s.doc.scratch)
         let cuts = pipes(s.doc.lines[k].text)
         for c in 1..cuts.len() {
-            if c > longest.len() { longest.push([]) }
+            if c > longest.len() {
+                longest.push([])
+                words.push(edit.Wide { line: k, from: 0, to: 0, size: 0 })
+            }
             if s.doc.scratch.block is .TableRule { continue }
             let cell = s.doc.lines[k].text[cuts[c - 1] + 1..cuts[c]]
             let from = cuts[c - 1] + 1 + (cell.len() - cell.trim_start().len())
@@ -148,7 +152,17 @@ fn State.columns(mut s: edit.State, i: u64) -> Vec<f32> needs { look.Metrics } {
             for sp in s.doc.scratch.spans {
                 let a = std.num.max(sp.start.to_u64(), from)
                 let b = std.num.min(sp.end.to_u64(), to)
-                if a < b && (sp.flags & (mark.SYNTAX | mark.HIDDEN)) == 0 { size += b - a }
+                if a >= b || (sp.flags & (mark.SYNTAX | mark.HIDDEN)) != 0 { continue }
+                size += b - a
+                // Keep one word candidate even if its cell is not one of the longest.
+                let start = a
+                for j in a..=b {
+                    if j < b && !std.text.is_ascii_space(s.doc.lines[k].text.byte(j)) { continue }
+                    if j - start > words[c - 1].size {
+                        words[c - 1] = edit.Wide { line: k, from: start, to: j, size: j - start }
+                    }
+                    start = j + 1
+                }
             }
             let at = longest[c - 1].len()
             while at > 0 && longest[c - 1][at - 1].size < size { at -= 1 }
@@ -160,16 +174,35 @@ fn State.columns(mut s: edit.State, i: u64) -> Vec<f32> needs { look.Metrics } {
         k += 1
     }
     let widths: Vec<f32> = []
+    let minimum: Vec<f32> = []
+    let room = s.width
     for column in longest {
         let widest: f32 = 24.0
         for w in column {
             let _ = mark.line(s.doc.lines[w.line].text, s.doc.lines[w.line].state, mut s.doc.scratch)
             widest = std.num.max(widest, s.cell_width(w, s.doc.scratch.block is .TableRow { header: true }))
         }
+        let word = words[widths.len()]
+        let _ = mark.line(s.doc.lines[word.line].text, s.doc.lines[word.line].state, mut s.doc.scratch)
+        let token = s.cell_width(word, s.doc.scratch.block is .TableRow { header: true })
+        widest = std.num.max(widest, token)
+        let floor = std.num.max(std.num.min(widest, 96.0), std.num.min(token, 160.0)) + CELL_GAP
+        minimum.push(floor)
+        room -= floor
         widths.push(widest + CELL_GAP)
     }
+    let sizes = share(widths, s.width)
+    for c in 0..sizes.len() {
+        if sizes[c] >= minimum[c] { continue }
+        // Only the space beyond the word minima may shrink. A negative
+        // remainder becomes horizontal overflow, shared by every row.
+        for j in 0..widths.len() { widths[j] -= minimum[j] }
+        let extra = share(widths, std.num.max(room, 0.0))
+        for j in 0..sizes.len() { sizes[j] = minimum[j] + extra[j] }
+        break
+    }
     let edges: Vec<f32> = [0.0]
-    for w in share(widths, s.width) { edges.push(edges[edges.len() - 1] + w) }
+    for w in sizes { edges.push(edges[edges.len() - 1] + w) }
     s.table = now
     s.edges = edges.clone()
     edges
@@ -184,7 +217,7 @@ fn State.lay(mut s: edit.State, i: u64) needs { look.Metrics } {
     let active = s.focused && s.interacted && i == s.caret.line
     let key = (s.width.to_u64() * 2 + (if active { 1 } else { 0 }) + (if i < s.body { 1000000 } else { 2 })).to_u32()
     // Every row of a table depends on the widths of all the others.
-    let edges: Vec<f32> = if table_line(s.doc.lines[i].text) { s.columns(i) } else { [] }
+    let edges: Vec<f32> = if allows_media(s.doc.lines[i].state) && table_line(s.doc.lines[i].text) { s.columns(i) } else { [] }
     for e in edges { key = key.wrapping_mul(31).wrapping_add(e.to_u32()) }
     if active { key = key.wrapping_mul(31).wrapping_add(s.caret.col.to_u32()) | 0x2000_0000 }
     // The box of a callout has room under its last line.
@@ -200,7 +233,14 @@ fn State.lay(mut s: edit.State, i: u64) needs { look.Metrics } {
         s.doc.lines[i].laid.h += 14.0
         return
     }
+    let pan = if edges.len() > 1 { s.doc.lines[s.table.first].laid.pan } else { 0.0 }
     s.lay_line(i, key, active, edges, .None)
+    if edges.len() > 1 && s.doc.lines[i].laid.block is .TableRow { .. } | .TableRule {
+        let limit = std.num.max(0.0, edges[edges.len() - 1] - s.width)
+        s.doc.lines[i].laid.limit = limit
+        s.doc.lines[i].laid.pan = std.num.min(limit, pan)
+        s.doc.lines[i].laid.left = -s.doc.lines[i].laid.pan
+    }
     if s.doc.lines[i].laid.block is .Callout { s.doc.lines[i].laid.top = CALLOUT_PAD; s.doc.lines[i].laid.h += CALLOUT_PAD }
     if last && s.callout_of(i) is .Some { s.doc.lines[i].laid.h += CALLOUT_PAD }
 }

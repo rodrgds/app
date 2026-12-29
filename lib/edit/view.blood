@@ -269,7 +269,7 @@ pub fn State.caret_box(s: edit.State) -> Option<ui.Rect> {
         if o.key == 0 { return .None }
         if i == s.caret.line {
             let c = o.cell(s.caret.col)
-            if o.strip is .Some && (o.left + c.x < 0.0 || o.left + c.x > s.width) { return .None }
+            if (o.strip is .Some || o.limit > 0.0) && (o.left + c.x < 0.0 || o.left + c.x > s.width) { return .None }
             let h = std.f32.round(o.size * 1.3)
             return .Some(rect(s.left + o.left + c.x, y - o.lift + o.top + c.row.to_f32() * o.row_h + std.f32.round((o.row_h - h) / 2.0), 2.0, h))
         }
@@ -289,7 +289,7 @@ pub fn draw<M: std.Clone + std.Storable>(s: edit.State, p: look.Palette, mut v: 
         }
         let i = s.top
         while i < s.doc.lines.len() && y - s.doc.lines[i].laid.lift < s.height {
-            if i >= s.body && s.doc.lines[i].laid.strip is .None { s.paint_line(i, s.left, y, p, mut v) }
+            if i >= s.body && s.doc.lines[i].laid.strip is .None && s.doc.lines[i].laid.limit == 0.0 { s.paint_line(i, s.left, y, p, mut v) }
             y += s.doc.lines[i].laid.h
             i += 1
         }
@@ -322,6 +322,14 @@ pub fn draw<M: std.Clone + std.Storable>(s: edit.State, p: look.Palette, mut v: 
             }
             if s.mark_of(i, p) is .Some(m) {
                 v.col_ix(i, look.over(s.left + m.1.x, y - o.lift + m.1.y, m.1.w, m.1.w)) { mut v => look.icon(mut v, "icon", m.0, m.1.w, m.2) }
+            }
+            if o.limit > 0.0 && o.strip is .None {
+                v.col_ix(i, look.over(s.left, y, s.width, o.h)) { mut v =>
+                    let clip = v.style(ui.Style { clip_children: true })
+                    v.stack("table", ui.Box { w: .Fixed(s.width), h: .Fixed(o.h), style: clip }) { mut v =>
+                        s.paint_line(i, 0.0, 0.0, p, mut v)
+                    }
+                }
             }
             if o.picture_w > 0.0 {
                 if s.image(o.targets[0]) is .Some(im) && im.id.raw != 0 {

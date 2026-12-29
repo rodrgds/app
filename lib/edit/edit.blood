@@ -292,6 +292,7 @@ pub fn State.reveal(mut s: edit.State) needs { look.Metrics } {
     }
     s.lay(s.caret.line)
     s.reveal_tile()
+    s.reveal_column()
     let c = s.doc.lines[s.caret.line].laid.cell(s.caret.col)
     let h = s.doc.lines[s.caret.line].laid.row_h
     let y = s.line_y(s.caret.line) + s.doc.lines[s.caret.line].laid.top + c.row.to_f32() * h

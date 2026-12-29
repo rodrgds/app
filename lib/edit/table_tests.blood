@@ -33,3 +33,27 @@ test "Enter preserves the row, inserts below the header rule, and exits a blank 
         assert s.doc.text() == "| a | b |\n| - | - |\n|  |  |\n| 1 | 2 |\noutside\n\nend"
     }
 }
+
+test "a narrow table keeps words intact and pans its header, cells and hit targets together" {
+    provide { look.Metrics.Fixed } {
+        let s = edit.State.open("intro\n| Place | Season | People | Camera | Color |\n| --- | --- | --- | --- | --- |\n| Harbour | Winter | Rodrigo | Rangefinder | Yellow |\nnext", "")
+        s.settle(264.0, 480.0)
+        let y = s.line_y(3) + 10.0
+        assert s.doc.lines[3].laid.rows == 1
+        assert s.slides(y) && !s.slides(s.line_y(0) + 4.0)
+        let out: Vec<edit.Action> = []
+        edit.on(mut s, .Wheel { y, dx: -600.0, dy: 0.0 }, mut out)
+        let left = s.doc.lines[3].laid.left
+        assert left < 0.0 && left == s.doc.lines[1].laid.left && s.doc.lines[4].laid.left == 0.0
+        let col = s.doc.lines[3].text.find("Yellow") ?? 0
+        let x = left + s.doc.lines[3].laid.cell(col).x
+        assert x > 0.0 && x < 264.0 && s.hit(x, y) == edit.Pos { line: 3, col }
+        edit.on(mut s, .Wheel { y, dx: 700.0, dy: 0.0 }, mut out)
+        assert s.doc.lines[3].laid.left == 0.0
+        s.move_to(edit.Pos { line: 3, col }, false)
+        s.reveal()
+        assert s.doc.lines[3].laid.left == left
+        s.settle(840.0, 480.0)
+        assert !s.slides(y) && s.doc.lines[3].laid.left == 0.0
+    }
+}
