@@ -1,0 +1,27 @@
+namespace look
+
+priv fn shine(c: ui.Color) -> f32 { 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b }
+
+/// How far apart two colors are, as WCAG counts it.
+priv fn apart(a: ui.Color, b: ui.Color) -> f32 {
+    let (x, y) = (shine(a) + 0.05, shine(b) + 0.05)
+    if x > y { x / y } else { y / x }
+}
+
+test "text reads on every sheet, quiet text too, in both themes" {
+    for p in [dark(), light()] {
+        for name in PAPERS {
+            let q = note_palette(p, name, "")
+            assert q.bg != p.bg
+            assert apart(q.text, q.bg) >= 7.0
+            assert apart(q.side_muted, q.bg) >= 4.5
+            assert apart(q.muted, q.bg) >= 3.5
+            assert apart(q.accent, q.bg) >= 3.0
+        }
+        for name in SCENES {
+            let q = note_palette(p, "", name)
+            assert apart(q.text, q.bg) >= 7.0 && apart(q.side_muted, q.bg) >= 4.5
+        }
+        assert note_palette(p, "sparkling", "nothing").bg == p.bg
+    }
+}

@@ -1,0 +1,40 @@
+/// The colors a note can have as its paper, by the name kept in its `color` property. A card and the
+/// open note are the same sheet, so both take the palette `on_paper` makes for it.
+namespace look
+
+pub const PAPERS: [str; 11] = ["red", "orange", "yellow", "green", "cyan", "blue", "navy", "purple", "pink", "brown", "gray"]
+
+/// The color as 0xRRGGBB. Deep in the dark and pale in the light, so text reads on all of them.
+pub fn paper_rgb(name: str, dark: bool) -> Option<u32> {
+    let (deep, pale): (u32, u32) = match name {
+        "red" => (0x76202F, 0xF7BDB4)
+        "orange" => (0x733619, 0xF7C6A0)
+        "yellow" => (0x654A0C, 0xF7E7A1)
+        "green" => (0x2A5137, 0xD3E6B4)
+        "cyan" => (0x115752, 0xB4DFD3)
+        "blue" => (0x225273, 0xBDDDED)
+        "navy" => (0x2C3D69, 0xC5D0EE)
+        "purple" => (0x4C336B, 0xDCCDEE)
+        "pink" => (0x6E3452, 0xF5D1DE)
+        "brown" => (0x4E4135, 0xE7DBC8)
+        "gray" => (0x2F2E2C, 0xE9E7DE)
+        _ => return .None
+    }
+    .Some(if dark { deep } else { pale })
+}
+
+pub fn paper(p: Palette, name: str) -> Option<ui.Color> { .Some(ui.Color.from_rgb(paper_rgb(name, p.dark)?, 1.0)) }
+
+/// The palette for what lies on a colored sheet. Its greys become shades of the sheet, and its colors
+/// move towards the text, since most of them vanish on a sheet of a similar one.
+pub fn on_paper(p: Palette, sheet: ui.Color) -> Palette {
+    let ink = if p.dark { ui.Color.from_rgb(0xF1EFE6, 1.0) } else { ui.Color.from_rgb(0x1B1A19, 1.0) }
+    Palette {
+        bg: sheet, text: ink
+        raised: sheet.mix_srgb(ink, 0.08), hover: sheet.mix_srgb(ink, 0.08), active: sheet.mix_srgb(ink, 0.15), line: sheet.mix_srgb(ink, 0.14), edge: sheet.mix_srgb(ink, 0.22)
+        faint: sheet.mix_srgb(ink, 0.46), muted: sheet.mix_srgb(ink, 0.70), side_muted: sheet.mix_srgb(ink, 0.82)
+        accent: p.accent.mix_srgb(ink, 0.55), accent_hover: ink, highlight: sheet.mix_srgb(ink, 0.32)
+        red: p.red.mix_srgb(ink, 0.55), yellow: p.yellow.mix_srgb(ink, 0.55), green: p.green.mix_srgb(ink, 0.55), cyan: p.cyan.mix_srgb(ink, 0.55), blue: p.blue.mix_srgb(ink, 0.55), purple: p.purple.mix_srgb(ink, 0.55)
+        ..p
+    }
+}

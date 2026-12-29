@@ -1,0 +1,231 @@
+/// Drawings for the bottom of a note, by the name kept in its `background` property. Each is a small
+/// SVG with nothing behind it, made in the colors of the sheet it lies on, so any of them goes with
+/// any color. They are quiet on purpose: text runs over them.
+namespace look
+
+pub const SCENES: [str; 9] = ["hills", "dunes", "sea", "forest", "night", "city", "music", "food", "books"]
+/// Height of a drawing for its width.
+pub const SCENE_RATIO: f32 = 0.75
+
+pub fn is_scene(name: str) -> bool {
+    for s in SCENES { if s == name { return true } }
+    false
+}
+
+/// The sheet a note with this drawing has when it has no color of its own.
+pub fn scene_rgb(name: str, dark: bool) -> u32 {
+    let (deep, pale): (u32, u32) = match name {
+        "hills" => (0x35424F, 0xDCE6EA)
+        "dunes" => (0x5B3524, 0xF8DEC4)
+        "sea" => (0x1C4858, 0xCDE6EA)
+        "forest" => (0x24443A, 0xD8E8D6)
+        "night" => (0x262B4A, 0xD6DAF0)
+        "city" => (0x40304F, 0xEBDCEA)
+        "music" => (0x434E4B, 0xDFE6E0)
+        "food" => (0x2B4C52, 0xD9E9E6)
+        _ => (0x4A372C, 0xEFE3D3)
+    }
+    if dark { deep } else { pale }
+}
+
+/// The sheet of a note: its own color, or the one its drawing brings.
+pub fn sheet_rgb(color: str, scene: str, dark: bool) -> Option<u32> {
+    if paper_rgb(color, dark) is .Some(own) { return .Some(own) }
+    if is_scene(scene) { .Some(scene_rgb(scene, dark)) } else { .None }
+}
+
+/// The palette for a note with this color and drawing.
+pub fn note_palette(p: Palette, color: str, scene: str) -> Palette {
+    if sheet_rgb(color, scene, p.dark) is .Some(rgb) { on_paper(p, ui.Color.from_rgb(rgb, 1.0)) } else { p }
+}
+
+fn part(a: u32, b: u32, shift: u32, k: f32) -> u32 {
+    let from = ((a >> shift) & 255).to_f32()
+    let to = ((b >> shift) & 255).to_f32()
+    std.f32.round(from + (to - from) * k).to_u32() << shift
+}
+
+fn blend(a: u32, b: u32, k: f32) -> u32 { part(a, b, 16, k) | part(a, b, 8, k) | part(a, b, 0, k) }
+
+const HEX: str = "0123456789abcdef"
+
+fn hex(rgb: u32) -> str {
+    let out = "#"
+    for i in 0..6 {
+        let at = ((rgb >> (20 - i.to_u32() * 4)) & 15).to_u64()
+        out.push(HEX[at..at + 1])
+    }
+    out
+}
+
+/// Turns the colors a drawing is planned in into the ones for its sheet.
+@derive(Copy)
+struct Brush { base: u32, dark: bool, k: f32 }
+
+fn Brush.of(b: Brush, deep: u32, pale: u32) -> str { hex(blend(if b.dark { deep } else { pale }, b.base, b.k)) }
+
+fn shape(mut out: str, fill: str, d: str) { out.push("<path fill=\"$fill\" d=\"$d\"/>") }
+fn curve(mut out: str, ink: str, width: f32, d: str) { out.push("<path fill=\"none\" stroke=\"$ink\" stroke-width=\"$width\" stroke-linecap=\"round\" stroke-linejoin=\"round\" d=\"$d\"/>") }
+fn dot(mut out: str, fill: str, x: f32, y: f32, r: f32) { out.push("<circle fill=\"$fill\" cx=\"$x\" cy=\"$y\" r=\"$r\"/>") }
+fn block(mut out: str, fill: str, x: f32, y: f32, w: f32, h: f32, r: f32 = 0.0) { out.push("<rect fill=\"$fill\" x=\"$x\" y=\"$y\" width=\"$w\" height=\"$h\" rx=\"$r\"/>") }
+
+/// A fir standing at `x`, `y`, made of three skirts.
+fn fir(mut out: str, fill: str, x: f32, y: f32, h: f32) {
+    let w = h * 0.23
+    let d = "M$x ${y - h}"
+    d.push("L${x + w * 0.55} ${y - h * 0.62}H${x + w * 0.28}L${x + w * 0.8} ${y - h * 0.33}H${x + w * 0.42}L${x + w} ${y - h * 0.06}H${x + w * 0.14}V${y + 4.0}")
+    d.push("H${x - w * 0.14}V${y - h * 0.06}H${x - w}L${x - w * 0.42} ${y - h * 0.33}H${x - w * 0.8}L${x - w * 0.28} ${y - h * 0.62}H${x - w * 0.55}Z")
+    shape(mut out, fill, d)
+}
+
+/// The SVG of a drawing on a sheet of the note's color, or of its own.
+pub fn scene(name: str, color: str, dark: bool) -> str {
+    let own = paper_rgb(color, dark)
+    let b = Brush { base: own ?? scene_rgb(name, dark), dark, k: if own is .Some { 0.5 } else { 0.0 } }
+    let out = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"400\" height=\"300\" viewBox=\"0 0 400 300\">"
+    match name {
+        "hills" => hills(mut out, b)
+        "dunes" => dunes(mut out, b)
+        "sea" => sea(mut out, b)
+        "forest" => forest(mut out, b)
+        "night" => night(mut out, b)
+        "city" => city(mut out, b)
+        "music" => music(mut out, b)
+        "food" => food(mut out, b)
+        _ => books(mut out, b)
+    }
+    out.push("</svg>")
+    out
+}
+
+fn hills(mut out: str, b: Brush) {
+    dot(mut out, b.of(0xB98A5E, 0xF6C98F), 292.0, 142.0, 27.0)
+    shape(mut out, b.of(0x44565F, 0xBFD3D6), "M0 196L58 150L92 176L150 118L204 176L236 154L300 204L346 172L400 206V300H0Z")
+    shape(mut out, b.of(0x55686F, 0xE9F1F1), "M150 118L176 146L162 142L152 152L140 140L128 140Z")
+    shape(mut out, b.of(0x3F5D54, 0xA5C4AE), "M0 232C50 200 96 196 150 220S250 256 306 228S378 206 400 214V300H0Z")
+    shape(mut out, b.of(0x34514A, 0x86AD92), "M0 272C64 240 128 246 190 266S320 284 400 246V300H0Z")
+    for t in [(38.0f32, 262.0f32, 34.0f32), (60.0, 256.0, 44.0), (84.0, 257.0, 30.0), (338.0, 274.0, 40.0), (362.0, 266.0, 52.0)] { fir(mut out, b.of(0x284039, 0x5F8B72), t.0, t.1, t.2) }
+}
+
+fn dunes(mut out: str, b: Brush) {
+    dot(mut out, b.of(0xC4763C, 0xF39C5E), 106.0, 138.0, 30.0)
+    shape(mut out, b.of(0x74452B, 0xF1C49B), "M0 214C60 176 118 172 176 204C232 178 306 160 400 206V300H0Z")
+    shape(mut out, b.of(0x653A25, 0xE6AE80), "M306 172C286 200 300 224 340 246C360 256 384 262 400 262V206C366 186 334 172 306 172Z")
+    shape(mut out, b.of(0x8A5231, 0xEBB586), "M0 258C70 214 142 208 214 246C280 222 340 224 400 248V300H0Z")
+    shape(mut out, b.of(0x70412A, 0xDB9B6C), "M142 219C120 242 148 270 214 300H330C290 272 250 262 214 246C188 232 166 222 142 219Z")
+    curve(mut out, b.of(0x4C5B3A, 0x7F9A62), 9.0, "M318 262V206M318 242C300 242 300 236 300 222M318 234C336 234 336 226 336 214")
+}
+
+fn sea(mut out: str, b: Brush) {
+    dot(mut out, b.of(0xC98350, 0xF5AE78), 286.0, 176.0, 38.0)
+    shape(mut out, b.of(0x256072, 0xA6D3DA), "M0 178H400V300H0Z")
+    for t in [(262.0f32, 188.0f32, 48.0f32), (270.0, 199.0, 34.0), (276.0, 210.0, 20.0)] { block(mut out, b.of(0x9A7A5E, 0xF7CFA8), t.0, t.1, t.2, 3.5, 1.75) }
+    shape(mut out, b.of(0xC9CFC6, 0xFFFFFF), "M112 176V122C130 138 140 154 146 176Z")
+    shape(mut out, b.of(0x9FB0AE, 0xF0F5F2), "M106 176V134C94 148 86 162 82 176Z")
+    shape(mut out, b.of(0x7B4634, 0xC97B5A), "M76 182H152C148 194 140 200 130 200H94C84 200 78 192 76 182Z")
+    shape(mut out, b.of(0x1F5365, 0x86C0CB), "M0 222C24 210 44 210 66 222S108 234 132 222S176 210 200 222S242 234 266 222S310 210 334 222S378 234 400 222V300H0Z")
+    shape(mut out, b.of(0x194657, 0x68AAB8), "M0 256C28 242 50 242 76 256S124 270 152 256S200 242 228 256S276 270 304 256S356 242 400 260V300H0Z")
+}
+
+fn forest(mut out: str, b: Brush) {
+    dot(mut out, b.of(0x8E9A6C, 0xF2E3A6), 128.0, 128.0, 24.0)
+    let far = b.of(0x32594B, 0xB4D0B8)
+    for i in 0..13 { fir(mut out, far, i.to_f32() * 34.0 - 4.0, 238.0, 72.0 + (i * 29 % 40).to_f32()) }
+    shape(mut out, far, "M0 232H400V300H0Z")
+    let mid = b.of(0x294D41, 0x8DB596)
+    for i in 0..10 { fir(mut out, mid, i.to_f32() * 45.0 + 8.0, 268.0, 84.0 + (i * 37 % 46).to_f32()) }
+    shape(mut out, mid, "M0 262H400V300H0Z")
+    let near = b.of(0x1B3730, 0x5E8F6D)
+    for t in [(16.0f32, 138.0f32), (62.0, 104.0), (334.0, 116.0), (384.0, 156.0)] { fir(mut out, near, t.0, 296.0, t.1) }
+    shape(mut out, near, "M0 290C100 276 300 276 400 290V300H0Z")
+}
+
+fn night(mut out: str, b: Brush) {
+    let star = b.of(0xA9AFD3, 0x8E97CB)
+    for i in 0..26 { dot(mut out, star, (i * 157 % 397).to_f32(), 14.0 + (i * 83 % 178).to_f32(), 0.9 + (i % 3).to_f32() * 0.55) }
+    shape(mut out, b.of(0xD8CBA0, 0xF4DB92), "M318 92A34 34 0 1 0 348 142A28 28 0 0 1 318 92Z")
+    curve(mut out, star, 1.6, "M84 74L128 58")
+    shape(mut out, b.of(0x343B63, 0xB5BCE2), "M0 226C60 190 120 192 176 218S300 250 400 204V300H0Z")
+    let near = b.of(0x1A1E37, 0x868FC4)
+    for t in [(22.0f32, 62.0f32), (52.0, 84.0), (80.0, 54.0), (322.0, 58.0), (352.0, 88.0), (384.0, 66.0)] { fir(mut out, near, t.0, 276.0, t.1) }
+    shape(mut out, near, "M0 268C90 256 150 282 220 284S350 262 400 266V300H0Z")
+    // A tent with the lamp on.
+    shape(mut out, b.of(0xC98C4E, 0xF3B975), "M176 284L212 236L248 284Z")
+    shape(mut out, b.of(0x8D5B3A, 0xDD945B), "M212 236L248 284H226Z")
+}
+
+fn city(mut out: str, b: Brush) {
+    dot(mut out, b.of(0xB06A6E, 0xF3A9A0), 210.0, 170.0, 48.0)
+    let far = b.of(0x523F63, 0xD4BEDA)
+    for t in [(0.0f32, 178.0f32, 44.0f32), (52.0, 152.0, 36.0), (96.0, 190.0, 50.0), (152.0, 164.0, 34.0), (232.0, 184.0, 42.0), (282.0, 146.0, 38.0), (330.0, 176.0, 70.0)] { block(mut out, far, t.0, t.1, t.2, 130.0, 2.0) }
+    let near = b.of(0x2C2039, 0xA98DB8)
+    let lit = b.of(0xD9A860, 0xFBE3AE)
+    let n: u64 = 0
+    for t in [(18.0f32, 206.0f32, 50.0f32), (74.0, 226.0, 40.0), (120.0, 196.0, 46.0), (172.0, 236.0, 58.0), (236.0, 212.0, 44.0), (286.0, 190.0, 52.0), (344.0, 222.0, 56.0)] {
+        block(mut out, near, t.0, t.1, t.2, 110.0, 2.0)
+        let y = t.1 + 11.0
+        while y < 290.0 {
+            let x = t.0 + 8.0
+            while x + 6.0 < t.0 + t.2 - 4.0 {
+                n += 1
+                if n * 7 % 11 < 4 { block(mut out, lit, x, y, 5.0, 7.0, 1.0) }
+                x += 11.0
+            }
+            y += 15.0
+        }
+    }
+    curve(mut out, near, 2.0, "M143 196V172M312 190V160")
+}
+
+fn music(mut out: str, b: Brush) {
+    dot(mut out, b.of(0x232826, 0x55605B), 176.0, 292.0, 142.0)
+    for i in 0..7 {
+        let r = 62.0 + i.to_f32() * 11.0
+        curve(mut out, b.of(0x343B38, 0x6B7772), 1.4, "M${176.0 - r} 292A$r $r 0 0 1 ${176.0 + r} 292")
+    }
+    curve(mut out, b.of(0x56605B, 0x93A09A), 3.0, "M76 222A122 122 0 0 1 118 184M104 238A90 90 0 0 1 134 212")
+    dot(mut out, b.of(0xB5633F, 0xE58A5C), 176.0, 292.0, 48.0)
+    dot(mut out, b.of(0xD9A066, 0xF7C58F), 176.0, 292.0, 30.0)
+    dot(mut out, b.of(0x232826, 0x55605B), 176.0, 292.0, 6.0)
+    curve(mut out, b.of(0x8D9893, 0xA9B4AE), 6.0, "M362 150L350 226L282 262")
+    dot(mut out, b.of(0x6C7772, 0x8E9A94), 362.0, 150.0, 17.0)
+    dot(mut out, b.of(0x8D9893, 0xC4CEC8), 362.0, 150.0, 8.0)
+    curve(mut out, b.of(0xB5633F, 0xE58A5C), 11.0, "M290 258L272 268")
+}
+
+fn food(mut out: str, b: Brush) {
+    let steam = b.of(0x47696E, 0xB4D2CF)
+    curve(mut out, steam, 5.0, "M150 168C136 150 164 138 150 118M196 160C182 142 210 128 196 106M242 168C228 150 256 138 242 118")
+    curve(mut out, b.of(0x8E5F3D, 0xC98F62), 7.0, "M392 120L232 206M372 100L214 200")
+    out.push("<ellipse fill=\"${b.of(0x8B4A35, 0xD9785A)}\" cx=\"196\" cy=\"212\" rx=\"142\" ry=\"26\"/>")
+    out.push("<ellipse fill=\"${b.of(0xB98146, 0xF1BD79)}\" cx=\"196\" cy=\"213\" rx=\"128\" ry=\"20\"/>")
+    let noodle = b.of(0xDDB673, 0xFBE2AC)
+    curve(mut out, noodle, 4.0, "M92 214C112 202 132 226 152 212S192 202 212 216M104 222C126 212 146 232 168 220S206 212 226 224M124 206C142 198 160 212 178 204")
+    dot(mut out, b.of(0xE4E0D2, 0xFFFFFF), 258.0, 208.0, 17.0)
+    dot(mut out, b.of(0xD98B3A, 0xF6A94C), 260.0, 209.0, 8.5)
+    let leaf = b.of(0x5C7E46, 0x7FAA5E)
+    for t in [(222.0f32, 204.0f32), (232.0, 222.0), (206.0, 226.0), (292.0, 214.0)] { dot(mut out, leaf, t.0, t.1, 4.0) }
+    shape(mut out, b.of(0x8B4A35, 0xD9785A), "M54 212C58 276 112 318 196 318S334 276 338 212C318 236 262 242 196 242S74 236 54 212Z")
+    curve(mut out, b.of(0xB06A4C, 0xEDA083), 4.0, "M76 262C106 284 150 292 196 292S286 284 316 262")
+}
+
+fn books(mut out: str, b: Brush) {
+    let spines = [
+        (14.0f32, 168.0f32, 34.0f32, 0xA8523Bu32, 0xE58F74u32), (50.0, 146.0, 26.0, 0x3D6B66, 0x8DBDB5), (78.0, 184.0, 40.0, 0xC08D43, 0xF2C987)
+        (120.0, 156.0, 30.0, 0x59466E, 0xB9A5CF), (152.0, 174.0, 24.0, 0x6F7F4A, 0xB8C78D), (178.0, 140.0, 36.0, 0x8C3F45, 0xDD8C8E)
+    ]
+    for t in spines {
+        let line = b.of(blend(t.3, 0xF1EFE6, 0.38), blend(t.4, 0xFFFFFF, 0.6))
+        block(mut out, b.of(t.3, t.4), t.0, t.1, t.2, 160.0, 3.0)
+        block(mut out, line, t.0 + 6.0, t.1 + 14.0, t.2 - 12.0, 3.0, 1.5)
+        block(mut out, line, t.0 + 6.0, t.1 + 21.0, t.2 - 12.0, 3.0, 1.5)
+    }
+    shape(mut out, b.of(0x3F5C7C, 0x9BB8D3), "M218 296L254 162L284 170L248 304Z")
+    // A plant beside them.
+    let leaf = b.of(0x55744A, 0x93B884)
+    shape(mut out, leaf, "M336 250C300 236 288 206 292 176C322 186 338 214 336 250Z")
+    shape(mut out, b.of(0x466340, 0x7AA36C), "M340 250C330 206 342 168 366 146C384 182 374 222 340 250Z")
+    shape(mut out, leaf, "M344 252C352 222 372 206 398 200C396 228 378 248 344 252Z")
+    shape(mut out, b.of(0xB06443, 0xE39B78), "M306 248H376L366 304H316Z")
+    block(mut out, b.of(0xC47853, 0xEDB192), 300.0, 242.0, 82.0, 13.0, 3.0)
+}
