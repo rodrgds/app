@@ -35,7 +35,9 @@ Pins, card backgrounds and portraits live in the note's own frontmatter (`pinned
 ## Shortcuts
 
 His own: Cmd+P notes, Cmd+Shift+P commands, Cmd+Shift+F search everything, Cmd+Shift+E sidebar.
-Ctrl works in place of Cmd for these. Everything else is in `app/features.blood`.
+Ctrl works in place of Cmd for these. Cmd+F finds in the open note, Cmd+Shift+A adds a task from
+anywhere, Cmd+; adds a property, Cmd+E shows the page on the website, Cmd+Option+Left and Right
+step through daily notes. Everything else is in `app/features.blood`.
 
 ## Speed and memory
 

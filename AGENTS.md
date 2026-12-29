@@ -73,5 +73,21 @@ tools/pkg NAME lint
 tools/pkg NAME test
 tools/pkg app run app.NAME_demo.main
 blood check && blood test   # everything, before finishing
-blood build app.main -o build/rgo-app
+STAGED=1 BOX=main tools/pkg mark check   # stage what is in the git index into build/pkg/main
+tools/bundle install        # release build into ~/Applications
 ```
+
+`tools/pkg` takes `WITH="edit look"` to include the working copies of other packages and `BOX=name`
+for a build folder of its own.
+
+## Several agents at once
+
+They share this checkout and its git index. Commit through a private index (`GIT_INDEX_FILE`, read
+from HEAD, with only your own files added), so nobody's half-finished work lands in your commit. In
+a file someone else is also editing, stage only your own lines.
+
+## Web and deployment
+
+`web/README.md` covers the browser version. It runs at app.rgo.pt on rgo-nas, deployed with
+`~/.config/home/modules/shared/rgo-app/deploy.sh`. A rename or trash is a delete to LiveSync, so
+the server must never share a folder with a LiveSync user that may not delete.
