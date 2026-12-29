@@ -1,0 +1,36 @@
+namespace diagram
+
+test "a scrolled drawing keeps its negative origin, responds to the theme and reuses view buffers" {
+    provide { look.Metrics.Fixed } {
+        let d = read("flowchart LR\nA[First] --> B[Second]", 340.0)
+        let v = ui.View.empty<u8>(340.0,100.0)
+        let origin = ui.Rect.new(-18.0,-15.0,d.size.w,d.size.h)
+        draw(d,origin,look.dark(),mut v)
+        assert v.decl.paint_texts.len() == 2 && v.decl.paint_texts[0].x < 0.0
+        let first = v.decl.paint_texts[0]
+        v.begin()
+        let count = std.perf.heap_allocs()
+        draw(d,origin,look.light(),mut v)
+        let after = std.perf.heap_allocs()
+        assert after == count
+        let second = v.decl.paint_texts[0]
+        assert first.x == second.x && first.y == second.y && first.rgb[0] != second.rgb[0]
+        v.begin()
+        draw(d,origin.offset(0.0,-d.size.h),look.light(),mut v)
+        assert v.node_count() == 0
+    }
+}
+
+test "a long chain reaches the last arrow across painter batches without dropped marks" {
+    provide { look.Metrics.Fixed } {
+        let s = "graph TD\nn0"
+        for i in 1..300 { s.push(" --> n$i") }
+        let d = read(s,700.0)
+        assert d.error.is_empty()
+        let v = ui.View.empty<u8>(700.0,d.size.h)
+        draw(d,ui.Rect.new(0.0,0.0,d.size.w,d.size.h),look.dark(),mut v)
+        assert v.decl.strokes.len() == 299 && v.decl.tris.len() == 299
+        assert v.decl.paint_texts.len() == 300 && v.node_count() < 10
+        for c in v.decl.canvases { assert c.dropped == 0 }
+    }
+}
