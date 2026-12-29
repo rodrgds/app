@@ -2,7 +2,7 @@ namespace find
 
 priv fn first_batch(mut m: Model, text: str) {
     query(mut m.s, m.index, text)
-    provide { std.sys.MemFs } { let _ = more(mut m.s, m.index) }
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } { let _ = more(mut m.s, m.index) }
 }
 
 priv fn library() -> Model {

@@ -53,7 +53,7 @@ priv fn handle(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<
 
 priv fn event(mut h: Harness, move ev: ui.Input) {
     h.w.input_with(mut h.m, ev, paint, handle)
-    if h.m.s.pending { provide { std.sys.MemFs } { let _ = more(mut h.m.s, h.m.index) }; h.w.invalidate() }
+    if h.m.s.pending { provide { std.sys.MemFs, std.sys.Clock.Fixed } { let _ = more(mut h.m.s, h.m.index) }; h.w.invalidate() }
     let _ = h.w.step_with(h.m, mut h.sh, ui.OutlineText {}, paint)
 }
 
