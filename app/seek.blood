@@ -79,12 +79,17 @@ fn State.step_day(mut s: State, forward: bool) needs { std.sys.Fs, std.sys.Clock
 fn State.add_property(mut s: State, mut cmds: ui.Cmds<Msg>)
     needs { std.sys.Fs, std.sys.Clock, std.sys.Process, ui.WindowHost, Chooser } {
     let .Some(i) = s.current() else { return }
-    if s.notes[i].board is .Some || site.kind(s.notes[i].path) is .Some { return }
+    if s.notes[i].board is .Some { return }
+    if site.kind(s.notes[i].path) is .Some {
+        s.notes[i].e.rewind()
+        s.on_site(site.add_property(s.site_header()), mut cmds)
+        return
+    }
     s.notes[i].naming_property = true
     s.notes[i].head_rev = .None
     s.notes[i].e.rewind()
     s.fit()
-    let id = s.page_id().child("note").child("head").child("fields").child("properties").child("fields").child("add").child("input")
+    let id = form.add_id(s.form_id())
     s.refocus = false
     s.notes[i].e.focused = false
     s.on_form(i, .Begin("", id, .Add), mut cmds)

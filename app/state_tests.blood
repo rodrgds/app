@@ -162,6 +162,42 @@ test "a post's fields and a note's properties are edited in the file, nothing el
     }
 }
 
+/// Typing into a field that was just opened.
+fn typing(text: str) -> ui.FieldChange { let field = ui.TextField {}; ui.FieldChange { operation: .Type, selection: field.selection, text: text.clone() } }
+
+test "a property is added to a website note from the keyboard, the ones its kind expects first" {
+    provide { std.sys.Host, ui.WindowHost, Chooser.Nothing } {
+        let t = std.r#test.TempDir.with_prefix("rgo-app")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let s = fixture(t.path())?
+        let source = "---\ntitle: X # mine\nslug: x\nodd: 'as is'\n---\nText\n"
+        let _ = vault.create(s.root, "site/posts/x.md", source)?
+        let _ = vault.create(s.root, "site/pages/plain.md", "Just text\n")?
+        s.refresh()
+        let cmds = ui.Cmds.new<Msg>()
+        s.show(.Note("site/posts/x.md"), false)
+        handle(mut s, .AddProperty, mut cmds)
+        assert s.filling()
+        // A field the form has already is opened, not written again.
+        for name in ["description", "Mood"] {
+            handle(mut s, .AddProperty, mut cmds)
+            handle(mut s, .Site(.Edit(.Form(.Input(typing(name))))), mut cmds)
+            handle(mut s, .Site(.Edit(.Form(.Save))), mut cmds)
+            assert s.filling()
+            handle(mut s, .Site(.Edit(.Form(.Input(typing("fine"))))), mut cmds)
+            handle(mut s, .Site(.Edit(.Form(.Leave))), mut cmds)
+        }
+        assert vault.read(s.root, "site/posts/x.md")?.text == source.replace("'as is'\n", "'as is'\ndescription: fine\nMood: fine\n")
+        // A page without properties has no form until one is named.
+        s.show(.Note("site/pages/plain.md"), false)
+        handle(mut s, .AddProperty, mut cmds)
+        assert s.filling()
+        handle(mut s, .Site(.Edit(.Form(.Input(typing("description"))))), mut cmds)
+        handle(mut s, .Site(.Edit(.Form(.Save))), mut cmds)
+        assert s.filling() && vault.read(s.root, "site/pages/plain.md")?.text.ends_with("Just text\n")
+    }
+}
+
 test "a preview sends the unsaved draft once it rests, and follows the entry being written" {
     provide { std.sys.Host, ui.WindowHost, Chooser.Nothing } {
         let t = std.r#test.TempDir.with_prefix("rgo-app")?

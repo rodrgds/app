@@ -148,3 +148,21 @@ test "The name of a new property is typed where the app's shortcut puts the keyb
     assert w.rect_of(ui.key("phone").child("properties").child("fields").child("add").child("input")).is_some()
     w.close()
 }
+
+test "The button that removes a property stands right beside its value, also after a list" {
+    let props = [vault.Prop { name: "mood", value: .Text("ok") }, vault.Prop { name: "tags", value: .List([.Text("one"), .Text("two")]) }, vault.Prop { name: "done", value: .Bool(true) }]
+    for wide in [700.0f32, 340.0] {
+        let f = infer("", props)
+        provide { look.Metrics.Fixed } { settle(mut f, wide) }
+        let w = ui.Scene.open<Msg>(256, wide, 600.0)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(f, mut sh, ui.OutlineText {}, phone)
+        let id = ui.key("phone").child("properties").child("fields")
+        for i in 0..3 {
+            let .Some(value) = w.rect_of(id.index(i).child("value")) else { assert false; return }
+            let .Some(remove) = w.rect_of(id.index(i).child("remove")) else { assert false; return }
+            assert remove.x - (value.x + value.w) < 4.0 && value.w < 190.0
+        }
+        w.close()
+    }
+}

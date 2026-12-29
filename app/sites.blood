@@ -121,6 +121,9 @@ fn head_popup(s: State, n: Note, p: look.Palette, mut v: ui.View<Msg>) {
 /// The fields of the form at the top of the note, where they are drawn.
 fn State.form_id(s: State) -> ui.Id { s.page_id().child("note").child("head").child("fields").child("properties").child("fields") }
 
+/// The website's form, where it is drawn.
+fn State.site_header(s: State) -> ui.Id { s.page_id().child("note").child("head").child("fields").child("site-header").child("header") }
+
 /// Whether one of the note's properties has the keyboard.
 fn State.filling(s: State) -> bool {
     let .Some(i) = s.current() else { return false }
@@ -281,6 +284,7 @@ fn State.do_site(mut s: State, a: site.Action, mut cmds: ui.Cmds<Msg>) -> bool
         .OpenUrl(url) => browse(mut s, url)
         .Preview => if s.preview is .None { s.toggle_preview() }
         .Focus(id) => cmds.focus(id)
+        .FocusField => if site.typing(s.site, s.site_header()) is .Some(id) { cmds.focus(id) }
         .Want { key, what } => s.want(key, what)
         .Insert(text) => if s.current() is .Some(i) { s.notes[i].e.insert(text); changed(mut s, mut cmds) }
         .Property(patch) => {
@@ -326,8 +330,7 @@ fn State.start_entry(mut s: State, path: str, mut cmds: ui.Cmds<Msg>)
     s.show(.Note(path.clone()), false)
     let .Some(i) = s.current() else { return }
     s.load_head(i)
-    let id = s.page_id().child("note").child("head").child("fields").child("site-header").child("header")
-    if site.name(s.site, id) is .Some(m) { s.on_site(move m, mut cmds) }
+    if site.name(s.site, s.site_header()) is .Some(m) { s.on_site(move m, mut cmds) }
 }
 
 /// Show the form again after its file changed.

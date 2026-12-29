@@ -131,8 +131,7 @@ priv fn stars(mut v: ui.View<Msg>, f: Field, raw: str, h: f32, narrow: bool, p: 
         v.on_click(.Set(f.key.clone(), if star.to_f64() == score { "" } else { "$star" }))
         v.describe_click_label("$star stars")
     }
-    // Half points don't show in whole stars.
-    if raw != "" && std.f64.floor(score) != score { v.text("score", raw, v.style(font(p.side_muted, 13.0))) }
+    if half_score(raw) { v.text("score", raw, v.style(font(p.side_muted, 13.0))) }
 }
 
 priv fn thumb(mut v: ui.View<Msg>, s: State, key: str, room: ui.Size, cover: bool) -> bool {
@@ -195,9 +194,9 @@ priv fn listing(mut v: ui.View<Msg>, s: State, spot: Spot, f: Field, w: f32, p: 
         v.describe_click_label("Edit ${f.label}")
         if editing {
             v.row("at", ui.Box { h: .Fixed(spot.at.y + row), pad: ui.Insets { left: spot.at.x, top: spot.at.y } }) { mut v =>
-                input(mut v, s, if spot.chips.is_empty() { "Add ${f.label.lower()}" } else { "" }, f.ty, row, body_font(), p)
+                input(mut v, s, if spot.chips.is_empty() { empty_hint(f) } else { "" }, f.ty, row, body_font(), p)
             }
-        } else if spot.chips.is_empty() { quiet(mut v, "Add ${f.label.lower()}", row, p) }
+        } else if spot.chips.is_empty() { quiet(mut v, empty_hint(f), row, p) }
         for i in 0..spot.chips.len() { chip(mut v, f, i, spot.chips[i], s.width, p, begin.clone()) }
     }
 }
@@ -231,10 +230,10 @@ priv fn control(mut v: ui.View<Msg>, s: State, spot: Spot, f: Field, w: f32, p: 
             }
             return
         }
-        if raw == "" { quiet(mut v, if f.required { "Needed" } else { "Empty" }, h, p); v.on_click(move begin); v.describe_click_label("Add ${f.label}"); return }
-        if f.ty == .Link { let (name, label) = link(raw); opens(mut v, label, w, h, p, .OpenLink(name), move begin); return }
-        if f.ty == .Url { opens(mut v, web_label(raw), w, h, p, .OpenUrl(raw), move begin); return }
-        let text = if f.ty is .Day | .Month { date_label(raw) } else if f.ty == .Picture { let (_, label) = link(raw); label } else { move raw }
+        if raw == "" { quiet(mut v, empty_hint(f), h, p); v.on_click(move begin); v.describe_click_label("Add ${f.label}"); return }
+        if f.ty == .Link { let (name, _) = link(raw); opens(mut v, told(f, raw), w, h, p, .OpenLink(name), move begin); return }
+        if f.ty == .Url { opens(mut v, told(f, raw), w, h, p, .OpenUrl(raw), move begin); return }
+        let text = told(f, raw)
         let base = font(p.text, look.UI_PT)
         v.text_box("text", text, .Fill, .Fixed(h), v.style(ui.Style { pad: ui.Insets.xy(PAD, 0.0), ..base }))
         v.on_click(move begin)
@@ -278,7 +277,6 @@ priv fn fold(mut v: ui.View<Msg>, h: f32, open: bool, label: str, p: look.Palett
 priv fn line(mut v: ui.View<Msg>, s: State, spot: Spot, p: look.Palette) {
     let f: view Field = s.fields[spot.i]
     let editing = s.active == f.key
-    let w = value_w(s, spot.w)
     if editing && s.mode is .Rename | .Remove {
         let st = v.style(frame(p, true))
         if s.mode == .Rename {
@@ -301,8 +299,14 @@ priv fn line(mut v: ui.View<Msg>, s: State, spot: Spot, p: look.Palette) {
         v.text_box("key", f.label, .Fill, .Fixed(tall), v.style(font(if bad { p.red } else { p.side_muted }, 13.0)))
     }
     if !s.named { v.on_click(.Begin(f.key.clone(), v.scope_id().child("name").child("input"), .Rename)); v.describe_click_label("Rename ${f.label}") }
-    control(mut v, s, spot, f, w, p)
-    if !s.named { button(mut v, std.num.min(tall, 40.0), "remove", p, "x", "Remove ${f.label}", .Begin(f.key.clone(), ui.NO_KEY, .Remove), s.width >= NARROW) }
+    control(mut v, s, spot, f, spot.value, p)
+    if s.named { return }
+    button(mut v, std.num.min(tall, 40.0), "remove", p, "x", "Remove ${f.label}", .Begin(f.key.clone(), ui.NO_KEY, .Remove), s.width >= NARROW && !editing)
+    if f.ty is .Switch | .Rating { return }
+    // The rest of the line edits the value too.
+    v.spacer("rest", .Fill, .Fixed(spot.h))
+    v.on_click(.Begin(f.key.clone(), typing_id(v.scope_id(), is_list(f.ty)), .Value))
+    v.decorative()
 }
 
 priv fn draw_spot(mut v: ui.View<Msg>, s: State, spot: Spot, p: look.Palette) {
@@ -338,9 +342,24 @@ priv fn draw_spot(mut v: ui.View<Msg>, s: State, spot: Spot, p: look.Palette) {
 /// Where the note's name takes typing, under the id of the drawn fields.
 pub fn first_id(fields: ui.Id) -> ui.Id { fields.index(0).child("input") }
 
+/// Where the name of a new property is typed.
+pub fn add_id(fields: ui.Id) -> ui.Id { fields.child("add").child("input") }
+
+/// Where the property being edited takes typing.
+pub fn active_id(s: State, fields: ui.Id) -> Option<ui.Id> {
+    let i = s.fields.find_index { f => f.key == s.active } ?? return .None
+    // The name and the line under it have no label, so they are typed right in their row.
+    if s.named && (i == 0 || s.active == s.second) { return .Some(fields.index(i).child("input")) }
+    .Some(input_id(fields, i, is_list(s.fields[i].ty)))
+}
+
 /// Where the value of an ordinary property takes typing.
 pub fn input_id(fields: ui.Id, i: u64, list: bool) -> ui.Id {
-    let value = fields.index(i).child("value")
+    typing_id(fields.index(i), list)
+}
+
+priv fn typing_id(line: ui.Id, list: bool) -> ui.Id {
+    let value = line.child("value")
     if list { value.child("at").child("input") } else { value.child("input") }
 }
 

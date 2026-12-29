@@ -50,7 +50,6 @@ priv struct Editor {
 pub enum Edit {
     Form(form.Msg)
     Cancel
-    Close
     Preview
     Delete
     Jump(u64)
@@ -144,7 +143,6 @@ priv fn edit_event(mut s: State, move msg: Edit, mut out: Vec<Action>) {
         .Form(m) => forward(mut ed, s, move m, mut out)
         .Cancel => { ed.confirm = .None; ed.removing = false }
         .Preview => out.push(.Preview)
-        .Close => return
         .Delete => { ed.removing = true; ed.confirm = .None }
         .Jump(line) => out.push(.Jump { path: ed.path.clone(), line })
         .Shift(up) => shift(mut ed, s, up, mut out)
@@ -192,8 +190,9 @@ priv fn properties(s: State, i: u64, text: str, move spec: Schema, move data: Fo
     let props = vault.parse(text).props
     for prop in props {
         // Properties the site doesn't know still belong to the note.
-        if known.contains(prop.name) || prop.name == "publish" || prop.value is .Null { continue }
+        if known.contains(prop.name) || prop.name == "publish" { continue }
         let (f, raw) = form.other(prop)
+        if prop.value is .Null { f.more = true }
         spec.fields.push(move f)
         data.values.insert(prop.name.clone(), move raw)
     }
@@ -226,8 +225,18 @@ priv fn properties(s: State, i: u64, text: str, move spec: Schema, move data: Fo
     fields
 }
 
+/// The fields this kind of note expects and doesn't have yet.
+priv fn missing(ed: Editor, s: State) -> Vec<str> {
+    let names: Vec<str> = []
+    for f in schema(s.entries[ed.i].kind).fields {
+        if form.value(ed.fields, f.key) == "" && f.key != "publish" && f.key != "payloadId" && f.key != "tmdbId" { names.push(f.key.clone()) }
+    }
+    names
+}
+
 /// What the site's own files answer: its groups, and the notes it can link to.
 priv fn known(s: State, i: u64, key: str, what: form.Want) -> Option<Vec<str>> {
+    if what == .Names { return .None }
     let entry: view Entry = s.entries[i]
     let counts: Map<str, u64> = Map.new()
     if what == .Values && key != "kind" && key != "section" && key != "subsection" { return .None }
@@ -253,10 +262,14 @@ priv fn forward(mut ed: Editor, s: State, move msg: form.Msg, mut out: Vec<Actio
     for action in actions {
         match action {
             .Focus(id) => out.push(.Focus(id))
-            .FocusField { .. } => {}
+            .FocusField { .. } => out.push(.FocusField)
             .Want { key, what } => {
                 if known(s, ed.i, key, what) is .Some(values) { form.offer(mut ed.fields, values) }
-                else { out.push(.Want { key: key.clone(), what }) }
+                else {
+                    // What the kind expects is there at once, names from other notes come after it.
+                    if what == .Names { form.offer(mut ed.fields, missing(ed, s)) }
+                    out.push(.Want { key: key.clone(), what })
+                }
             }
             .Jump(line) => out.push(.Jump { path: ed.path.clone(), line })
             .OpenLink(name) => {
@@ -268,7 +281,7 @@ priv fn forward(mut ed: Editor, s: State, move msg: form.Msg, mut out: Vec<Actio
             .Change(patch) => {
                 let .Some(v) = patch.value else { continue }
                 let slug = ""
-                if patch.key == ed.fields.fields[0].key && s.auto_slug.contains(ed.path) && s.entries[ed.i].kind != .Page {
+                if !ed.fields.fields.is_empty() && patch.key == ed.fields.fields[0].key && s.auto_slug.contains(ed.path) && s.entries[ed.i].kind != .Page {
                     if v is .Text(title) && title != "" { slug = free_slug(s, ed.path, slugify(title)) }
                 }
                 out.push(.Property(Patch { path: ed.path.clone(), key: patch.key.clone(), value: v.clone(), item: patch.item.clone(), expected: ed.digest, slug: slug.clone() }))
@@ -290,6 +303,17 @@ pub fn name(s: State, header: ui.Id) -> Option<Msg> {
     .Some(.Edit(.Form(.Begin(ed.fields.fields[0].key.clone(), form.first_id(header.child("properties").child("fields")), .Value))))
 }
 
+/// Begin naming a new property, when the header is drawn at this id.
+pub fn add_property(header: ui.Id) -> Msg {
+    .Edit(.Form(.Begin("", form.add_id(header.child("properties").child("fields")), .Add)))
+}
+
+/// Where the field being edited is typed, when the header is drawn at this id.
+pub fn typing(s: State, header: ui.Id) -> Option<ui.Id> {
+    let .Some(ed) = s.editor else { return .None }
+    form.active_id(ed.fields, header.child("properties").child("fields"))
+}
+
 /// The pictures the note being edited shows.
 pub fn shown(s: State) -> Vec<str> {
     let paths: Vec<str> = []
@@ -300,6 +324,11 @@ pub fn shown(s: State) -> Vec<str> {
 /// Answer what a field asked for in `Action.Want`.
 pub fn offer(mut s: State, move values: Vec<str>) {
     let .Some(ed) = std.mem.replace(mut s.editor, .None) else { return }
+    if form.naming(ed.fields) {
+        let all = missing(ed, s)
+        for name in values { if !all.contains(name) { all.push(name.clone()) } }
+        values = move all
+    }
     form.offer(mut ed.fields, move values)
     s.editor = .Some(move ed)
 }
@@ -322,9 +351,6 @@ priv fn asset(raw: str) -> Option<str> {
     let name = link_name(raw)
     if name == "" { .None } else { .Some("site/assets/${leaf(name)}") }
 }
-
-/// Entries open as notes, so nothing covers their page.
-pub fn in_panel(_s: State) -> bool { false }
 
 /// A name no other file in the entry's folder has.
 priv fn free_slug(s: State, path: str, slug: str) -> str {

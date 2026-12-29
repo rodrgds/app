@@ -30,6 +30,8 @@ pub enum Action {
     Copy { from: str, to: str }
     Insert(str)
     Focus(ui.Id)
+    /// Give the keyboard to the field being edited, once the form shows it.
+    FocusField
 }
 
 pub enum Msg {

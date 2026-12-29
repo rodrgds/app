@@ -203,6 +203,9 @@ pub fn offer(mut s: State, move values: Vec<str>, move lists: Vec<str> = []) {
     suggest(mut s)
 }
 
+/// Whether the name of a new property is being typed.
+pub fn naming(s: State) -> bool { s.active != "" && s.mode == .Add }
+
 priv fn is_list(ty: Type) -> bool { ty is .List | .Links | .Episodes }
 
 /// The items of a list as they are shown, without brackets around links.
@@ -229,7 +232,10 @@ priv fn suggest(mut s: State) {
     let used: Set<str> = Set.new()
     let options: Vec<str> = []
     let closed = false
-    if s.mode == .Add { for f in s.fields { let _ = used.insert(f.key.lower()) } } else {
+    if s.mode == .Add {
+        // A website form already holds every field its kind expects. The empty ones can still be picked.
+        for f in s.fields { if !s.named || value(s, f.key) != "" { let _ = used.insert(f.key.lower()) } }
+    } else {
         let i = s.fields.find_index { f => f.key == s.active } ?? return
         let f: view Field = s.fields[i]
         if !(is_list(f.ty) || f.ty is .Choice | .Link) || f.ty == .Episodes { return }
@@ -344,6 +350,7 @@ priv fn save(mut s: State, mut out: Vec<Action>) {
     }
     if s.named && s.mode != .Add { return }
     let name = raw.trim()
+    if s.named && (s.fields.find_index { f => f.key == name }) is .Some(i) { reveal(mut s, i, mut out); return }
     if s.mode != .Remove && (name == "" || name.contains("\n") || name.contains("\r") || s.values.contains(name) || s.fields.any { f => f.key == name }) {
         s.error = "Use a new property name"
         return
@@ -365,6 +372,18 @@ priv fn save(mut s: State, mut out: Vec<Action>) {
         if list { out.push(.Want { key: name, what: .Values }) }
     } else { out.push(.Change(move patch)) }
     s.mode = .Value
+}
+
+/// Go to a field the form has already.
+priv fn reveal(mut s: State, i: u64, mut out: Vec<Action>) {
+    let key = s.fields[i].key.clone()
+    let list = is_list(s.fields[i].ty)
+    // These are pressed, not typed in.
+    if s.fields[i].ty is .Switch | .Rating { s.active = ""; s.mode = .Value; s.more = s.more || s.fields[i].more; return }
+    let first: Vec<Action> = []
+    begin(mut s, key, ui.NO_KEY, .Value, mut first)
+    for a in first { if !(a is .Focus(_)) { out.push(a.clone()) } }
+    out.push(.FocusField { i, list })
 }
 
 /// Properties that are lists whatever they hold now, as in Obsidian.

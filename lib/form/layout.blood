@@ -20,6 +20,8 @@ priv struct Spot {
     chips: Vec<Chip> = []
     /// Where typing goes after the last chip, inside the value.
     at: Point = Point {}
+    /// How wide the value is, so what belongs to it stands beside it.
+    value: f32 = 0.0
 }
 
 priv const NARROW: f32 = 500.0
@@ -35,6 +37,21 @@ priv fn label_w(s: State) -> f32 { if s.width < NARROW { 96.0 } else if s.named 
 
 /// The room for a value in a spot this wide.
 priv fn value_w(s: State, w: f32) -> f32 { std.num.max(60.0, w - label_w(s) - (if s.named { 0.0 } else { row_h(s.width) })) }
+
+priv fn empty_hint(f: Field) -> str { if is_list(f.ty) { "Add ${f.label.lower()}" } else if f.required { "Needed" } else { "Empty" } }
+
+/// A single value as it is shown.
+priv fn told(f: Field, raw: str) -> str {
+    match f.ty {
+        .Link | .Picture => { let (_, label) = link(raw); label }
+        .Url => web_label(raw)
+        .Day | .Month => date_label(raw)
+        _ => raw.clone()
+    }
+}
+
+/// Half points don't show in whole stars.
+priv fn half_score(raw: str) -> bool { let score = std.num.parse_f64(raw) ?? return false; std.f64.floor(score) != score }
 
 priv fn chips(s: State, mut spot: Spot, f: Field) needs { look.Metrics } {
     let room = value_w(s, spot.w)
@@ -55,6 +72,26 @@ priv fn chips(s: State, mut spot: Spot, f: Field) needs { look.Metrics } {
     spot.h = std.num.max(spot.h, tall)
 }
 
+/// The width a value takes. On the website's forms values fill their column. In an ordinary note
+/// the button that removes the property comes right after it.
+priv fn natural(s: State, spot: Spot, f: Field) -> f32 needs { look.Metrics } {
+    let most = value_w(s, spot.w)
+    if s.named { return most }
+    let editing = s.active == f.key && s.mode == .Value
+    let raw = if editing { s.input.value.clone() } else { value(s, f.key) }
+    let text = look.text_width(if raw == "" { empty_hint(f) } else { told(f, raw) }, look.UI_PT, ui.FACE_REGULAR) + PAD * 2.0 + 2.0
+    let w = if is_list(f.ty) {
+        let end = if spot.chips.is_empty() || editing { spot.at.x + (if editing { 160.0 } else { text }) } else { 0.0 }
+        for c in spot.chips { end = std.num.max(end, c.x + c.w + PAD) }
+        end
+    } else if f.ty == .Switch { 46.0 }
+    else if f.ty == .Rating { (if s.width < NARROW { 200.0 } else { 119.0 }) + (if half_score(raw) { 28.0 } else { 0.0 }) }
+    else if editing { if f.ty == .Picture { most } else { std.num.max(260.0, text + 12.0) } }
+    else if raw == "" { text }
+    else { text + (match f.ty { .Choice => 26.0, .Picture => 30.0, .Link | .Url => 34.0, _ => 0.0 }) }
+    std.num.clamp(w, std.num.min(row_h(s.width), most), most)
+}
+
 /// Lay the form out for this width. Call it after anything changed, before drawing.
 pub fn settle(mut s: State, w: f32) needs { look.Metrics } {
     s.width = w
@@ -63,8 +100,10 @@ pub fn settle(mut s: State, w: f32) needs { look.Metrics } {
     let left: f32 = 0.0
     let y: f32 = 0.0
     let least: f32 = 0.0
-    if s.fields.is_empty() && s.named { s.spots.clear(); s.tall = 0.0; return }
-    if s.named {
+    let adding = s.mode == .Add && s.active != ""
+    let plain = s.named && s.fields.is_empty()
+    if plain && !adding { s.spots.clear(); s.tall = 0.0; return }
+    if plain {} else if s.named {
         let side: f32 = if s.hero == "" { 0.0 } else { hero_size(s).w + 16.0 - PAD }
         spots.push(Spot { part: .Name, x: side, y: 0.0, w: w - side, h: NAME_H })
         y = NAME_H
@@ -99,6 +138,7 @@ pub fn settle(mut s: State, w: f32) needs { look.Metrics } {
             let spot = Spot { part: .Field, i, x: left, y, w: if wide || hero { room } else { half }, h: row }
             if second { spot.x = left + half + gap }
             if is_list(f.ty) { chips(s, mut spot, f) }
+            spot.value = natural(s, spot, f)
             if wide || hero { y += spot.h } else if second { y += row; second = false } else { second = true }
             spots.push(move spot)
         }
@@ -111,7 +151,8 @@ pub fn settle(mut s: State, w: f32) needs { look.Metrics } {
         y += if w < NARROW { 40.0 } else { 24.0 }
     }
     if extra { spots.push(Spot { part: .More, x: left, y, w: room, h: row }); y += row }
-    if !s.named { spots.push(Spot { part: .Add, y, w, h: row }); y += row }
+    // The website's forms list what they expect, so there the row only shows with the rest or when asked for.
+    if !s.named || adding || s.more && extra { spots.push(Spot { part: .Add, x: left, y, w: room, h: row }); y += row }
     if s.error != "" { spots.push(Spot { part: .Error, x: left, y, w: room, h: 24.0 }); y += 24.0 }
     s.spots = move spots
     s.tall = std.num.max(y, least)
