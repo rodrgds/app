@@ -108,6 +108,18 @@ priv fn relative_date(phrase: str, d: std.time.Date) -> str {
     }
 }
 
+// Skip ordinary title words before attempting multi-word dates on each keystroke.
+priv fn date_start(word: str) -> bool {
+    if word.is_empty() { return false }
+    if std.text.is_ascii_digit(word.byte(0)) || word.starts_with("due:") || day_name(word) < 7 || month_name(word) > 0 { return true }
+    match word {
+        "today" | "hoje" | "tomorrow" | "tmr" | "tmrw" | "amanha" | "day" | "depois" |
+        "next" | "proxima" | "proximo" | "semana" | "mes" | "this" | "esta" | "este" |
+        "on" | "para" | "na" | "no" | "in" | "daqui" | "em" => true
+        _ => false
+    }
+}
+
 /// Parse a whole date expression. An empty result means no valid calendar date.
 pub fn natural_date(text: str, today: str) -> str {
     let .Some(d) = (try std.time.parse_date(today)).ok() else { return "" }

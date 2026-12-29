@@ -64,10 +64,30 @@ test "quoted projects, label folding, links, priorities, date and deadline are i
 
 test "a title remains and unfinished links, issue numbers and unsupported schedules survive" {
     for title in ["Tomorrow", "next Friday", "Every Monday", "Pay rent every other Friday", "Review [[Monday]]",
-        "Call tomorrow 9am", "Check July", "Do it tomorrow please", "Call every Tuesday at 4", "Read https://example.org/today",
+        "Check July", "Read https://example.org/today",
         "Fix #123 https://example.com/#test # #", "Call [[Plan @work #home tomorrow", "Email alex@example.org about #574 [[Roadmap#v2]]"] {
         let q = quick_add(title, "2026-12-27", [])
         assert q.task.title == title
         assert q.ranges.is_empty() && q.task.due == ""
     }
+}
+
+test "dates and repeats leave unparsed time and title words intact" {
+    let today = "2026-12-27"
+    let raw = "Call Ana tomorrow at 5pm every week #Studio @phone !high"
+    let q = quick_add(raw, today, [])
+    assert q.task.title == "Call Ana at 5pm" && q.task.due == "2026-12-28"
+    assert q.task.project == "Studio" && q.task.labels == ["phone"] && q.task.priority == "P1"
+    assert q.task.repeat is .Some(rule) && rule.frequency == "weekly"
+    let parts = ["tomorrow", "every week", "#Studio", "@phone", "!high"]
+    assert q.ranges.len() == parts.len()
+    for i in 0..parts.len() { assert raw[q.ranges[i].start..q.ranges[i].end] == parts[i] }
+    for text in ["Do it tomorrow please p1", "Do it amanhã please !1", "Do it segunda please !high"] {
+        let t = quick_add(text, today, []).task
+        assert t.title == "Do it please" && t.due == "2026-12-28" && t.priority == "P1"
+    }
+    let repeat = quick_add("Call every Tuesday at 4", today, []).task
+    assert repeat.title == "Call at 4" && repeat.due == "2026-12-29"
+    let pt = quick_add("Ler todas as semanas à noite", today, []).task
+    assert pt.title == "Ler à noite" && pt.repeat is .Some(r) && r.frequency == "weekly"
 }

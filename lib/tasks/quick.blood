@@ -77,6 +77,7 @@ priv fn token(mut task: Task, text: str, projects: Vec<str>) -> str {
         }
         return "project"
     }
+    if text.eq_fold("!high") { task.priority = "P1"; return "priority" }
     if text.len() == 2 && (text.starts_with("p") || text.starts_with("P") || text.starts_with("!")) &&
         text.byte(1) >= '1' && text.byte(1) <= '4' {
         task.priority = "P${text[1..]}"
@@ -117,67 +118,73 @@ priv fn deadline_date(text: str, today: str) -> str {
     ""
 }
 
-priv fn schedule_suffix(mut result: QuickAdd, words: Vec<Word>, first: u64, last: u64, today: str) -> u64 {
-    for i in first..last {
-        let word = words[i].text.lower()
-        if word == "every" || word == "every!" || word == "each" || word == "cada" ||
-            word == "a" || word == "todos" || word == "todas" {
-            if recurrence(phrase(words, i, last), today) is .Some(pair) {
-                let (rule, due) = pair
-                result.task.repeat = .Some(rule.clone())
-                result.task.due = due.clone()
-                highlight(mut result.ranges, words, i, last, "repeat")
-                return i
-            }
+// Bound the lookahead to a full weekday list or a named calendar date.
+// Match longest first so "every month on the 3rd" stays a single chip.
+priv fn schedule_at(mut result: QuickAdd, words: Vec<Word>, first: u64, today: str, mut dated: bool) -> u64 {
+    let word = fold(words[first].text)
+    let prior = words[first-1].text.lower()
+    let repeat = result.task.repeat.is_none() && match word {
+        "every" | "every!" | "each" | "cada" | "todos" | "todas" => true
+        "a" => first+1 < words.len() && words[first+1].text.eq_fold("cada")
+        _ => false
+    }
+    let deadline = result.task.deadline == "" && (word == "by" || word == "ate" || word == "deadline" ||
+        word.starts_with("deadline:") || word.starts_with("!") || word.starts_with("{"))
+    if !repeat && !deadline {
+        if dated || !date_start(word) { return first }
+        // Don't turn the tail of an unsupported expression into a different schedule.
+        match prior {
+            "every" | "every!" | "each" | "cada" | "todas" | "todos" | "last" | "not" | "other" | "next" | "this" => return first
+            _ => {}
         }
     }
-    let from = if last > first + 6 { last - 6 } else { first }
-    for i in from..last {
-        let text = phrase(words, i, last)
-        let due = natural_date(text.strip_prefix("due:") ?? text, today)
-        if due == "" { continue }
-        let prior = words[i-1].text.lower()
-        if prior == "every" || prior == "every!" || prior == "each" || prior == "cada" ||
-            prior == "todas" || prior == "todos" || prior == "last" || prior == "not" ||
-            prior == "other" || prior == "next" || prior == "this" { break }
-        result.task.due = due
-        highlight(mut result.ranges, words, i, last, "due")
-        return i
+    let end = std.num.min(words.len(), first + (if repeat { 15 } else { 7 }))
+    while end > first {
+        let text = phrase(words, first, end)
+        if repeat {
+            if recurrence(text, if dated { result.task.due } else { today }) is .Some(pair) {
+                let (rule, due) = pair
+                result.task.repeat = .Some(rule.clone())
+                if !dated { result.task.due = due.clone() }
+                highlight(mut result.ranges, words, first, end, "repeat")
+                return end
+            }
+        } else {
+            let date = if deadline { deadline_date(text, today) } else { natural_date(text.strip_prefix("due:") ?? text, today) }
+            if date != "" {
+                if deadline { result.task.deadline = date } else { result.task.due = date; dated = true }
+                highlight(mut result.ranges, words, first, end, if deadline { "deadline" } else { "due" })
+                return end
+            }
+        }
+        end -= 1
     }
-    last
+    first
 }
 
-/// Project and label tokens can surround a trailing schedule. Deadlines accept
-/// "by Friday", "deadline:2027-01-02", "!tomorrow" or "{2 Jan}". P1..P4
-/// and !1..!4 select priority. A schedule needs a separate title.
+/// Keep the first title word, links, times and other unrecognized words.
+/// An explicit date takes precedence over a repeat's implicit start date.
 pub fn quick_add(raw: str, today: str, projects: Vec<str>) -> QuickAdd {
     let result = QuickAdd {}
     let words: Vec<Word> = []
-    let first: u64 = 1
     for word in words_of(raw) {
         let kind = if word.link { "" } else { token(mut result.task, word.text, projects) }
         if kind != "" {
             result.ranges.push(Span { start: word.start, end: word.end, kind })
-        } else {
-            words.push(word.clone())
-            if word.link { first = words.len() }
-        }
+        } else { words.push(word.clone()) }
     }
-    let last = words.len()
-    if last > first && !(first == 1 && natural_date(phrase(words, 0, last), today) != "") {
-        let from = if last > first + 7 { last - 7 } else { first }
-        for i in from..last {
-            let date = deadline_date(phrase(words, i, last), today)
-            if date != "" {
-                result.task.deadline = date
-                highlight(mut result.ranges, words, i, last, "deadline")
-                last = i
-                break
-            }
+    let title_only = words.len() <= 7 && words.len() > 1 && natural_date(phrase(words, 0, words.len()), today) != ""
+    let dated = false
+    let i: u64 = 0
+    while i < words.len() {
+        if !title_only && i > 0 && !words[i].link {
+            let end = schedule_at(mut result, words, i, today, mut dated)
+            if end > i { i = end; continue }
         }
-        last = schedule_suffix(mut result, words, first, last, today)
+        if i > 0 { result.task.title.push(" ") }
+        result.task.title.push(words[i].text)
+        i += 1
     }
-    result.task.title = phrase(words, 0, last)
     result.ranges.sort_by { a, b => a.start.cmp(b.start) }
     result
 }
