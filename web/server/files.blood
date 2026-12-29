@@ -1,0 +1,102 @@
+namespace server
+
+const MAX_NOTE: u64 = 2 * 1024 * 1024
+const MAX_IMAGE: u64 = 16 * 1024 * 1024
+const MAX_BUNDLE: u64 = 16 * 1024 * 1024
+
+@derive(std.Json)
+struct File {
+    path: str
+    size: u64
+    time: i64
+    stamp: str
+    version: str = ""
+    text: str = ""
+}
+
+fn note(ext: str) -> bool { ext == "md" || ext == "canvas" }
+
+fn picture(ext: str) -> bool {
+    ext == "png" || ext == "jpg" || ext == "jpeg" || ext == "webp" || ext == "gif"
+}
+
+fn allowed(path: str) -> bool {
+    path.len() <= 1024 && vault.visible(path) && !path.contains("\n") && !path.contains("\r")
+}
+
+fn file_stamp(e: vault.Entry) -> str { "${e.inode}:${e.modified_ns}:${e.changed_ns}:${e.size}" }
+
+/// Hash the metadata seen by this request, without keeping any server-side index.
+fn cursor(index: vault.Index) -> str {
+    let buf = std.bytes.Bytes.new()
+    for e in index.entries {
+        if !(note(e.ext) || picture(e.ext)) || !allowed(e.path) { continue }
+        buf.push_str(e.path)
+        buf.push_byte(0)
+        buf.push_str(file_stamp(e))
+        buf.push_byte(0)
+    }
+    std.enc.hex_32(std.hash.blake3(buf.view_of()))
+}
+
+fn bundle(root: str) -> http.Response needs { std.sys.Fs } fails { vault.Error } {
+    let index = vault.list(root)?
+    let result = "["
+    for e in index.entries {
+        if !(note(e.ext) || picture(e.ext)) || !allowed(e.path) { continue }
+        let item = File { path: e.path.clone(), size: e.size, time: e.mtime_ms, stamp: file_stamp(e) }
+        if note(e.ext) {
+            if e.size > MAX_NOTE { return http.Response.status(413) }
+            let bytes = vault.read_bytes(root, e.path, MAX_NOTE)?
+            item.version = std.enc.hex_32(std.hash.blake3(bytes.view_of()))
+            item.text = std.bytes.Bytes.into_str(move bytes) catch { _ => fail .InvalidUtf8 }
+        }
+        if result.len() > 1 { result.push(",") }
+        result.push(std.json.encode(item))
+        if result.len() > MAX_BUNDLE { return http.Response.status(413) }
+    }
+    result.push("]")
+    http.Response.ok(move result).with_content_type("application/json").with_header("X-Cursor", cursor(index))
+}
+
+@derive(std.Json)
+struct Change { op: str, path: str, version: str, text: str, to: str }
+
+fn apply(root: str, c: Change) -> http.Response needs { std.sys.Fs } fails { vault.Error } {
+    if !allowed(c.path) { return http.Response.status(403) }
+    let ext = std.text.lower(std.path.extension(c.path) ?? "")
+    if c.op == "picture" && picture(ext) {
+        let data = vault.read_bytes(root, c.path, MAX_IMAGE)?
+        let mime = if ext == "jpg" { "jpeg" } else { ext.clone() }
+        return http.Response.bytes(200, std.bytes.Bytes.into_vec(move data)).with_content_type("image/$mime")
+    }
+    if !note(ext) || c.text.len() > MAX_NOTE { return http.Response.status(400) }
+    if c.op == "create" && c.version.is_empty() {
+        return http.Response.ok(vault.create(root, c.path, c.text)?.hex())
+    }
+    if c.version.len() != 64 { return http.Response.status(400) }
+    if c.op == "write" {
+        let bytes = vault.read_bytes(root, c.path, MAX_NOTE)?
+        if std.enc.hex_32(std.hash.blake3(bytes.view_of())) != c.version { fail .Changed }
+        let before = vault.read(root, c.path)?
+        if before.version.hex() != c.version { fail .Changed }
+        return http.Response.ok(vault.write(root, c.path, c.text, before.version)?.hex())
+    }
+    if c.op == "rename" && allowed(c.to) && std.text.lower(std.path.extension(c.to) ?? "") == ext && c.path != c.to {
+        vault.move_file(root, c.path, .Some(c.to.clone()), c.version, MAX_NOTE)?
+        return http.Response.ok(c.version.clone())
+    }
+    if c.op == "trash" && c.to == "" {
+        vault.move_file(root, c.path, .None, c.version, MAX_NOTE)?
+        return http.Response.no_content()
+    }
+    http.Response.status(400)
+}
+
+fn error(e: vault.Error) -> http.Response {
+    http.Response.status(match e {
+        .Changed => 409
+        .InvalidPath | .InvalidUtf8 => 400
+        .Io(io) => match io.kind { .Exists | .NotFound => 409, .Invalid | .IsDir => 400, _ => 500 }
+    })
+}

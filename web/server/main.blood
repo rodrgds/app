@@ -1,0 +1,161 @@
+namespace server
+
+struct Config { root: str, static_dir: str, host: str, origin: str }
+
+const CSP: str = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self'; font-src 'self'; img-src 'self' blob: https:; worker-src 'self'; manifest-src 'self'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'"
+
+fn protect(move response: http.Response) -> http.Response {
+    response.with_header("Content-Security-Policy", CSP)
+        .with_header("X-Content-Type-Options", "nosniff")
+        .with_header("Cross-Origin-Resource-Policy", "same-origin")
+        .with_header("Referrer-Policy", "no-referrer")
+        .with_header("Cache-Control", "no-store")
+}
+
+fn safe(req: http.Request, cfg: Config) -> bool {
+    if req.head.authority.len != 0 || req.header("Host") != .Some(cfg.host.clone()) { return false }
+    let h = req.head.headers
+    let lines = http.text(req.rx.view_of(), h.off.to_u64(), h.off.to_u64() + h.len.to_u64()) catch { _ => return false }
+    let origins: u64 = 0
+    for line in lines.split("\r\n") {
+        if line.len() >= 7 && line[..line.floor_char_boundary(7)].eq_ignore_ascii_case("origin:") { origins += 1 }
+    }
+    if origins > 1 || (origins == 1 && req.header("Origin") != .Some(cfg.origin.clone())) { return false }
+    if req.head.method is .Post { return origins == 1 && req.header("X-Rgo") == .Some("1") }
+    req.head.method is .Get | .Head
+}
+
+fn asset(req: http.Request, cfg: Config) -> http.Response needs { std.sys.Fs } {
+    let name = if req.route_id == 0 { "index.html" } else { req.param(0) ?? "" }
+    let mime = match name {
+        "index.html" => "text/html; charset=utf-8"
+        "app.wasm" => "application/wasm"
+        "app.css" => "text/css"
+        "app.js" | "abi.js" | "render.js" | "window.js" | "trap.js" | "files.js" | "input.js" | "sw.js" => "text/javascript"
+        "serif.ttf" => "font/ttf"
+        "icon.png" | "maskable.png" | "apple-touch-icon.png" | "icon-192.png" => "image/png"
+        "manifest.webmanifest" => "application/manifest+json"
+        _ => return http.Response.status(404)
+    }
+    let gzip = name == "app.wasm" && (req.header("Accept-Encoding") ?? "").contains("gzip")
+    let path = if gzip { "$name.gz" } else { name.clone() }
+    let bytes = vault.read_bytes(cfg.static_dir, path, MAX_BUNDLE) catch { _ => return http.Response.status(404) }
+    let r = http.Response.bytes(200, std.bytes.Bytes.into_vec(move bytes)).with_content_type(mime)
+    if gzip { r.with_header("Content-Encoding", "gzip").with_header("Vary", "Accept-Encoding") } else { move r }
+}
+
+fn answer(req: http.Request, cfg: Config) -> http.Response needs { std.sys.Fs } {
+    if http.unmatched_response(req) is .Some(r) { return r.clone() }
+    match req.route_id {
+        0 | 1 => asset(req, cfg)
+        2 => bundle(cfg.root) catch { e => error(e) }
+        3 => {
+            let change = req.json<Change>() catch { _ => return http.Response.status(400) }
+            apply(cfg.root, change) catch { e => error(e) }
+        }
+        _ => http.Response.status(404)
+    }
+}
+
+struct Waiter { id: http.ConnId, since: str, until: u64 }
+
+service Polls { fn take() -> Vec<Waiter> }
+
+layer Web(cfg: Config): http.StreamApp, Polls needs { std.sys.Fs, std.sys.Net, std.sys.Clock } {
+    let waiting: std.sync.Shared<std.sync.Mutex<Vec<Waiter>>> = std.sync.Shared.new_mutex<Vec<Waiter>>([])
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(.Get, "/", 0)?
+        b.add(.Get, "/{name}", 1)?
+        b.add(.Post, "/api/bundle", 2)?
+        b.add(.Post, "/api/file", 3)?
+        b.add(.Post, "/api/changes", 4, http.RoutePolicy { route_kind: .Sse })?
+    }
+    fn check_head(req: http.Request) -> http.HeadVerdict {
+        if !safe(req, cfg) { return .Reply(protect(http.Response.status(403))) }
+        http.HeadVerdict.for_head(req.head)
+    }
+    fn handle(id: http.ConnId, mut req: http.Request, date: [u8], close: bool, mut tx: std.bytes.Bytes) -> http.StreamAction {
+        if req.route_id == 4 && req.body_bytes().len() == 64 {
+            let since = std.text.from_utf8_slice(req.body_bytes()) ?? ""
+            let until = std.sys.Clock.now() / 1000000 + 20000
+            std.sync.Shared.with_mutex(waiting, { mut list => list.push(Waiter { id, since: since.clone(), until }) })
+            tx.push_str("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nX-Accel-Buffering: no\r\nConnection: close\r\nContent-Security-Policy: $CSP\r\nX-Content-Type-Options: nosniff\r\n\r\n")
+            return .StartSse { config: http.SseConfig {} }
+        }
+        http.write_response(mut tx, protect(answer(req, cfg)), date, close, if req.head.method is .Head { .HeadOnly } else { .Full })
+        .Respond
+    }
+    fn take() -> Vec<Waiter> { std.sync.Shared.with_mutex(waiting, { mut list => std.mem.take(mut list) }) }
+    fn on_stream_close(_id: http.ConnId, _reason: http.StreamCloseReason) {}
+    fn on_upgrade_detach(move d: http.DetachedConn) { d.close() }
+}
+
+fn snapshot(index: vault.Index) -> Map<str, str> {
+    let out: Map<str, str> = Map.new()
+    for e in index.entries {
+        if allowed(e.path) && (note(e.ext) || picture(e.ext)) { out.insert(e.path.clone(), file_stamp(e)) }
+    }
+    out
+}
+
+fn difference(old: Map<str, str>, current: Map<str, str>) -> Vec<str> {
+    let paths: Vec<str> = []
+    for path in old.keys_view() { if !current.contains(path) { paths.push(path.clone()) } }
+    for path in current.keys_view() { if current.lookup(path) != old.lookup(path) { paths.push(path.clone()) } }
+    paths
+}
+
+fn serve(root: str, address: u32, port: u16)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, http.StreamApp, Polls }
+    fails { std.sys.IoError, http.RouteConflict } {
+    let router = http.compile_stream_app()?
+    let listener = http.listen_on(address, port)?
+    defer std.sys.Net.close_quiet(move listener)
+    std.sys.Net.set_nonblocking(listener, true)?
+    let t = http.SocketTransport { listener: listener.borrow().raw_fd() }
+    let reactor = http.Reactor.open(http.Config { max_body: 4 * 1024 * 1024, idle_ms: 30000 }, t.listener, 24)?
+    defer reactor.close_sockets(t)
+    let date = http.DateCache.new()
+    let polls: Vec<Waiter> = []
+    let next: u64 = 0
+    let before: Map<str, str> = Map.new()
+    let last = ""
+    loop {
+        reactor.wait_capped(std.sys.Clock.now() / 1000000, 500)?
+        let now = date.now()
+        reactor.dispatch_stream_service_sockets(t, router, now)?
+        polls.append_move(Polls.take())
+        if polls.is_empty() || now.ms < next { continue }
+        next = now.ms + 700
+        let index = vault.list(root) catch { _ => continue }
+        let stamp = cursor(index)
+        let current = snapshot(index)
+        let pending: Vec<Waiter> = []
+        while (try polls.pop()) is .Ok(p) {
+            if !reactor.is_stream_alive(p.id) { continue }
+            if p.since == stamp && p.until > now.ms { pending.push(p.clone()); continue }
+            let paths: Vec<str> = if p.since == stamp { [] } else if p.since == last { difference(before, current) } else { [""] }
+            let _ = reactor.push_sse_sockets(t, p.id, "", "", std.json.encode(paths), now.ms)
+            let _ = reactor.close_stream_sockets(t, p.id)
+        }
+        polls = move pending
+        before = move current
+        last = move stamp
+    }
+}
+
+pub fn main() -> u8 fails { std.sys.IoError, http.RouteConflict } {
+    provide { std.sys.Host } {
+        let root = std.sys.Env.var("RGO_VAULT") ?? return 2
+        let static_dir = std.sys.Env.var("RGO_STATIC") ?? "build/web/static"
+        let port = std.num.parse_u64(std.sys.Env.var("RGO_PORT") ?? "8787") ?? return 2
+        if port < 1 || port > 65535 { return 2 }
+        let origin = std.sys.Env.var("RGO_ORIGIN") ?? "http://127.0.0.1:$port"
+        let parts = origin.split("://")
+        if parts.len() != 2 || !(parts[0] == "https" || parts[0] == "http") || parts[1] == "" || parts[1].contains("/") { return 2 }
+        let addr = if std.sys.Env.var("RGO_BIND") == .Some("0.0.0.0") { http.ANY_ADDR } else { http.LOOPBACK }
+        let cfg = Config { root: root.clone(), static_dir, host: parts[1].clone(), origin }
+        provide { Web(cfg) } { serve(root, addr, port.to_u16())? }
+        0
+    }
+}
