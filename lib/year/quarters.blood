@@ -1,0 +1,208 @@
+/// Four quarters to a year, each with its goals.
+namespace year
+
+const QUAD_PAD: f32 = 18.0
+const QUAD_HEAD: f32 = 62.0
+const QUAD_FOOT: f32 = 44.0
+const GOAL_PT: f32 = 14.5
+const GOAL_ROW: f32 = 21.0
+
+struct Line { goal: u64, rows: Vec<str>, h: f32 }
+
+struct Quad { name: str, n: u64, lines: Vec<Line>, done: u64 }
+
+/// A year's name, or a row of quarters.
+struct Band { year: i32, quads: Vec<Quad>, y: f32, h: f32 }
+
+pub struct Quarters {
+    pub today: std.time.Date
+    goals: Vec<tasks.Goal> = []
+    bands: Vec<Band> = []
+    width: f32 = 0.0
+    height: f32 = 0.0
+    off: f32 = 0.0
+    left: f32 = MARGIN
+    room: f32 = 0.0
+    dirty: bool = true
+    placed: bool = false
+    /// The quarter a goal is being typed for.
+    adding: str = ""
+    field: ui.TextField = ui.TextField {}
+}
+
+pub fn quarters(today: std.time.Date) -> Quarters { Quarters { today } }
+
+pub enum QuarterMsg {
+    Toggle(u64)
+    Open(str)
+    Add(str, ui.Id)
+    Type(ui.FieldChange)
+    Commit
+    Dismiss
+    Wheel(f32)
+}
+
+/// Create asks for a new line in the quarter's note.
+pub enum QuarterAction {
+    Toggle(tasks.Goal)
+    Create { quarter: str, text: str }
+    Open(str)
+    Focus(ui.Id)
+}
+
+fn quarter_name(year: i32, n: u64) -> str { "$year-Q$n" }
+
+pub fn Quarters.set(mut s: Quarters, goals: Vec<tasks.Goal>, today: std.time.Date) {
+    s.today = today
+    s.goals.clear()
+    for g in goals { if !g.text.trim().is_empty() { s.goals.push(g.clone()) } }
+    s.dirty = true
+}
+
+fn plain(t: str) -> str { t.replace("[[", "").replace("]]", "").replace("**", "").trim() }
+
+pub fn Quarters.settle(mut s: Quarters, width: f32, height: f32) needs { look.Metrics } {
+    s.height = height
+    if !s.dirty && s.width == width { s.clamp(); return }
+    s.dirty = false
+    s.width = width
+    s.room = std.num.min(width - MARGIN * 2.0, 1080.0)
+    s.left = std.f32.floor((width - s.room) / 2.0)
+    let pair = s.room > 620.0
+    let w = if pair { (s.room - 16.0) / 2.0 } else { s.room }
+    let first = s.today.year
+    let last = s.today.year + 1
+    for g in s.goals {
+        let y = std.num.parse_u64(g.quarter[..g.quarter.find("-") ?? 0]) ?? continue
+        first = std.num.min(first, y.to_i32())
+        last = std.num.max(last, y.to_i32())
+    }
+    s.bands = []
+    let y = HEAD - 14.0
+    for year in first..=last {
+        s.bands.push(Band { year, quads: [], y, h: YEAR_HEAD - 8.0 })
+        y += YEAR_HEAD - 8.0
+        let n: u64 = 1
+        while n <= 4 {
+            let band = Band { year, quads: [], y, h: 0.0 }
+            for k in n..(if pair { n + 2 } else { n + 1 }) {
+                let quad = Quad { name: quarter_name(year, k), n: k, lines: [], done: 0 }
+                let h = QUAD_HEAD + QUAD_FOOT
+                for i in 0..s.goals.len() {
+                    if s.goals[i].quarter != quad.name { continue }
+                    let rows = look.wrap(plain(s.goals[i].text), GOAL_PT, ui.FACE_REGULAR, w - QUAD_PAD * 2.0 - 30.0, 6)
+                    let line = Line { goal: i, h: std.num.max(rows.len().to_f32(), 1.0) * GOAL_ROW + 9.0, rows: move rows }
+                    h += line.h
+                    if s.goals[i].done { quad.done += 1 }
+                    quad.lines.push(move line)
+                }
+                band.h = std.num.max(band.h, std.num.max(h, 190.0))
+                band.quads.push(move quad)
+            }
+            y += band.h + 16.0
+            s.bands.push(move band)
+            n += if pair { 2 } else { 1 }
+        }
+        y += 18.0
+    }
+    if !s.placed {
+        s.placed = true
+        for b in s.bands { if b.year == s.today.year && b.quads.is_empty() { s.off = b.y - HEAD + 14.0 } }
+    }
+    s.clamp()
+}
+
+fn Quarters.clamp(mut s: Quarters) {
+    let total = if s.bands.is_empty() { 0.0 } else { s.bands[s.bands.len() - 1].y + s.bands[s.bands.len() - 1].h + MARGIN }
+    s.off = std.num.clamp(s.off, 0.0, std.num.max(0.0, total - s.height))
+}
+
+pub fn Quarters.on(mut s: Quarters, move msg: QuarterMsg, mut out: Vec<QuarterAction>) {
+    match move msg {
+        .Toggle(i) => if i < s.goals.len() { out.push(.Toggle(s.goals[i].clone())) }
+        .Open(name) => out.push(.Open(move name))
+        .Add(name, id) => { s.adding = move name; s.field = ui.TextField {}; out.push(.Focus(id)) }
+        .Type(change) => { let _ = s.field.apply_change(change) }
+        .Commit => {
+            let text = s.field.value.trim()
+            if text.is_empty() { s.adding = ""; return }
+            // The field stays open for the next goal.
+            s.field = ui.TextField {}
+            out.push(.Create { quarter: s.adding.clone(), text: move text })
+        }
+        .Dismiss => s.adding = ""
+        .Wheel(dy) => { s.off -= dy; s.clamp() }
+    }
+}
+
+fn Quarters.quad(s: Quarters, q: Quad, w: f32, h: f32, now: bool, p: look.Palette, mut v: ui.View<QuarterMsg>) {
+    let st = v.style(ui.Style { bg: .Some(if now { ui.Color.over_srgb(p.bg, p.accent, 0.05) } else { p.bg }), radius: 12.0, border_w: 1.0, border: .Some(if now { ui.Color.over_srgb(p.bg, p.accent, 0.55) } else { p.active }) })
+    v.col(q.name, ui.Box { w: .Fixed(w), h: .Fixed(h), style: st }) { mut v =>
+        let months = ["January to March", "April to June", "July to September", "October to December"]
+        write(mut v, months[q.n - 1], rect(QUAD_PAD + 40.0, 22.0, 200.0, 18.0), p.muted, 12.5, ui.FACE_REGULAR)
+        if !q.lines.is_empty() {
+            let share = q.done.to_f32() / q.lines.len().to_f32()
+            write(mut v, "${q.done} of ${q.lines.len()}", rect(w - QUAD_PAD - 100.0, 22.0, 100.0, 18.0), if share == 1.0 { p.green } else { p.muted }, 12.5, ui.FACE_MEDIUM, .Right)
+            block(mut v, rect(QUAD_PAD, 48.0, w - QUAD_PAD * 2.0, 3.0), p.active, 1.5)
+            if q.done > 0 { block(mut v, rect(QUAD_PAD, 48.0, (w - QUAD_PAD * 2.0) * share, 3.0), if share == 1.0 { p.green } else { p.accent }, 1.5) }
+        }
+        let y = QUAD_HEAD
+        for l in q.lines {
+            for k in 0..l.rows.len() {
+                write(mut v, l.rows[k], rect(QUAD_PAD + 30.0, y + 1.0 + GOAL_ROW * k.to_f32(), w - QUAD_PAD * 2.0 - 22.0, GOAL_ROW), if s.goals[l.goal].done { p.muted } else { p.text }, GOAL_PT, ui.FACE_REGULAR)
+            }
+            y += l.h
+        }
+        let name = v.style(ui.Style { color: .Some(if now { p.accent } else { p.text }), hover_color: .Some(p.accent_hover), font: ui.Font.sized(22.0, look.SERIF), pad: ui.Insets.xy(0.0, 0.0) })
+        v.row("top", ui.Box { h: .Fixed(QUAD_HEAD), pad: ui.Insets { left: QUAD_PAD, top: 14.0 } }) { mut v =>
+            v.button_box("name", "Q${q.n}", .Hug, .Fixed(30.0), name, .Open(q.name.clone()))
+        }
+        for i in 0..q.lines.len() {
+            v.row_ix(i, ui.Box { h: .Fixed(q.lines[i].h), pad: ui.Insets { left: QUAD_PAD - 3.0 } }) { mut v =>
+                look.note_checkbox(mut v, "done", p, q.lines[i].rows.get(0) ?? "Goal", s.goals[q.lines[i].goal].done, .Toggle(q.lines[i].goal))
+            }
+        }
+        v.row("foot", ui.Box { h: .Fixed(36.0), align: .Center, pad: ui.Insets.xy(QUAD_PAD - 8.0, 0.0) }) { mut v =>
+            if s.adding == q.name {
+                v.text_field("goal", "New goal", s.field, ui.FieldSpec { h: .Fixed(30.0), style: v.style(look.input_style(p)) }) { move change => QuarterMsg.Type(move change) }
+                v.on_key(.Enter, ui.Mods {}, .Commit)
+                v.on_key(.Escape, ui.Mods {}, .Dismiss)
+            } else {
+                let quiet = v.style(ui.Style { color: .Some(p.muted), hover_color: .Some(p.text), hover_bg: .Some(p.hover), radius: look.RADIUS, font: ui.Font.sized(13.0, ui.FACE_REGULAR), text_trim: .Cap, pad: ui.Insets.xy(8.0, 0.0) })
+                let here = v.scope_id()
+                v.button_box("add", "+ Add goal", .Hug, .Fixed(28.0), quiet, .Add(q.name.clone(), here.child("goal")))
+            }
+        }
+    }
+}
+
+pub fn Quarters.draw<M: std.Clone + std.Storable>(s: Quarters, p: look.Palette, mut v: ui.View<M>, wrap: |move QuarterMsg| -> M) {
+    v.scope("quarters", |move m: QuarterMsg| -> M { wrap(move m) }) { mut v =>
+        let clip = v.style(ui.Style { bg: .Some(p.bg), clip_children: true })
+        v.stack("page", ui.Box { w: .Fill, h: .Fill, style: clip }) { mut v =>
+            write(mut v, "Quarters", rect(s.left, 26.0 - s.off, 300.0, 44.0), p.text, 34.0, look.SERIF)
+            let from = s.bands.find_index { b => b.y + b.h > s.off } ?? return
+            let now = quarter_name(s.today.year, (s.today.month.to_u64() + 2) / 3)
+            v.col("bands", ui.Box { h: .Fill, pad: ui.Insets { left: s.left, top: s.bands[from].y - s.off } }) { mut v =>
+                let end = s.bands[from].y
+                for i in from..s.bands.len() {
+                    let b = s.bands[i]
+                    if b.y > s.off + s.height { break }
+                    if b.y > end { v.col_ix(i + s.bands.len(), ui.Box { h: .Fixed(b.y - end) }) { _v => } }
+                    end = b.y + b.h
+                    if b.quads.is_empty() {
+                        v.row_ix(i, ui.Box { h: .Fixed(b.h) }) { mut v => write(mut v, "${b.year}", rect(0.0, 8.0, 200.0, 34.0), p.text, 24.0, look.SERIF) }
+                        continue
+                    }
+                    let w = (s.room - 16.0 * (b.quads.len() - 1).to_f32()) / b.quads.len().to_f32()
+                    v.row_ix(i, ui.Box { w: .Fixed(s.room), h: .Fixed(b.h), gap: 16.0 }) { mut v =>
+                        for q in b.quads { s.quad(q, w, b.h, q.name == now, p, mut v) }
+                    }
+                }
+            }
+        }
+        v.on_input_masked(ui.InputMask.of(.Wheel)) { move ev =>
+            match ev.kind { .Wheel { dy, .. } => .Send(.Wheel(-dy)), _ => .Pass }
+        }
+    }
+}

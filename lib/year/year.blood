@@ -1,3 +1,129 @@
+/// Two pages about time: every day of every year with what was written, and the goals of every
+/// quarter. Both know where everything is by arithmetic, so only what is on screen is drawn.
 namespace year
 
-pub const VERSION: u8 = 0
+const MARGIN: f32 = 40.0
+const HEAD: f32 = 92.0
+const MONTH_GAP: f32 = 34.0
+const MONTH_HEAD: f32 = 58.0
+const YEAR_HEAD: f32 = 62.0
+
+/// How much a day holds: 0 nothing, 1 something, 2 quite a lot. An empty file is nothing.
+pub fn fill(size: u64) -> u8 { if size == 0 { 0 } else if size < 200 { 1 } else { 2 } }
+
+fn monday_offset(d: std.time.Date) -> u64 {
+    match std.time.weekday(d) { .Mon => 0, .Tue => 1, .Wed => 2, .Thu => 3, .Fri => 4, .Sat => 5, .Sun => 6 }
+}
+
+/// Every month of every year since the first note.
+pub struct Days {
+    pub today: std.time.Date
+    pub days: Map<std.time.Date, u8> = Map.new()
+    first: i32
+    last: i32
+    width: f32 = 0.0
+    height: f32 = 0.0
+    off: f32 = 0.0
+    columns: u64 = 3
+    cell: f32 = 40.0
+    left: f32 = MARGIN
+    /// The day under the pointer, or the one the arrow keys reached.
+    at: Option<std.time.Date> = .None
+}
+
+pub fn days(today: std.time.Date) -> Days { Days { today, first: today.year, last: today.year } }
+
+pub enum DayMsg {
+    Point(f32, f32)
+    Leave
+    Click(f32, f32)
+    Wheel(f32)
+    Key(ui.KeyIn)
+    Today
+}
+
+/// Take what each day holds. Keeps the place on the page.
+pub fn Days.set(mut s: Days, move days: Map<std.time.Date, u8>, today: std.time.Date) {
+    let anchor = s.first
+    s.today = today
+    s.first = today.year
+    for d in days.keys_view() { if d.year < s.first { s.first = d.year } }
+    s.last = today.year
+    s.days = move days
+    if s.width > 0.0 { s.off += (anchor - s.first).to_f32() * s.year_h() }
+}
+
+fn Days.month_h(s: Days) -> f32 { MONTH_HEAD + s.cell * 6.0 + 18.0 }
+fn Days.month_w(s: Days) -> f32 { s.cell * 7.0 }
+fn Days.year_h(s: Days) -> f32 { YEAR_HEAD + s.month_h() * ((12 + s.columns - 1) / s.columns).to_f32() + 20.0 }
+
+/// Top left of a month on the whole page.
+fn Days.month_at(s: Days, year: i32, month: u64) -> (f32, f32) {
+    let y = HEAD + (year - s.first).to_f32() * s.year_h() + YEAR_HEAD + ((month - 1) / s.columns).to_f32() * s.month_h()
+    (s.left + ((month - 1) % s.columns).to_f32() * (s.month_w() + MONTH_GAP), y)
+}
+
+pub fn Days.settle(mut s: Days, width: f32, height: f32) {
+    let fresh = s.width == 0.0
+    let room = std.num.min(width - MARGIN * 2.0, 1180.0)
+    let month = if s.width > 0.0 { ((s.off / s.year_h()) * 12.0) } else { 0.0 }
+    let same = width == s.width
+    s.width = width
+    s.height = height
+    s.columns = std.num.clamp(((room + MONTH_GAP) / (252.0 + MONTH_GAP)).to_u64(), 1, 4)
+    s.cell = std.num.min(std.f32.floor((room - MONTH_GAP * (s.columns - 1).to_f32()) / s.columns.to_f32() / 7.0), 48.0)
+    let used = s.month_w() * s.columns.to_f32() + MONTH_GAP * (s.columns - 1).to_f32()
+    s.left = std.num.max(MARGIN, std.f32.floor((width - used) / 2.0))
+    if fresh { s.show(s.today) } else if !same { s.off = month / 12.0 * s.year_h() }
+    s.clamp()
+}
+
+fn Days.clamp(mut s: Days) {
+    let total = HEAD + (s.last - s.first + 1).to_f32() * s.year_h()
+    s.off = std.num.clamp(s.off, 0.0, std.num.max(0.0, total - s.height))
+}
+
+/// Scroll a day's month into view.
+pub fn Days.show(mut s: Days, d: std.time.Date) {
+    let (_, y) = s.month_at(d.year, d.month.to_u64())
+    if y - 70.0 < s.off { s.off = y - 70.0 } else if y + s.month_h() > s.off + s.height { s.off = y + s.month_h() - s.height + 10.0 }
+    s.clamp()
+}
+
+fn Days.hit(s: Days, x: f32, y: f32) -> Option<std.time.Date> {
+    let py = y + s.off - HEAD
+    if py < 0.0 || x < s.left { return .None }
+    let n = (py / s.year_h()).to_i32()
+    if s.first + n > s.last { return .None }
+    let my = py - n.to_f32() * s.year_h() - YEAR_HEAD
+    if my < 0.0 { return .None }
+    let row = (my / s.month_h()).to_u64()
+    let col = ((x - s.left) / (s.month_w() + MONTH_GAP)).to_u64()
+    if col >= s.columns || row * s.columns + col >= 12 { return .None }
+    let dx = x - s.left - col.to_f32() * (s.month_w() + MONTH_GAP)
+    let dy = my - row.to_f32() * s.month_h() - MONTH_HEAD
+    if dy < 0.0 || dx >= s.month_w() { return .None }
+    let first = std.time.Date { year: s.first + n, month: std.time.Month((row * s.columns + col + 1).to_u8()), day: 1 }
+    let i = (dy / s.cell).to_u64() * 7 + (dx / s.cell).to_u64()
+    let lead = monday_offset(first)
+    if i < lead || i - lead >= std.time.days_in_month(first.year, first.month).to_u64() { return .None }
+    .Some(std.time.add_days(first, (i - lead).to_i64()))
+}
+
+/// Returns the day to open, if one was picked.
+pub fn Days.on(mut s: Days, move msg: DayMsg) -> Option<std.time.Date> {
+    match move msg {
+        .Point(x, y) => s.at = s.hit(x, y)
+        .Leave => s.at = .None
+        .Click(x, y) => return s.hit(x, y)
+        .Wheel(dy) => { s.off -= dy; s.at = .None; s.clamp() }
+        .Today => s.show(s.today)
+        .Key(key) => {
+            let from = s.at ?? s.today
+            let step: i64 = match key { .Left => -1, .Right => 1, .Up => -7, .Down => 7, .Enter => return s.at, _ => 0 }
+            let to = if s.at is .Some { std.time.add_days(from, step) } else { from }
+            if to.year >= s.first && to.year <= s.last { s.at = .Some(to); s.show(to) }
+        }
+    }
+    .None
+}
