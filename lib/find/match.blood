@@ -85,6 +85,7 @@ priv struct Row {
     title: str
     alias: str = ""
     detail: str = ""
+    icon: str = ""
     marks: Vec<Span> = []
     detail_marks: Vec<Span> = []
     score: i64 = 0

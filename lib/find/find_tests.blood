@@ -118,7 +118,7 @@ test "pointer motion selects once, then the stationary pointer yields to keys" {
     quick(mut m.s, m.index)
     let h = harness(move m)
     defer h.w.close()
-    let id = ui.key("find").child("modal").child("frame").child("card").child("results").index(2)
+    let id = ui.key("find").child("modal").child("frame").child("card").child("list").child("results").index(2)
     let .Some(box) = h.w.rect_of(id) else { assert false; return }
     event(mut h, .Move { x: box.x + 14.0, y: box.y + 12.0 })
     assert h.m.s.selected == 2

@@ -35,6 +35,8 @@ pub enum Msg {
     Change(ui.FieldChange)
     Navigate(ui.KeyIn, u64)
     Scroll(f32, u64)
+    /// Start the list at this row.
+    Jump(u64)
     Hover(u64, u64)
     Click(u64, u64)
     Choose(bool)
@@ -176,6 +178,7 @@ pub fn on(mut s: State, index: vault.Index, move msg: Msg, mut out: Vec<Action>)
                 s.wheel -= n.to_f32() * look.ROW_HEIGHT
             }
         }
+        .Jump(row) => s.top = row
         .Hover(i, pick) => if i < s.rows.len() && (i != s.selected || pick != s.pick) {
             s.pinned = true
             s.selected = i

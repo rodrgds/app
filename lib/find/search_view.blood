@@ -10,7 +10,7 @@ priv fn hit_target(mut v: ui.View<Msg>, i: u64, pick: u64, label: str, selected:
 }
 
 priv fn match_style(mut v: ui.View<Msg>, p: look.Palette, selected: bool) -> ui.StyleId {
-    v.style(ui.Style { bg: .Some(if selected { p.active } else { ui.Color.clear() }), radius: look.RADIUS })
+    v.style(ui.Style { bg: .Some(if selected { p.edge } else { ui.Color.clear() }), radius: look.RADIUS })
 }
 
 priv fn group_view(s: State, i: u64, width: f32, p: look.Palette, mut v: ui.View<Msg>) {
@@ -20,7 +20,7 @@ priv fn group_view(s: State, i: u64, width: f32, p: look.Palette, mut v: ui.View
     v.col_ix(i, ui.Box {}) { mut v =>
         let st = match_style(mut v, p, selected)
         v.row("note", ui.Box { h: .Fixed(LINE), gap: 7.0, pad: ui.Insets.xy(9.0, 0.0), align: .Center, style: st }) { mut v =>
-            look.icon(mut v, "icon", "file-text", look.UI_PT, if active { p.accent } else { p.muted })
+            look.icon(mut v, "icon", icon_of(row.path), look.UI_PT, if active { p.accent } else { p.side_muted })
             marked(mut v, "title", row.title, row.marks, p.text, look.UI_PT, p, width - 94.0)
             if row.count > 0 { look.shortcut(mut v, "count", p, "${row.count}") }
         }
@@ -66,7 +66,7 @@ priv fn search_view(s: State, page: u64, width: f32, p: look.Palette, mut v: ui.
         let prompt = if s.pending { "Searching…" } else if s.terms.is_empty() {
             if width < 440.0 { "Try path: or tag:" } else { "Use \"exact phrases\", path:, tag: or -exclude" }
         } else { "No matching notes" }
-        v.col("empty", ui.Box { pad: ui.Insets.all(8.0) }) { mut v => look.section_label(mut v, "prompt", p, prompt) }
+        v.col("empty", ui.Box { pad: ui.Insets.xy(17.0, 7.0) }) { mut v => v.text_box("prompt", prompt, .Fill, .Fixed(look.ROW_HEIGHT), v.style(ink(p.muted, 13.0))) }
         return
     }
     let wide = width >= 820.0
@@ -75,8 +75,11 @@ priv fn search_view(s: State, page: u64, width: f32, p: look.Palette, mut v: ui.
     let end = page_end(s, start, page)
     v.row("body", ui.Box { h: .Fixed(h) }) { mut v =>
         let list_width = if wide { width * 0.48 } else { width }
-        v.col("matches", ui.Box { w: .Fixed(list_width), h: .Fill, pad: ui.Insets.all(7.0) }) { mut v =>
-            for i in start..end { group_view(s, i, list_width, p, mut v) }
+        v.stack("list", ui.Box { w: .Fixed(list_width), h: .Fill }) { mut v =>
+            v.col("matches", ui.Box { h: .Fill, pad: ui.Insets.all(7.0) }) { mut v =>
+                for i in start..end { group_view(s, i, list_width, p, mut v) }
+            }
+            more_below(s, start, end - start, page, p, mut v)
         }
         wheel(mut v, page)
         if wide { preview_view(s, width - list_width, p, mut v) }

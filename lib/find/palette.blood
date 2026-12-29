@@ -1,6 +1,6 @@
 namespace find
 
-pub struct Command { pub index: u64, pub title: str, pub shortcut: str = "" }
+pub struct Command { pub index: u64, pub title: str, pub shortcut: str = "", pub icon: str = "command" }
 
 /// Call for commands invoked outside the palette too, e.g. via a shortcut.
 pub fn remember(mut s: State, index: u64) {
@@ -21,7 +21,7 @@ priv fn command_rows(mut s: State, query: str) {
     for c in s.commands {
         let .Some(hit) = fuzzy_hit(mut m, query, c.title) else { continue }
         s.rows.push(Row {
-            command: c.index, title: c.title.clone(), detail: c.shortcut.clone()
+            command: c.index, title: c.title.clone(), detail: c.shortcut.clone(), icon: c.icon.clone()
             recent: s.used.get(c.index) ?? 0, marks: hit.marks.clone(), score: hit.score
         })
     }

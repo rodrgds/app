@@ -99,7 +99,7 @@ pub fn run(mut s: State, cmd: Command) needs { std.sys.Fs, std.sys.Clock, ui.Win
             for i in 0..all.len() {
                 let e = all[i]
                 if e.cmd is .Palette { continue }
-                list.push(find.Command { index: i, title: e.name.clone(), shortcut: keys(e) })
+                list.push(find.Command { index: i, title: e.name.clone(), shortcut: keys(e), icon: command_icon(e.cmd) })
             }
             find.palette(mut s.find, s.index, list.view_of())
         }
@@ -127,6 +127,32 @@ pub fn run(mut s: State, cmd: Command) needs { std.sys.Fs, std.sys.Clock, ui.Win
 /// Whether Ctrl works in place of Cmd, as it does on his other machines. Ctrl+N, D, T and E alone
 /// belong to macOS text fields.
 pub fn ctrl_too(e: Entry) -> bool { e.mods.shift || e.cmd is .Switch }
+
+/// A command's icon in the palette, the same one its page or button has.
+pub fn command_icon(cmd: Command) -> str {
+    match cmd {
+        .Switch => "file-text"
+        .Search | .Find => "search"
+        .Tasks => "list-checks"
+        .AddTask => "circle-check"
+        .Today => "calendar-days"
+        .NewNote => "square-pen"
+        .NewCanvas => "layout-grid"
+        .Rename => "pencil"
+        .NewTab => "plus"
+        .CloseTab => "x"
+        .Back => "arrow-left"
+        .Forward => "arrow-right"
+        .PreviousDay => "chevron-left"
+        .NextDay => "chevron-right"
+        .ToggleSidebar => "panel-left"
+        .ToggleTheme => "moon"
+        .Preview => "eye"
+        .AddProperty => "tag"
+        .Save => "check"
+        .Palette => "command"
+    }
+}
 
 /// A shortcut as macOS writes it, like ⇧⌘P.
 fn keys(e: Entry) -> str {

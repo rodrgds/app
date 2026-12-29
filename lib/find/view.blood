@@ -35,16 +35,28 @@ priv fn marked(mut v: ui.View<Msg>, key: str, text: str, marks: [Span], color: u
     }
 }
 
+/// A note's icon says which part of the vault it is in.
+priv fn icon_of(path: str) -> str {
+    if path.ends_with(".canvas") { return "layout-grid" }
+    let top = path[..path.find("/") ?? 0]
+    match top {
+        "daily" => "calendar-days"
+        "quarters" => "target"
+        "tasks" => "list-checks"
+        "inbox" => "inbox"
+        "notes" => "notebook-text"
+        "site" => "globe"
+        _ => "file-text"
+    }
+}
+
 priv fn row_view(s: State, i: u64, width: f32, p: look.Palette, mut v: ui.View<Msg>) {
     let row = s.rows[i]
     let selected = s.selected == i
-    let st = v.style(ui.Style { bg: .Some(if selected { p.active } else { ui.Color.clear() }), radius: look.RADIUS })
+    let st = v.style(ui.Style { bg: .Some(if selected { p.edge } else { ui.Color.clear() }), radius: look.RADIUS })
     v.row_ix(i, ui.Box { h: .Fixed(look.ROW_HEIGHT), gap: 9.0, pad: ui.Insets.xy(10.0, 0.0), align: .Center, style: st }) { mut v =>
-        let icon = if s.mode == .Palette { "command" }
-            else if s.mode == .Suggest && s.tag { "hash" }
-            else if s.field.value.is_empty() && row.recent > 0 { "clock" }
-            else { "file-text" }
-        look.icon(mut v, "icon", icon, look.ICON_PT, if selected { p.accent } else { p.muted })
+        let icon = if s.mode == .Suggest && s.tag { "hash" } else if !row.icon.is_empty() { row.icon.clone() } else { icon_of(row.path) }
+        look.icon(mut v, "icon", icon, look.ICON_PT, if selected { p.accent } else { p.side_muted })
         let font = ui.Font.sized(12.0, ui.FACE_REGULAR)
         let room = if row.detail.is_empty() { 0.0 } else { std.num.min(width * 0.34, v.measure_text(row.detail, font) + 4.0) }
         marked(mut v, "title", row.title, row.marks, p.text, look.UI_PT, p, width - room - 68.0)
@@ -69,23 +81,37 @@ priv fn keys(mut v: ui.View<Msg>, page: u64) {
 
 priv fn header(s: State, page: u64, p: look.Palette, mut v: ui.View<Msg>) {
     v.row("header", ui.Box { h: .Fixed(54.0), gap: 9.0, pad: ui.Insets { left: 17.0, right: 12.0 }, align: .Center }) { mut v =>
-        look.icon(mut v, "icon", if s.mode == .Palette { "command" } else { "search" }, 18.0, p.side_muted)
-        let st = v.style(ui.Style { bg: .Some(p.raised), caret_ink: .Some(p.accent), color: .Some(p.text), font: ui.Font.sized(16.0, ui.FACE_REGULAR) })
-        v.text_field("query", if s.mode == .Palette { "Run a command" } else if s.mode == .Search { "Search all notes" } else { "Find a note" }, s.field, ui.FieldSpec { h: .Fixed(36.0), style: st }) { move change => .Change(move change) }
+        look.icon(mut v, "icon", if s.mode == .Palette { "command" } else { "search" }, look.ICON_PT, p.side_muted)
+        let st = v.style(ui.Style { bg: .Some(p.raised), caret_ink: .Some(p.accent), color: .Some(if s.field.value.is_empty() { p.muted } else { p.text }), font: ui.Font.sized(16.0, ui.FACE_REGULAR), pad: ui.Insets {} })
+        v.text_field("query", if s.mode == .Palette { "Run a command" } else if s.mode == .Search { "Search all notes" } else { "Find a note" }, s.field, ui.FieldSpec { h: .Fixed(24.0), style: st }) { move change => .Change(move change) }
         keys(mut v, page)
-        look.icon_button(mut v, "close", p, "x", "Close", .Dismiss)
+        look.icon_button(mut v, "close", look.on_raised(p), "x", "Close", .Dismiss)
     }
 }
 
 priv fn results(s: State, page: u64, width: f32, p: look.Palette, mut v: ui.View<Msg>) {
     let start = std.num.min(s.top, s.rows.len().saturating_sub(page))
-    v.col("results", ui.Box { pad: ui.Insets.all(7.0) }) { mut v =>
-        if s.rows.is_empty() {
-            look.section_label(mut v, "empty", p, if s.mode == .Palette { "No matching commands" } else { "No matching notes" })
+    let shown = std.num.min(page, s.rows.len())
+    v.stack("list", ui.Box { h: .Fixed(14.0 + look.ROW_HEIGHT * std.num.max(shown, 1).to_f32()) }) { mut v =>
+        v.col("results", ui.Box { pad: ui.Insets.all(7.0) }) { mut v =>
+            if s.rows.is_empty() {
+                look.section_label(mut v, "empty", p, if s.mode == .Palette { "No matching commands" } else { "No matching notes" })
+            }
+            for i in start..start + shown { row_view(s, i, width, p, mut v) }
         }
-        for i in start..std.num.min(start + page, s.rows.len()) { row_view(s, i, width, p, mut v) }
+        more_below(s, start, shown, page, p, mut v)
     }
     wheel(mut v, page)
+}
+
+/// Shows that there are more results than fit, and how far down these are.
+priv fn more_below(s: State, start: u64, shown: u64, page: u64, p: look.Palette, mut v: ui.View<Msg>) {
+    if shown >= s.rows.len() { return }
+    let h = if s.mode == .Search { LINE } else { look.ROW_HEIGHT } * page.to_f32() + 14.0
+    // Rows differ in height while searching, so a row counts for the same share of the list.
+    let row = h / shown.to_f32()
+    let last = s.rows.len() - shown
+    look.scrollbar(mut v, p, start.to_f32() * row, h, s.rows.len().to_f32() * row, { to => .Jump(std.num.min((to / row + 0.5).to_u64(), last)) }, true)
 }
 
 priv fn wheel(mut v: ui.View<Msg>, page: u64) {
@@ -99,7 +125,7 @@ priv fn wheel(mut v: ui.View<Msg>, page: u64) {
 
 pub fn draw<M: std.Clone + std.Storable>(s: State, p: look.Palette, mut v: ui.View<M>, wrap: |move Msg| -> M) {
     if s.mode == .Closed { return }
-    let width = std.num.min(if s.mode == .Search && v.width() >= 852.0 { 1030.0 } else { 620.0 }, v.width() - 32.0)
+    let width = std.num.min(if s.mode == .Search && !s.rows.is_empty() && v.width() >= 852.0 { 1030.0 } else { 620.0 }, v.width() - 32.0)
     let room = std.num.max(look.ROW_HEIGHT, v.height() * 0.85 - 124.0)
     let page = if s.mode == .Search { std.num.clamp((room / LINE).to_u64(), 4, 17) }
         else { std.num.min(12u64, (room / look.ROW_HEIGHT).to_u64()) }
@@ -117,9 +143,9 @@ pub fn draw<M: std.Clone + std.Storable>(s: State, p: look.Palette, mut v: ui.Vi
                 } else {
                     look.shortcut(mut v, "open", p, "↵  Open")
                     if width > 350.0 { look.shortcut(mut v, "tab", p, "⌘↵  New tab") }
-                    if s.mode == .Quick {
+                    if s.mode == .Quick && !s.field.value.trim_view().is_empty() {
                         look.shortcut(mut v, "create", p, "⇧↵  Create")
-                    } else {
+                    } else if s.mode == .Search && (s.pending || !s.rows.is_empty()) {
                         v.spacer("push", .Fill, .Fixed(1.0))
                         let count = if s.pending { "Searching…" } else if s.rows.len() == 1 { "1 note" } else { "${s.rows.len()} notes" }
                         look.shortcut(mut v, "count", p, count)

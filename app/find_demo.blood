@@ -124,7 +124,7 @@ pub fn main() -> u8 {
         }
         for e in app.commands() {
             if e.cmd is .Palette { continue }
-            d.commands.push(find.Command { index: d.commands.len(), title: e.name.clone(), shortcut: app.keys(e) })
+            d.commands.push(find.Command { index: d.commands.len(), title: e.name.clone(), shortcut: app.keys(e), icon: app.command_icon(e.cmd) })
         }
         let r = ui.app.Runner.open<ui.app.Main, Msg>()
         defer r.close()
