@@ -165,7 +165,7 @@ fn serve(root: str, address: u32, port: u16)
     defer std.sys.Net.close_quiet(move listener)
     std.sys.Net.set_nonblocking(listener, true)?
     let t = http.SocketTransport { listener: listener.borrow().raw_fd() }
-    let reactor = http.Reactor.open(http.Config { max_body: 4 * 1024 * 1024, idle_ms: 30000 }, t.listener, 24)?
+    let reactor = http.Reactor.open(http.Config { max_body: 4 * 1024 * 1024, idle_ms: 30000, queue_at_cap: true }, t.listener, 128)?
     defer reactor.close_sockets(t)
     let date = http.DateCache.new()
     let polls: Vec<Waiter> = []
