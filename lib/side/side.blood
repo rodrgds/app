@@ -10,6 +10,8 @@ pub struct Group { pub name: str = "", pub places: Vec<Place> }
 pub struct State {
     pub width: f32 = 248.0
     pub collapsed: bool = false
+    /// How much room the window's own buttons take at the top left. A browser has none there.
+    pub buttons: f32 = BUTTONS
     /// The place being shown, by id.
     pub active: str = ""
     pub groups: Vec<Group>
@@ -22,7 +24,6 @@ pub fn new(move groups: Vec<Group>, today: std.time.Date) -> State {
 }
 
 pub enum Msg {
-    Toggle
     Drag(ui.DragEvent)
     Open(str)
     ToggleMonth
@@ -49,7 +50,6 @@ pub const MAX_WIDTH: f32 = 420.0
 
 pub fn on(mut s: State, move msg: Msg, mut out: Vec<Action>) {
     match move msg {
-        .Toggle => s.collapsed = !s.collapsed
         .Drag(ev) => match ev.kind {
             .Start => s.drag_width = s.width
             .Move | .End => s.width = std.num.clamp(s.drag_width + ev.dx, MIN_WIDTH, MAX_WIDTH)

@@ -191,3 +191,26 @@ test "a preview sends the unsaved draft once it rests, and follows the entry bei
         assert s.preview is .None
     }
 }
+
+test "many tabs keep readable titles, the open one in sight, and can be reordered and closed" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let t = std.r#test.TempDir.with_prefix("rgo-app")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let s = fixture(t.path())?
+        s.w = 1000.0
+        for _ in 0..19 { s.new_tab() }
+        let last = s.strip()
+        assert last.shown < 20 && last.w >= 100.0 && last.first + last.shown == 20
+        // Going to a tab that is in sight leaves the others where they are.
+        s.pick_tab(last.first)
+        assert s.strip().first == last.first
+        s.pick_tab(0)
+        assert s.strip().first == 0
+        s.show(.Note("notes/A.md"), false)
+        let at = ui.Rect { x: 0.0, y: 0.0, w: last.w, h: 28.0 }
+        s.drag_tab(0, ui.DragEvent { kind: .Move, x: 0.0, y: 0.0, start_x: 0.0, start_y: 0.0, dx: (last.w + TAB_GAP) * 2.2, dy: 0.0, rect: at })
+        assert s.at == 2 && s.tabs[2].page == Page.Note("notes/A.md")
+        s.close_tabs(2, true)
+        assert s.tabs.len() == 1 && s.tabs[0].page == Page.Note("notes/A.md")
+    }
+}

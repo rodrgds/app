@@ -131,7 +131,7 @@ fn phone(s: State, p: look.Palette, mut v: ui.View<Msg>) {
         shade(mut v, "aside", drawer, 0.45 * drawer / w, .Some(.Run(.ToggleSidebar)))
         v.row("drawer", look.over(drawer - w, 0.0, w, s.h)) { mut v =>
             let st = v.style(ui.Style { bg: .Some(p.bg), overlay: true, clip_children: true })
-            v.col("places", ui.Box { w: .Fixed(w), h: .Fill, pad: ui.Insets { top: s.mobile.top, bottom: s.mobile.bottom }, style: st }) { mut v =>
+            v.col("places", ui.Box { w: .Fixed(w), h: .Fill, pad: ui.Insets { top: s.mobile.top, bottom: std.num.max(s.mobile.bottom, 10.0) }, style: st }) { mut v =>
                 side.draw(s.side, p, mut v) { move m => Msg.Side(move m) }
             }
         }

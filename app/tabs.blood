@@ -3,23 +3,65 @@ namespace app
 
 const TAB_H: f32 = 28.0
 
+/// Narrower than this a title says nothing, so the tabs that don't fit wait in the list at the end.
+const TAB_MIN: f32 = 104.0
+const TAB_MAX: f32 = 200.0
+const TAB_GAP: f32 = 5.0
+
+/// Room for the window buttons when the sidebar isn't under them.
+fn State.bar_left(s: State) -> f32 { if s.side.collapsed { std.num.max(8.0, s.side.buttons) } else { 8.0 } }
+
+struct Strip { first: u64, shown: u64, w: f32 }
+
+/// The tabs that fit, and how wide each is. The open one is always among them.
+fn State.strip(s: State) -> Strip {
+    let count = s.tabs.len()
+    // The sidebar's button, the plus and the list have their place too.
+    let room = std.num.max(TAB_MIN, s.page_width() - s.bar_left() - 112.0)
+    let shown = std.num.clamp((room / (TAB_MIN + TAB_GAP)).to_u64(), 1, count)
+    let first = std.num.min(std.num.clamp(s.tab_first, (s.at + 1).saturating_sub(shown), s.at), count - shown)
+    Strip { first, shown, w: std.num.clamp(room / shown.to_f32() - TAB_GAP, TAB_MIN, TAB_MAX) }
+}
+
+/// The tab that is dragged is the open one. It takes the place it is over.
+fn State.drag_tab(mut s: State, i: u64, ev: ui.DragEvent) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
+    if ev.kind is .Start { s.pick_tab(i); return }
+    if !(ev.kind is .Move) || s.at >= s.tabs.len() { return }
+    let strip = s.strip()
+    let to = std.num.clamp(i.to_i64() + std.f32.round(ev.dx / (ev.rect.w + TAB_GAP)).to_i64(), strip.first.to_i64(), (strip.first + strip.shown - 1).to_i64()).to_u64()
+    if to == s.at { return }
+    let moved = s.tabs.remove(s.at) ?? return
+    s.tabs.insert(to, move moved) ?? return
+    s.at = to
+}
+
+/// Close every tab but this one, or those after it. One that can't be saved stays.
+fn State.close_tabs(mut s: State, keep: u64, before: bool) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
+    for n in 0..s.tabs.len().saturating_sub(keep + 1) { let _ = n; s.close_tab(s.tabs.len() - 1) }
+    if before { for i in 0..keep { s.close_tab(keep - 1 - i) } }
+}
+
 fn tabs(s: State, p: look.Palette, mut v: ui.View<Msg>) {
-    // Room for the window buttons when the sidebar isn't under them.
-    let left: f32 = if s.side.collapsed { side.BUTTONS } else { 8.0 }
     let bg = v.style(ui.Style { bg: .Some(p.bg) })
     let count = s.tabs.len()
+    let strip = s.strip()
     v.col("tabs", ui.Box { h: .Fixed(BAR), style: bg }) { mut v =>
-        v.row("row", ui.Box { h: .Fixed(BAR - 1.0), align: .Center, pad: ui.Insets { left, right: 8.0 } }) { mut v =>
-            if s.side.collapsed { look.icon_button(mut v, "open", p, "panel-left", "Show sidebar", .Run(.ToggleSidebar)) }
-            let w = std.num.clamp((s.page_width() - left - 80.0) / count.to_f32() - 5.0, 56.0, 200.0)
-            for i in 0..count {
+        v.row("row", ui.Box { h: .Fixed(BAR - 1.0), align: .Center, pad: ui.Insets { left: s.bar_left(), right: 8.0 } }) { mut v =>
+            look.icon_button(mut v, "sidebar", p, "panel-left", if s.side.collapsed { "Show sidebar" } else { "Hide sidebar" }, .Run(.ToggleSidebar))
+            v.rect("after", ui.Box { w: .Fixed(4.0), h: .Fixed(1.0) })
+            v.decorative()
+            for i in strip.first..strip.first + strip.shown {
                 // A line stands between two tabs that have no background of their own.
-                if i > 0 { gap(i, i != s.at && i != s.at + 1, p, mut v) }
-                tab(s, i, w, p, mut v)
+                if i > strip.first { gap(i, i != s.at && i != s.at + 1, p, mut v) }
+                tab(s, i, strip.w, p, mut v)
             }
             v.rect("space", ui.Box { w: .Fixed(4.0), h: .Fixed(1.0) })
             v.decorative()
             look.icon_button(mut v, "new", p, "plus", "New tab", .Run(.NewTab))
+            if strip.shown < count {
+                look.icon_button(mut v, "all", p, "chevron-down", "All tabs", .Settle)
+                v.on_input_masked(ui.InputMask.of(.Down)) { move ev => if ev.kind is .Down { .. } { .Send(.OpenMenu(.Tabs, look.spot(ev))) } else { .Pass } }
+            }
         }
         look.divider(mut v, "line", p)
     }
@@ -43,7 +85,14 @@ fn tab(s: State, i: u64, w: f32, p: look.Palette, mut v: ui.View<Msg>) {
     })
     v.row_ix(i, ui.Box { w: if sole { .Hug } else { .Fixed(w) }, h: .Fixed(TAB_H), gap: 4.0, pad: ui.Insets { left: 10.0, right: 4.0 }, align: .Center, style: st }) { mut v =>
         v.on_click(.PickTab(i))
-        if !sole { v.on_input_masked(ui.InputMask.of(.Down)) { move ev => if ev.kind is .Down { button: .Middle, .. } { .Send(.CloseTab(i)) } else { .Pass } } }
+        v.on_input_masked(ui.InputMask.of(.Down)) { move ev =>
+            match ev.kind {
+                .Down { button: .Middle, .. } => if sole { .Pass } else { .Send(.CloseTab(i)) }
+                .Down { button: .Right, .. } => .Send(.OpenMenu(.Tab(i), look.spot(ev)))
+                _ => .Pass
+            }
+        }
+        if !sole { v.on_drag { ev => .Some(.DragTab(i, ev)) } }
         let ink = v.style(ui.Style { color: .Some(if on && !sole { p.text } else { p.muted }), font: ui.Font.sized(13.0, ui.FACE_REGULAR), text_trim: .Cap })
         v.text_box("label", title(s.tabs[i].page), if sole { .Hug } else { .Fill }, .Fixed(TAB_H), ink)
         if !sole {

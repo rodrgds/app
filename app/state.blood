@@ -68,6 +68,9 @@ pub struct State {
     pub side: side.State
     pub tabs: Vec<Tab>
     pub at: u64 = 0
+    /// The first tab in the bar, when they don't all fit.
+    pub tab_first: u64 = 0
+    pub menu: Option<Menu> = .None
     pub notes: Vec<Note> = []
     pub dark: bool = true
     pub w: f32 = 1280.0
@@ -345,6 +348,7 @@ pub fn State.page_id(s: State) -> ui.Id { ui.key("window").child("root").child("
 fn State.arrive(mut s: State) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
     let path = match s.tabs[s.at].page { .Note(p) => p.clone(), .View(p) => p.clone(), .Empty => "" }
     s.side.active = path.clone()
+    s.tab_first = s.strip().first
     let _ = s.stop_naming()
     s.stop_seek()
     if s.find.mode is .Suggest { find.dismiss(mut s.find) }

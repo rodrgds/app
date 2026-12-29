@@ -1,0 +1,35 @@
+/// What a right click offers.
+namespace app
+
+pub enum Subject {
+    Tab(u64)
+    /// Every open tab, when they don't all fit.
+    Tabs
+}
+
+pub struct Menu { of: Subject, at: look.Spot }
+
+fn context_menu(s: State, m: Menu, p: look.Palette, mut v: ui.View<Msg>) {
+    let up = look.on_raised(p)
+    match m.of {
+        .Tab(i) => {
+            if i >= s.tabs.len() { return }
+            let note = s.tabs[i].page is .Note(_)
+            let more = s.tabs.len() > 1
+            look.menu(mut v, "menu", up, m.at, 1 + (if more { 2 } else { 0 }) + (if note { 1 } else { 0 }), if note { 1 } else { 0 }, .CloseMenu) { mut v =>
+                look.menu_row(mut v, "close", up, "x", "Close", "⌘W", .CloseTab(i))
+                if more {
+                    look.menu_row(mut v, "others", up, "minus", "Close others", "", .CloseTabs(i, true))
+                    look.menu_row(mut v, "after", up, "arrow-right", "Close to the right", "", .CloseTabs(i, false))
+                }
+                if note {
+                    look.menu_rule(mut v, "rule", up)
+                    look.menu_row(mut v, "rename", up, "pencil", "Rename", if i == s.at { "⌘R" } else { "" }, .RenameTab(i))
+                }
+            }
+        }
+        .Tabs => look.menu(mut v, "menu", up, m.at, s.tabs.len(), 0, .CloseMenu) { mut v =>
+            for i in 0..s.tabs.len() { look.menu_row(mut v, "tab$i", up, if i == s.at { "check" } else { icon_of(s.tabs[i].page) }, title(s.tabs[i].page), "", .PickTab(i)) }
+        }
+    }
+}

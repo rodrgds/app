@@ -75,7 +75,7 @@ test "Scene selects a day, expands December, opens a quarter and resets the page
     h.w.close()
 }
 
-test "drag resizes the sidebar and its button hides it" {
+test "drag resizes the sidebar" {
     let h = harness()
     let .Some(grip) = h.w.rect_of(panel_id().child("edge").child("resize")) else { assert false; return }
     let x = grip.x + 2.0
@@ -83,9 +83,6 @@ test "drag resizes the sidebar and its button hides it" {
     event(mut h, .Move { x: x + 40.0, y: 100.0 })
     event(mut h, .Up { x: x + 40.0, y: 100.0 })
     assert h.m.side.width == 288.0
-    click(mut h, content_id().child("top").child("toggle"))
-    assert h.m.side.collapsed
-    assert h.w.rect_of(panel_id()).is_none()
     h.w.close()
 }
 

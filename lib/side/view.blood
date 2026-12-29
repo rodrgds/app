@@ -67,9 +67,7 @@ pub fn draw<M: std.Clone + std.Storable>(s: State, p: look.Palette, mut v: ui.Vi
                     // A drawer has no window buttons, and a low phone doesn't fit every place.
                     v.scroll("scroll", ui.Box { h: .Fill }) { mut v => places(s, p, mut v) }
                 } else {
-                    v.row("top", ui.Box { h: .Fixed(TOP), align: .Center, pad: ui.Insets { left: BUTTONS } }) { mut v =>
-                        look.icon_button(mut v, "toggle", p, "panel-left", "Hide sidebar", .Toggle)
-                    }
+                    v.spacer("top", .Fill, .Fixed(if s.buttons > 0.0 { TOP } else { 6.0 }))
                     places(s, p, mut v)
                 }
                 draw_calendar(s.calendar, s.width, p, mut v)

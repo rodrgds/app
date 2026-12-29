@@ -60,13 +60,15 @@ pub enum Command {
     Find
     AddTask
     AddProperty
+    NextTab
+    PreviousTab
     PreviousDay
     NextDay
 }
 
 pub struct Entry { pub cmd: Command, pub name: str, pub key: ui.KeyIn, pub mods: ui.Mods }
 
-pub fn commands() -> [Entry; 21] {
+pub fn commands() -> [Entry; 23] {
     let cmd = ui.Mods { cmd: true }
     let shift = ui.Mods { cmd: true, shift: true }
     [
@@ -82,6 +84,8 @@ pub fn commands() -> [Entry; 21] {
         Entry { cmd: .Rename, name: "Rename note", key: .Char { ch: 'r' }, mods: cmd }
         Entry { cmd: .NewTab, name: "New tab", key: .Char { ch: 't' }, mods: cmd }
         Entry { cmd: .CloseTab, name: "Close tab", key: .Char { ch: 'w' }, mods: cmd }
+        Entry { cmd: .NextTab, name: "Next tab", key: .Char { ch: ']' }, mods: shift }
+        Entry { cmd: .PreviousTab, name: "Previous tab", key: .Char { ch: '[' }, mods: shift }
         Entry { cmd: .Back, name: "Go back", key: .Char { ch: '[' }, mods: cmd }
         Entry { cmd: .Forward, name: "Go forward", key: .Char { ch: ']' }, mods: cmd }
         Entry { cmd: .ToggleSidebar, name: "Toggle sidebar", key: .Char { ch: 'e' }, mods: shift }
@@ -115,6 +119,8 @@ pub fn run(mut s: State, cmd: Command) needs { std.sys.Fs, std.sys.Clock, ui.Win
         .Rename => s.start_naming()
         .NewTab => s.new_tab()
         .CloseTab => s.close_tab(s.at)
+        .NextTab => s.pick_tab(if s.at + 1 < s.tabs.len() { s.at + 1 } else { 0 })
+        .PreviousTab => s.pick_tab(if s.at > 0 { s.at - 1 } else { s.tabs.len() - 1 })
         .Back => s.travel(false)
         .Forward => s.travel(true)
         .ToggleSidebar => { s.side.collapsed = !s.side.collapsed; s.fit() }
@@ -146,8 +152,8 @@ pub fn command_icon(cmd: Command) -> str {
         .Rename => "pencil"
         .NewTab => "plus"
         .CloseTab => "x"
-        .Back => "arrow-left"
-        .Forward => "arrow-right"
+        .Back | .PreviousTab => "arrow-left"
+        .Forward | .NextTab => "arrow-right"
         .PreviousDay => "chevron-left"
         .NextDay => "chevron-right"
         .ToggleSidebar => "panel-left"

@@ -33,6 +33,12 @@ pub enum Msg {
     Run(Command)
     PickTab(u64)
     CloseTab(u64)
+    /// All but this one, or only those after it.
+    CloseTabs(u64, bool)
+    RenameTab(u64)
+    DragTab(u64, ui.DragEvent)
+    OpenMenu(Subject, look.Spot)
+    CloseMenu
     Autosave(u64)
     Blink
     Look
@@ -79,10 +85,16 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
         if s.naming is .Some(n) && !n.here { rename_window(n, p, mut v) }
         if s.capturing() && s.planner is .Some(pl) { board.draw_capture(pl.board, p, mut v) { move m => Msg.Board(move m) } }
         if s.viewer is .Some(o) { viewer(o, mut v) }
+        if s.menu is .Some(m) { context_menu(s, m, p, mut v) }
     }
     for c in commands() {
         v.key(c.key, c.mods, .Run(c.cmd))
         if ctrl_too(c) { v.key(c.key, ui.Mods { ctrl: true, cmd: false, ..c.mods }, .Run(c.cmd)) }
+    }
+    // The browser takes Ctrl+Tab for its own tabs, except in the installed app.
+    for mods in [ui.Mods { ctrl: true }, ui.Mods { cmd: true }] {
+        v.key(.Tab, mods, .Run(.NextTab))
+        v.key(.Tab, ui.Mods { shift: true, ..mods }, .Run(.PreviousTab))
     }
     for i in 0..9 { v.key(.Char { ch: '1' + i.to_u32() }, ui.Mods { cmd: true }, .PickTab(i)) }
 }
@@ -162,12 +174,17 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
     // Doing something else keeps the name typed so far.
     if s.naming is .Some(n) && n.here && (msg is .Edit(.Down { .. }) || msg is .PickTab(_) || msg is .Side(_) || msg is .Run(_)) { handle(mut s, .Rename, mut cmds) }
     if msg is .Edit(.Down { .. }) || msg is .PickTab(_) || msg is .CloseTab(_) || msg is .Side(_) || msg is .Run(_) || msg is .AddTask { s.leave_form(mut cmds) }
+    // Whatever is picked from a menu closes it. Clocks and saves don't.
+    if s.menu is .Some && !(msg is .Blink | .Look | .Autosave(_) | .Settle | .Keep(_) | .Peek) { s.menu = .None }
+    let picked = msg is .PickTab(_) | .Run(.NewTab)
     let naming = s.naming is .Some
     let seeking = s.seek is .Some
     let capturing = s.capturing()
     let covered = s.cover()
     handle(mut s, move msg, mut cmds)
     s.leave_preview()
+    // The list of tabs has done its work.
+    if picked && s.hand.panel is .Tabs { s.leave_sheet() }
     s.meet_sheet()
     if s.seek is .Some && !seeking { cmds.focus(s.page_id().child("note").child("seek").child("bar").child("query")); s.refocus = false }
     if s.capturing() { s.refocus = false }
@@ -295,6 +312,11 @@ fn handle(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
         }
         .PickTab(i) => s.pick_tab(i)
         .CloseTab(i) => s.close_tab(i)
+        .CloseTabs(i, before) => s.close_tabs(i, before)
+        .RenameTab(i) => { s.pick_tab(i); s.start_naming() }
+        .DragTab(i, ev) => s.drag_tab(i, ev)
+        .OpenMenu(of, at) => s.menu = .Some(Menu { of, at })
+        .CloseMenu => {}
         .Autosave(n) => if n == s.edits { let _ = s.save_all(); s.fit() }
         .Blink => if s.blink_ticks < BLINK_TICKS && s.current() is .Some(i) {
             s.blink_ticks += 1

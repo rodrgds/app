@@ -113,7 +113,7 @@ fn preview(s: State, pv: Preview, p: look.Palette, mut v: ui.View<Msg>) {
     v.row("preview", ui.Box { w: .Fixed(s.preview_width()), h: .Fill }) { mut v =>
         v.rect("edge", ui.Box { w: .Fixed(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(p.line) }) })
         v.col("page", ui.Box.fill()) { mut v =>
-            let left: f32 = if s.covered(pv) && s.side.collapsed { side.BUTTONS } else { 12.0 }
+            let left: f32 = if s.covered(pv) && s.side.collapsed { std.num.max(12.0, s.side.buttons) } else { 12.0 }
             v.row("bar", ui.Box { h: .Fixed(BAR), gap: 4.0, align: .Center, pad: ui.Insets { left, right: 8.0 } }) { mut v =>
                 let ink = v.style(ui.Style { color: .Some(p.muted), hover_color: .Some(p.text), font: ui.Font.sized(13.0, ui.FACE_REGULAR), text_trim: .Cap })
                 v.text_box("address", if pv.at == "" { "rgo.pt" } else { "rgo.pt${pv.at}" }, .Fill, .Fixed(28.0), ink)
