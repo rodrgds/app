@@ -104,7 +104,7 @@ export function input(canvas,send,host,frame,ask,schedule) {
   function gather(now) {
     if (hover) { const e=hover; hover=null; point(e,EV.move); }
     const [dx,dy]=wheel.take();
-    if (dx || dy) send(EV.scroll,precise,-dx*16,-dy*16);
+    if (dx || dy) send(EV.scroll,precise|wheelShift,-dx*16,-dy*16);
     if (zoom) { const z=zoom; zoom=null; send(EV.scroll,z.mods|precise,0,z.y); }
     aim();
     for (const s of pointers.values()) follow(s);
@@ -201,10 +201,14 @@ export function input(canvas,send,host,frame,ask,schedule) {
   canvas.onauxclick=e=>e.preventDefault();
   canvas.oncontextmenu=e=>e.preventDefault();
   const wheel=scroller(canvas.parentElement,schedule);
+  let wheelShift=0;
   canvas.addEventListener("wheel",event=>{
     const e=read(event);
     if (e.x!==mouse?.x || e.y!==mouse?.y) hover=mouse=e;
-    if (!event.ctrlKey && !event.metaKey) return;
+    if (!event.ctrlKey && !event.metaKey) {
+      wheelShift=e.mods & 2;
+      return;
+    }
     // A pinch on a trackpad comes as a wheel with Ctrl. It zooms instead of scrolling.
     event.preventDefault();
     zoom={mods:e.mods,y:(zoom?.y || 0)-event.deltaY*(event.deltaMode===1 ? 384 : 16)};
