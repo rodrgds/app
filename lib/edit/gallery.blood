@@ -22,11 +22,14 @@ fn is_quote(t: str) -> bool { t.trim_view().starts_with(">") }
 fn quoted(t: str) -> str { if is_quote(t) { t.trim_view()[1..].trim() } else { "" } }
 
 fn tile_of(t: str) -> Option<edit.Tile> {
-    if !is_quote(t) { return .None }
-    let q = quoted(t)
+    let quoted_line = is_quote(t)
+    let q = if quoted_line { quoted(t) } else { t.trim() }
+    if !quoted_line && !q.starts_with("![[") { return .None }
     if q.starts_with("[") && !q.starts_with("[!") && !q.starts_with("[[") && q.contains("](") { return .Some(.Video) }
     if !q.starts_with("![[") { return .None }
     let end = q.find("]]") ?? return .None
+    // A picture joined directly to a link is an inline logo, not a caption.
+    if !quoted_line && (end + 2 == q.len() || !std.text.is_ascii_space(q.byte(end + 2))) { return .None }
     let inner = q[3..end]
     let bar = inner.find("|") ?? inner.len()
     if !is_image(inner[..bar]) { return .None }
@@ -52,8 +55,8 @@ fn State.tile_ratio(s: edit.State, tile: edit.Tile) -> f32 {
 fn State.lay_gallery(mut s: edit.State, first: u64, last: u64) needs { look.Metrics } {
     let (a, b) = s.selection()
     let key = s.width.to_u32().wrapping_mul(31).wrapping_add((last - first).to_u32())
-    if s.focused && a.line <= last && b.line >= first {
-        key = key.wrapping_mul(31).wrapping_add((a.line + 1).to_u32()).wrapping_mul(31).wrapping_add((b.line + 1).to_u32())
+    if s.focused && s.interacted && a.line <= last && b.line >= first {
+        key = key.wrapping_mul(31).wrapping_add(s.caret.col.to_u32()).wrapping_mul(31).wrapping_add((a.line + 1).to_u32()).wrapping_mul(31).wrapping_add((b.line + 1).to_u32())
     }
     key |= 0x8000_0000
     let stale = false
@@ -67,7 +70,7 @@ fn State.lay_gallery(mut s: edit.State, first: u64, last: u64) needs { look.Metr
     let share: f32 = 0.0
     while i <= last {
         let .Some(tile) = tile_of(s.doc.lines[i].text) else {
-            s.lay_line(i, key, s.focused && i >= a.line && i <= b.line, [], .None)
+            s.lay_line(i, key, s.focused && s.interacted && i == s.caret.line, [], .None)
             // The marker alone says nothing worth a line. A title is a quiet label.
             if s.doc.lines[i].laid.cells.len() == 1 { s.doc.lines[i].laid.h = 8.0 } else { s.doc.lines[i].laid.left = 0.0; s.doc.lines[i].laid.h += 6.0 }
             i += 1
@@ -106,7 +109,7 @@ fn State.lay_gallery(mut s: edit.State, first: u64, last: u64) needs { look.Metr
         for k in 0..ratios.len() {
             let n = i + k
             let w = if filled && k + 1 == ratios.len() { s.width - x } else { std.f32.floor(h * ratios[k]) }
-            s.lay_line(n, key, s.focused && n >= a.line && n <= b.line, [], .Some(rect(x, 0.0, w, h)))
+            s.lay_line(n, key, s.focused && s.interacted && n == s.caret.line, [], .Some(rect(x, 0.0, w, h)))
             tall = std.num.max(tall, if s.doc.lines[n].laid.cells.len() == 1 { h } else { s.doc.lines[n].laid.h })
             x += w + TILE_GAP
             if tile_of(s.doc.lines[n].text) is .Some(.Picture { target, .. }) { s.want(target) }
@@ -130,6 +133,9 @@ fn State.tile_at(s: edit.State, line: u64, x: f32) -> u64 {
 /// The most room a wanted image can take, in points.
 pub fn State.picture_room(s: edit.State, target: str) -> ui.Size {
     for l in s.doc.lines {
+        for g in l.laid.segs {
+            if g.logo && l.laid.targets[g.target.to_u64()] == target { return ui.Size { w: 32.0, h: 32.0 } }
+        }
         if l.laid.tile is .Some && tile_of(l.text) is .Some(.Picture { target: t, high, full: false }) && t == target {
             return ui.Size { w: s.width, h: high * STRETCH }
         }

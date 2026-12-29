@@ -127,6 +127,7 @@ fn State.paint_line<M>(s: edit.State, i: u64, x0: f32, below: f32, p: look.Palet
     // Text, one run per style and row.
     let k: u64 = 0
     for g in o.segs {
+        if g.logo { k += 1; continue }
         while k < o.cells.len() && o.cells[k].at < g.end {
             let row = o.cells[k].row
             let j = k
@@ -297,6 +298,18 @@ pub fn draw<M: std.Clone + std.Storable>(s: edit.State, p: look.Palette, mut v: 
         i = s.top
         while i < s.doc.lines.len() && y - s.doc.lines[i].laid.lift < s.height {
             let o: view edit.Laid = s.doc.lines[i].laid
+            for g in o.segs {
+                if !g.logo { continue }
+                let c = o.cell(g.start.to_u64())
+                let edge = o.size
+                let left = s.left + o.left + c.x
+                let top = y - o.lift + o.top + o.row_h * c.row.to_f32() + (o.row_h - edge) * 0.5
+                if s.image(o.targets[g.target.to_u64()]) is .Some(im) && im.id.raw != 0 {
+                    v.col_ix(0x1000_0000_0000 + i * 0x1_0000 + g.target.to_u64(), look.over(left, top, edge, edge)) { mut v =>
+                        v.image("logo", ui.Size { w: edge, h: edge }, im.id)
+                    }
+                } else { fill(mut v, left, top, edge, edge, p.active, 4.0) }
+            }
             if s.mark_of(i, p) is .Some(m) {
                 v.col_ix(i, look.over(s.left + m.1.x, y - o.lift + m.1.y, m.1.w, m.1.w)) { mut v => look.icon(mut v, "icon", m.0, m.1.w, m.2) }
             }

@@ -76,7 +76,7 @@ fn State.figure(mut s: edit.State, first: u64, last: u64, id: u64) -> u64 needs 
 }
 
 fn State.lay_figure(mut s: edit.State, first: u64, last: u64) needs { look.Metrics } {
-    let inside = s.focused && ((s.caret.line >= first && s.caret.line <= last) || (s.anchor.line >= first && s.anchor.line <= last))
+    let inside = s.focused && s.interacted && ((s.caret.line >= first && s.caret.line <= last) || (s.anchor.line >= first && s.anchor.line <= last))
     let key = (s.width.to_u32().wrapping_mul(31).wrapping_add((last - first).to_u32()).wrapping_mul(2) + (if inside { 1u32 } else { 0u32 })) | 0x4000_0000
     let stale = false
     for i in first..=last { if s.doc.lines[i].laid.key != key { stale = true } }

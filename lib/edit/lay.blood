@@ -7,7 +7,7 @@ struct Cell { at: u32, row: u32, x: f32, w: f32 }
 
 /// A run of one style, possibly wrapped over rows.
 @derive(Copy)
-struct Seg { start: u32, end: u32, flags: u16, target: u16, face: u8, size: f32 }
+struct Seg { logo: bool = false, start: u32, end: u32, flags: u16, target: u16, face: u8, size: f32 }
 
 struct Laid {
     /// 0 when stale, else the width and caret state it was made for.
@@ -59,7 +59,7 @@ fn face_of(flags: u16) -> u8 {
 
 fn is_image(t: str) -> bool {
     let l = mark.lower(t)
-    l.ends_with(".png") || l.ends_with(".jpg") || l.ends_with(".jpeg") || l.ends_with(".webp")
+    l.ends_with(".png") || l.ends_with(".jpg") || l.ends_with(".jpeg") || l.ends_with(".webp") || l.ends_with(".svg")
 }
 
 /// Markers of lists and quotes are drawn as shapes and never as text.
@@ -173,18 +173,25 @@ fn State.lay(mut s: edit.State, i: u64) needs { look.Metrics } {
     s.kept_to = std.num.max(s.kept_to, i + 1)
     if s.gallery_at(i) is .Some(g) { s.lay_gallery(g.0, g.1); return }
     if s.figure_at(i) is .Some(f) { s.lay_figure(f.0, f.1); return }
-    let active = s.focused && i >= std.num.min(s.anchor.line, s.caret.line) && i <= std.num.max(s.anchor.line, s.caret.line)
+    let active = s.focused && s.interacted && i == s.caret.line
     let key = (s.width.to_u64() * 2 + (if active { 1 } else { 0 }) + (if i < s.body { 1000000 } else { 2 })).to_u32()
     // Every row of a table depends on the widths of all the others.
     let edges: Vec<f32> = if table_line(s.doc.lines[i].text) { s.columns(i) } else { [] }
     for e in edges { key = key.wrapping_mul(31).wrapping_add(e.to_u32()) }
-    // A block id opens when the caret goes into it.
-    if active && i == s.caret.line && s.caret.col > mark.block_id(s.doc.lines[i].text, 0, s.doc.lines[i].text.len()) { key = key.wrapping_add(500_000_000) }
+    if active { key = key.wrapping_mul(31).wrapping_add(s.caret.col.to_u32()) | 0x2000_0000 }
     // The box of a callout has room under its last line.
     let last = is_quote(s.doc.lines[i].text) && (i + 1 == s.doc.lines.len() || !is_quote(s.doc.lines[i + 1].text))
     if last { key = key.wrapping_add(1_000_000_000) }
     if key == 0 { key = 1 }
     if s.doc.lines[i].laid.key == key { return }
+    if !fenced(s, i) && s.doc.lines[i].text.trim_view().starts_with("![[") && tile_of(s.doc.lines[i].text) is .Some(tile) && tile is .Picture { target, high, full } {
+        s.want(target)
+        let ratio = s.tile_ratio(tile)
+        let w = if full { s.width } else { std.num.min(s.width, std.f32.round(ratio * high * STRETCH)) }
+        s.lay_line(i, key, active, edges, .Some(rect(0.0, 0.0, w, std.f32.round(w / ratio))))
+        s.doc.lines[i].laid.h += 14.0
+        return
+    }
     s.lay_line(i, key, active, edges, .None)
     if s.doc.lines[i].laid.block is .Callout { s.doc.lines[i].laid.top = CALLOUT_PAD; s.doc.lines[i].laid.h += CALLOUT_PAD }
     if last && s.callout_of(i) is .Some { s.doc.lines[i].laid.h += CALLOUT_PAD }
@@ -192,7 +199,8 @@ fn State.lay(mut s: edit.State, i: u64) needs { look.Metrics } {
 
 /// Lay out one line, at the full width or as the caption of a tile.
 fn State.lay_line(mut s: edit.State, i: u64, key: u32, active: bool, edges: Vec<f32>, tile: Option<ui.Rect>) needs { look.Metrics } {
-    let _ = mark.line(s.doc.lines[i].text, s.doc.lines[i].state, mut s.doc.scratch)
+    let caret: Option<u64> = if active { .Some(s.caret.col) } else { .None }
+    let _ = mark.line(s.doc.lines[i].text, s.doc.lines[i].state, mut s.doc.scratch, caret)
     let o = std.mem.replace(mut s.doc.lines[i].laid, edit.Laid {})
     o.key = key
     o.cells.clear()
@@ -211,7 +219,6 @@ fn State.lay_line(mut s: edit.State, i: u64, key: u32, active: bool, edges: Vec<
     let line_h: f32 = look.LINE_HEIGHT
     let bottom: f32 = 0.0
     let mono = false
-    let show = active
     let left: f32 = 0.0
     let right: f32 = 0.0
     match o.block {
@@ -278,7 +285,8 @@ fn State.lay_line(mut s: edit.State, i: u64, key: u32, active: bool, edges: Vec<
         let a = std.num.max(sp.start, o.from)
         if a >= sp.end { continue }
         if a >= o.tail { continue }
-        if tile is .Some && !show && (sp.flags & mark.EMBED) != 0 { continue }
+        let show = active && (whole || (sp.flags & mark.REVEALED) != 0 || (id < n && a.to_u64() >= id && !shut))
+        if tile is .Some && !show && (sp.flags & mark.EMBED) != 0 && sp.target == 0 { continue }
         if grid {
             let c: u64 = 0
             while c + 1 < cuts.len() && c + 2 < edges.len() && cuts[c + 1] <= a.to_u64() { c += 1 }
@@ -295,6 +303,20 @@ fn State.lay_line(mut s: edit.State, i: u64, key: u32, active: bool, edges: Vec<
             }
         }
         if !show && ((sp.flags & hide) != 0 || (whole && !(o.block is .TableRule))) { continue }
+        // A logo occupies one cell. Its byte offset stays in the source so
+        // hitting it reveals precisely that embed, even beside another link.
+        if !show && (sp.flags & mark.EMBED) != 0 && sp.target != mark.NO_TARGET && s.doc.lines[i].text[a.to_u64()..sp.end.to_u64()] == "logo" {
+            let target = o.targets[sp.target.to_u64()].clone()
+            if is_image(target) {
+                s.want(target)
+                let w = o.size + 4.0
+                if x + w > room && x > base { row += 1; x = base; row_start = o.cells.len(); gap = row_start }
+                o.segs.push(edit.Seg { start: a, end: sp.end, flags: sp.flags, target: sp.target, face: look.SERIF, size: o.size, logo: true })
+                o.cells.push(edit.Cell { at: a, row, x, w })
+                x += w
+                continue
+            }
+        }
         let face = if mono { look.MONO } else if o.block is .Frontmatter || o.block is .FrontmatterRule { ui.FACE_REGULAR } else if head { ui.FACE_MEDIUM } else if title && (sp.flags & mark.CODE) == 0 { look.SERIF_BOLD } else { face_of(sp.flags) }
         let size = if !mono && (sp.flags & mark.CODE) != 0 { o.size * CODE_SCALE } else { o.size }
         o.segs.push(edit.Seg { start: a, end: sp.end, flags: sp.flags, target: sp.target, face, size })
@@ -340,7 +362,7 @@ fn State.lay_line(mut s: edit.State, i: u64, key: u32, active: bool, edges: Vec<
     o.cells.push(edit.Cell { at: n.to_u32(), row, x, w: 0.0 })
     o.rows = std.num.max(row, tallest) + 1
     o.h = o.top + o.row_h * o.rows.to_f32() + bottom
-    if !show {
+    if !active {
         match o.block {
             .Embed => if o.targets.len() > 0 && is_image(o.targets[0]) {
                 if s.image(o.targets[0]) is .Some(im) {

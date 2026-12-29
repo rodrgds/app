@@ -1,0 +1,72 @@
+namespace edit
+
+fn displayed(l: edit.Ln) -> str {
+    let text = ""
+    for g in l.laid.segs { text.push(l.text[g.start.to_u64()..g.end.to_u64()]) }
+    text
+}
+
+test "initial focus is for reading and only the inline run being edited opens" {
+    provide { look.Metrics.Fixed } {
+        let s = edit.State.open("**one** [[File|two]] [three](url) `four`", "")
+        let out: Vec<edit.Action> = []
+        edit.on(mut s, .Focus, mut out)
+        assert displayed(s.doc.lines[0]) == "one two three four"
+        press_all(mut s, [.Right])
+        assert displayed(s.doc.lines[0]) == "**one** two three four"
+        press_all(mut s, [.Right, .Right, .Right, .Right, .Right, .Right, .Right, .Right])
+        assert displayed(s.doc.lines[0]) == "one [[File|two]] three four"
+        press_all(mut s, [.End, .Left])
+        assert displayed(s.doc.lines[0]) == "one two three `four`"
+        edit.on(mut s, .Blur, mut out)
+        assert displayed(s.doc.lines[0]) == "one two three four"
+    }
+}
+
+test "clicking and extending through formatted text uses original UTF-8 bytes" {
+    provide { look.Metrics.Fixed } {
+        let s = edit.State.open("**é** and **two**\nplain", "")
+        s.text_pt = 20.0
+        s.settle(500.0, 400.0)
+        let out: Vec<edit.Action> = []
+        edit.on(mut s, .Down { x: 70.0, y: 8.0, clicks: 1, shift: false, cmd: false }, mut out)
+        assert s.caret.col == 14
+        assert displayed(s.doc.lines[0]) == "é and **two**"
+        let _ = keyed(mut s, .Right, ui.Mods { shift: true })
+        assert s.doc.slice(s.anchor, s.caret) == "w"
+        press_all(mut s, [.Down, .Up])
+        assert s.caret.col == 15
+    }
+}
+
+test "a leading picture with a caption keeps its image while the caption is edited" {
+    provide { look.Metrics.Fixed } {
+        let s = edit.State.open("![[sea.jpg|large]] Where it happened", "")
+        s.settle(600.0, 500.0)
+        assert s.wanted == ["sea.jpg"]
+        s.put_image(edit.Image { target: "sea.jpg", id: ui.ImageId { raw: 1 }, w: 600.0, h: 400.0 })
+        s.settle(600.0, 500.0)
+        assert s.doc.lines[0].laid.top >= LARGE_H
+        assert displayed(s.doc.lines[0]).trim() == "Where it happened"
+        let out: Vec<edit.Action> = []
+        edit.on(mut s, .Down { x: 30.0, y: 50.0, clicks: 1, shift: false, cmd: false }, mut out)
+        assert out[0] is .OpenPicture("sea.jpg")
+        let top = s.doc.lines[0].laid.top
+        edit.on(mut s, .Down { x: 150.0, y: top + 5.0, clicks: 1, shift: false, cmd: false }, mut out)
+        press_all(mut s, [.End])
+        typed(mut s, "!")
+        assert s.doc.text() == "![[sea.jpg|large]] Where it happened!"
+        assert s.doc.lines[0].laid.top == top
+        assert s.pictures()[0].caption == "Where it happened!"
+    }
+}
+
+test "outer emphasis and an inner alias never expose each other's syntax" {
+    provide { look.Metrics.Fixed } {
+        let s = at("**at [[Note|sea]]**", 0, 0)
+        press_all(mut s, [.Right])
+        assert displayed(s.doc.lines[0]) == "**at sea**"
+        press_all(mut s, [.Right, .Right, .Right, .Right, .Right])
+        assert displayed(s.doc.lines[0]) == "at [[Note|sea]]"
+    }
+}

@@ -9,6 +9,8 @@ pub struct State {
     pub caret: edit.Pos = edit.Pos {}
     pub anchor: edit.Pos = edit.Pos {}
     pub focused: bool = false
+    /// Opening a page grants keyboard focus, but leaves its Markdown rendered.
+    interacted: bool = false
     /// Column width in points, and the height of the viewport.
     pub width: f32 = 700.0
     pub height: f32 = 600.0
@@ -327,6 +329,18 @@ fn State.vertical(mut s: edit.State, down: bool, extend: bool, rows: u64) needs 
     s.lay(s.caret.line)
     let c = s.doc.lines[s.caret.line].laid.cell(s.caret.col)
     let x = s.goal ?? (c.x + s.doc.lines[s.caret.line].laid.left)
+    // Crossing lines uses the rendered column, so an opened delimiter or
+    // hidden destination does not push a round trip to a different letter.
+    if s.goal is .None && s.interacted && (if down { c.row + 1 == s.doc.lines[s.caret.line].laid.rows } else { c.row == 0 }) {
+        let o: view edit.Laid = s.doc.lines[s.caret.line].laid
+        let opened = for g in o.segs { if (g.flags & (mark.SYNTAX | mark.HIDDEN)) != 0 { break true } } else { false }
+        if opened && o.rows == 1 {
+            s.interacted = false
+            s.lay(s.caret.line)
+            x = s.doc.lines[s.caret.line].laid.cell(s.caret.col).x + s.doc.lines[s.caret.line].laid.left
+            s.interacted = true
+        }
+    }
     let line = s.caret.line
     let row = c.row
     let edge = false
@@ -584,11 +598,12 @@ pub fn on(mut s: edit.State, move msg: edit.Msg, mut out: Vec<edit.Action>) need
         .Blur => { s.focused = false; s.composing = ""; moved = false }
         .Up => { s.suggesting = check; s.drag = .None; return }
         .Down { x, y, clicks, shift, cmd } => {
-            s.focused = true
             if s.top == 0 && y < -s.off - (s.head ?? 0.0) - 14.0 && !s.title.is_empty() { out.push(.Title); return }
             let p = s.hit(x, y)
+            s.focused = true
             if s.folded(p.line) && !shift {
                 // Straight to what it says, with the text open.
+                s.interacted = true
                 s.lay(p.line + 1)
                 s.move_to(edit.Pos { line: p.line + 1, col: s.doc.lines[p.line + 1].text.len() }, false)
                 s.settle(s.width, s.height)
@@ -612,6 +627,7 @@ pub fn on(mut s: edit.State, move msg: edit.Msg, mut out: Vec<edit.Action>) need
                 follow(flags, move target, cmd, mut out)
                 return
             }
+            s.interacted = true
             if clicks == 2 {
                 let (a, b) = s.doc.word_at(p)
                 s.anchor = a
@@ -655,7 +671,7 @@ pub fn on(mut s: edit.State, move msg: edit.Msg, mut out: Vec<edit.Action>) need
         .Compose(t) => { s.composing = move t; moved = false }
         .Key { key, mods } => if !s.press(key, mods, mut out) { return }
     }
-    if moved { s.reveal() } else { s.settle(s.width, s.height) }
+    if moved { s.interacted = true; s.reveal() } else { s.settle(s.width, s.height) }
     if s.doc.rev != rev { out.push(.Changed) }
     let q: Option<edit.Query> = if check && moved { s.query() } else { .None }
     s.suggesting = q is .Some
