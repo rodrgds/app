@@ -74,7 +74,7 @@ priv fn fill(root: str, mut item: Entry) needs { std.sys.Fs } fails { Error } {
 /// and aliases are indexed. Further calls are a no-op until a new listing.
 pub fn parse_some(mut index: Index, budget: u64) -> bool needs { std.sys.Fs } fails { Error } {
     let count = index.entries.len()
-    if index.next_entry == count { return true }
+    if index.next_entry >= count { return true }
     let stop = index.next_entry + std.num.min(budget, count - index.next_entry)
     while index.next_entry < stop {
         fill(index.root, mut index.entries[index.next_entry])?
