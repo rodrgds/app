@@ -34,7 +34,11 @@ test "hashes inside quoted YAML values never become trailing comments" {
     assert set_property(scalar, "note", .Null)? == "---\nnote: null  # keep\n---"
 }
 
-test "quoted flow items can start immediately after a comma" {
+test "compact flow values and literal quotes in plain text preserve YAML comments" {
     let list = "---\ntags: [\"a\",\"b # c\"] # keep\n---"
     assert set_property(list, "tags", .List([]))? == "---\ntags: [] # keep\n---"
+    let map = "---\nnote: {\"key\":\"a # value\"} # keep\n---"
+    assert set_property(map, "note", .Null)? == "---\nnote: null # keep\n---"
+    let plain = "---\nnote: plain,\"word # keep\n---"
+    assert set_property(plain, "note", .Null)? == "---\nnote: null # keep\n---"
 }
