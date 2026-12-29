@@ -69,6 +69,7 @@ test "bounded parsing resumes after a refresh and publishes aliases when complet
         refresh(mut index, ["A.md"])?
         assert !parse_some(mut index, 1)?
         assert resolve(index, "", "Bee") == .Some("B.md")
+        refresh(mut index, ["B.md"])?
         assert parse_some(mut index, 1)?
         assert backlinks(index, "B.md") == ["C.md"]
         std.sys.write_text("$root/B.md", "#changed")?
