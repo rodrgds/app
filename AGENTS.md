@@ -32,6 +32,8 @@ What each view is for is in `docs/views.md`. Read it before touching any UI.
 | `side` | sidebar places and the small calendar |
 | `find` | quick switcher, command palette and global search modals |
 | `site` | writing, checking and publishing the website in `site/` |
+| `form` | typed forms over a note's properties |
+| `mac` | the web view and `rgo-app://` links (macOS only) |
 | `sync` | LiveSync-compatible CouchDB replication |
 
 A package with UI always has the same four pieces, so a new feature is a new package plus one
@@ -53,7 +55,8 @@ The Blood checkout for reading source, READMEs and tests is `~/.cache/tinta/bloo
 
 ## Rules
 
-- Everything is Blood. No JavaScript, no web view.
+- Everything is Blood. The two exceptions are the browser shell in `web/static` and the site preview,
+  which shows the site's own page in the system's web view.
 - Colors, sizes and icons come from `look`. Icons are Lucide names.
 - Preserve unknown frontmatter, metadata fields, line endings and formatting byte for byte.
 - Never open `~/2ndbrain` from a test or tool. Use `~/.cache/tinta/fixture-vault`, which is

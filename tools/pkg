@@ -5,13 +5,14 @@
 #
 # A syntax error anywhere in a Blood workspace blocks every package. This builds a throwaway
 # workspace in build/pkg/NAME from the working copy of lib/NAME (or app) plus the committed version of
-# every other package. WITH="vault side" also takes the working copy of those, `app` included. Edit the real files in lib/, never the generated ones.
+# every other package. BOX=mine builds in build/pkg/mine, so two people can build the same package at
+# once. WITH="vault side" also takes the working copy of those, `app` included. Edit the real files in lib/, never the generated ones.
 set -eu
 name=$1
 verb=$2
 shift 2
 root=$(cd "$(dirname "$0")/.." && pwd)
-box="$root/build/pkg/$name"
+box="$root/build/pkg/${BOX:-$name}"
 if [ "$name" = app ]; then dir=app; else dir="lib/$name"; fi
 mkdir -p "$box"
 next=$(mktemp -d "$box/next.XXXXXX")
