@@ -76,13 +76,12 @@ priv fn goals(mut s: State, store: tasks.Store, today: str) {
     }
 }
 
-priv fn project_header(mut v: ui.View<Msg>, row: Row, store: tasks.Store, width: f32, p: look.Palette) {
+priv fn project_header(mut v: ui.View<Msg>, row: Row, s: State, width: f32, p: look.Palette) {
     let name = row.title
     let pad = ui.Insets { top: row.height - 40.0, left: 6.0 }
     let st = v.style(font(p.muted, 12.0))
-    let icon = store.project_icons.get(name) ?? "folder"
     v.row("project", ui.Box { h: .Fill, pad, gap: 8.0, align: .Center }) { mut v =>
-        look.icon(mut v, "icon", icon, look.ICON_PT, tint(name, p))
+        project_mark(mut v, s, name, p)
         label(mut v, "label", name, font(p.text, look.UI_PT, ui.FACE_SEMIBOLD), width - 94.0)
         v.text("count", row.detail, st)
         look.icon(mut v, "open", "chevron-right", 13.0, p.muted)

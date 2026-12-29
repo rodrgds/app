@@ -98,7 +98,7 @@ priv fn task(root: ui.Id, mut v: ui.View<Msg>, s: State, row: Row, t: tasks.Task
     let ink = if t.completed { p.muted } else { p.text.mix_srgb(p.muted, progress) }
     let project = if s.page is .Project | .Projects || t.project == "" || width < 360.0 { "" }
         else { fit(mut v, t.project, ui.Font.sized(12.0, ui.FACE_MEDIUM), std.num.min(135.0, width * 0.24)) }
-    let tag = if project == "" { 0.0 } else { v.measure_text(project, ui.Font.sized(12.0, ui.FACE_MEDIUM)) + 24.0 }
+    let tag = if project == "" { 0.0 } else { v.measure_text(project, ui.Font.sized(12.0, ui.FACE_MEDIUM)) + 44.0 }
     let hovered = v.hover_within(v.scope_id()) && s.drop.is_none()
     let room = width - tag - 48.0 - (if hovered { 94.0 } else { 0.0 })
     let style = v.style(ui.Style { bg: .Some(if hovered { p.hover } else { ui.Color.clear() }), radius: look.RADIUS, clip_children: true })
@@ -119,7 +119,7 @@ priv fn task(root: ui.Id, mut v: ui.View<Msg>, s: State, row: Row, t: tasks.Task
             if row.meta { metadata(mut v, row, t, today, p, room) }
         }
         if project != "" {
-            look.chip(mut v, "project", p, project, .Some(tint(t.project, p)))
+            project_chip(mut v, "project", s, t.project, project, p)
             v.on_click(.Show(.Project(t.project.clone())))
         }
         if hovered {
@@ -155,7 +155,7 @@ priv fn render_row(root: ui.Id, mut v: ui.View<Msg>, s: State, store: tasks.Stor
                 }
                 if i + 1 < s.rows.len() && s.rows[i+1].kind is .Task { look.divider(mut v, "rule", p) }
             }
-            .Project => project_header(mut v, row, store, width, p)
+            .Project => project_header(mut v, row, s, width, p)
             .Goal => goal_row(mut v, row, store, width, p)
             .Heading => {
                 let ink = if row.title == "Overdue" { p.red } else { p.text }
@@ -229,7 +229,10 @@ priv fn header(root: ui.Id, mut v: ui.View<Msg>, s: State, width: f32, p: look.P
             }
         }
         v.row("title", ui.Box { h: .Fill, pad: ui.Insets.xy(6.0, 0.0), gap: 10.0, align: .Center }) { mut v =>
-            if s.page is .Project { look.icon_button(mut v, "back", p, "chevron-left", "All projects", .Show(.Projects)) }
+            if s.page is .Project(name) {
+                look.icon_button(mut v, "back", p, "chevron-left", "All projects", .Show(.Projects))
+                project_mark(mut v, s, name, p)
+            }
             let reserve: f32 = if s.pending.is_empty() { 140.0 } else { 220.0 }
             label(mut v, "name", page_name(s.page), font(p.text, 34.0, look.SERIF), width - reserve)
             v.describe_heading()
@@ -266,7 +269,7 @@ pub fn draw<M: std.Clone + std.Storable>(s: State, store: tasks.Store, today: st
             v.col("frame", ui.Box { h: .Fill, align: .Center, pad: ui.Insets.xy(20.0, 0.0) }) { mut v =>
                 v.col("column", ui.Box { max_w: look.LINE_WIDTH, h: .Fill }) { mut v =>
                     header(root, mut v, s, width, p)
-                    if s.quick is .Some(q) && !q.modal { composer(mut v, q, width, p) }
+                    if s.quick is .Some(q) && !q.modal { composer(mut v, s, q, width, p) }
                     v.list("rows", ui.Box { h: .Fill }, at) { mut v =>
                         for i in at.first..at.end { render_row(root, mut v, s, store, today, i, width, p) }
                     }
@@ -282,11 +285,11 @@ pub fn draw<M: std.Clone + std.Storable>(s: State, store: tasks.Store, today: st
             if s.picker is .Some(pick) {
                 date_picker(mut v, pick, today, p)
             } else if s.detail is .Some(d) {
-                detail_modal(mut v, d, std.num.min(width, 628.0), p)
+                detail_modal(mut v, s, d, std.num.min(width, 628.0), p)
             }
             if s.quick is .Some(q) && q.modal {
                 look.modal(mut v, "quick", p, 560.0, .Dismiss) { mut v =>
-                    composer(mut v, q, std.num.min(width, 560.0), p)
+                    composer(mut v, s, q, std.num.min(width, 560.0), p)
                 }
             }
         }

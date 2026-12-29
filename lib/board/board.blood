@@ -7,6 +7,7 @@ pub enum Page { Upcoming, Inbox, Projects, Project(str), Completed, Goals }
 
 pub struct State {
     pub page: Page = .Upcoming
+    priv icons: Icons = Icons {}
     /// Optional space taken up by the host's sidebar and tabs.
     pub inset_x: f32 = 0.0
     pub inset_y: f32 = 0.0

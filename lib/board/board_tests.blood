@@ -268,3 +268,33 @@ test "dragging an overdue task above another day sends its ordered destination I
     assert id == "b" && day == TODAY && ids == ["a"] && before == "a"
     h.w.close()
 }
+
+test "the detail picker applies the selected project while retaining a pending title" {
+    let store = example()
+    store.projects = ["Studio", "Field trips", "Learning"]
+    store.archived_projects = ["Learning"]
+    let h = harness(move store)
+    click(mut h, list_id().index(4).child("body"))
+    event(mut h, .Commit { text: " tonight" })
+    click(mut h, form_id().child("group").child("pick"))
+    let options = card_id(page_id(), "projects").child("options")
+    assert h.w.rect_of(options.index(3)).is_none()
+    click(mut h, options.index(2))
+    click(mut h, form_id().child("actions").child("save"))
+    let .Change(.Edit(id, patch)) = h.m.out[h.m.out.len() - 1] else { assert false; return }
+    assert id == "a" && patch.project == .Some("Field trips") && patch.title == .Some("Test [[Paper|print]] tonight")
+    h.w.close()
+}
+
+test "local artwork is rasterized at 2x and invalid or remote sources are rejected" {
+    let svg_text = r##"<svg viewBox="0 0 8 8"><rect width="8" height="8" fill="#ff0000"/></svg>"##
+    let vector = std.enc.base64_str(svg_text, .Standard)
+    let .Some(mark) = raster("data:image/svg+xml;base64,$vector") else { assert false; return }
+    assert mark.w == 32 && mark.h == 32 && mark.pixels[0] == 255 && mark.pixels[3] == 255
+    let png = image.png_encode(image.Image { w: 2, h: 1, pixels: [0, 0, 255, 255, 0, 0, 255, 255] })?
+    let bitmap = std.enc.base64_str(png.view_of(), .Standard)
+    let .Some(resized) = raster("data:image/png;base64,$bitmap") else { assert false; return }
+    assert resized.w == 32 && resized.h == 16 && resized.pixels[2] == 255
+    assert raster("data:image/png;base64,invalid").is_none()
+    assert raster("https://example.com/image.png").is_none()
+}

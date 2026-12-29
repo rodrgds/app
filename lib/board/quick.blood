@@ -106,14 +106,17 @@ priv fn highlights(mut v: ui.View<Msg>, q: Quick, width: f32, p: look.Palette) {
     }
 }
 
-priv fn quick_footer(mut v: ui.View<Msg>, q: Quick, width: f32, p: look.Palette) {
+priv fn quick_footer(mut v: ui.View<Msg>, s: State, q: Quick, width: f32, p: look.Palette) {
     let clip = v.style(ui.Style { clip_children: true })
     v.row("actions", ui.Box { h: .Fixed(32.0), align: .Center, gap: 6.0 }) { mut v =>
         v.row("options", ui.Box { h: .Fill, gap: 5.0, align: .Center, style: clip }) { mut v =>
             if !q.choices.is_empty() {
                 for i in 0..q.choices.len() {
                     let text = fit(mut v, q.choices[i], ui.Font.sized(12.0, ui.FACE_MEDIUM), 95.0)
-                    look.chip(mut v, "choice$i", p, text, .Some(if i == 0 { p.accent } else { p.side_muted }))
+                    if q.choices[i].starts_with("#") {
+                        let name = q.choices[i][1..].clone().replace("\"", "")
+                        project_chip(mut v, "choice$i", s, name, text, p)
+                    } else { look.chip(mut v, "choice$i", p, text, .Some(if i == 0 { p.accent } else { p.side_muted })) }
                     v.on_click(.Choose(i))
                     v.describe_click_label(q.choices[i])
                 }
@@ -122,7 +125,7 @@ priv fn quick_footer(mut v: ui.View<Msg>, q: Quick, width: f32, p: look.Palette)
                 let due = if t.due == "" { q.due.clone() } else { t.due.clone() }
                 let project = if t.project == "" { q.project.clone() } else { t.project.clone() }
                 if due != "" { look.chip(mut v, "date", p, short_date(due), .Some(p.blue)) }
-                if project != "" { look.chip(mut v, "project", p, project, .Some(p.cyan)) }
+                if project != "" { project_chip(mut v, "project", s, project, project, p) }
                 if due == "" && project == "" {
                     label(mut v, "help", "Tomorrow   #project   @label   p1", font(p.muted, 12.0), width - 210.0)
                 }
@@ -133,7 +136,7 @@ priv fn quick_footer(mut v: ui.View<Msg>, q: Quick, width: f32, p: look.Palette)
     }
 }
 
-priv fn composer(mut v: ui.View<Msg>, q: Quick, width: f32, p: look.Palette) {
+priv fn composer(mut v: ui.View<Msg>, s: State, q: Quick, width: f32, p: look.Palette) {
     let box = v.style(ui.Style { bg: .Some(p.raised), radius: look.RADIUS })
     v.col("composer", ui.Box { h: .Fixed(106.0), gap: 10.0, style: box, pad: ui.Insets.xy(12.0, 12.0) }) { mut v =>
         let base = look.input_style(p)
@@ -148,6 +151,6 @@ priv fn composer(mut v: ui.View<Msg>, q: Quick, width: f32, p: look.Palette) {
             v.on_key(.Enter, ui.Mods {}, .Submit)
             v.on_key(.Escape, ui.Mods {}, .Dismiss)
         }
-        quick_footer(mut v, q, width, p)
+        quick_footer(mut v, s, q, width, p)
     }
 }

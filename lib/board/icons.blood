@@ -1,0 +1,91 @@
+namespace board
+
+// All project marks are 16pt. The host texture is uploaded at 2x once,
+// shared between projects with identical artwork, and reused across reloads.
+priv struct Icons {
+    host: u64 = 0
+    sources: Map<str, Option<Logo>> = Map.new()
+    logos: Map<str, Logo> = Map.new()
+    glyphs: Map<str, str> = Map.new()
+}
+
+@derive(Copy)
+priv struct Logo { id: ui.ImageId, size: ui.Size }
+
+priv fn raster(source: str) -> Option<image.Image> {
+    if source.len() > 5_242_880 { return .None }
+    let comma = source.find(",") ?? return .None
+    let mime: view str = source[..comma]
+    let svg_image = mime == "data:image/svg+xml;base64"
+    if !svg_image && mime != "data:image/png;base64" && mime != "data:image/webp;base64" { return .None }
+    let bytes = std.enc.base64_decode_vec(source[comma+1..], .Standard) ?? return .None
+    let edge = (look.ICON_PT * 2.0).to_u32()
+    if svg_image {
+        let surface = svg.render(bytes.view_of(), edge.to_u64(), edge.to_u64()) ?? return .None
+        return .Some(image.Image { w: edge, h: edge, pixels: move surface.pixels })
+    }
+    let caps = image.Caps { max_pixels: 4_194_304, max_chunks: 4096 }
+    let .Some(info) = image.probe(bytes.view_of(), caps) else { return .None }
+    if !(info.format is .Png | .Webp) { return .None }
+    let pic = image.decode(bytes.view_of(), caps) ?? return .None
+    let longest = std.num.max(pic.w, pic.h)
+    if longest == edge { return .Some(move pic) }
+    let w = std.num.max(1, pic.w * edge / longest)
+    let h = std.num.max(1, pic.h * edge / longest)
+    (try image.resize(pic, w, h)).ok()
+}
+
+priv fn upload(source: str, host: u64, mut last_image: u32) -> Option<Logo> needs { ui.WindowHost } {
+    let .Some(pic) = raster(source) else { return .None }
+    last_image += 1
+    if ui.WindowHost.image(host, last_image.to_u64(), pic.pixels.view_of(), pic.w.to_u64(), pic.h.to_u64()) == 0 { return .None }
+    let size = ui.Size { w: pic.w.to_f32() / 2.0, h: pic.h.to_f32() / 2.0 }
+    .Some(Logo { id: ui.ImageId { raw: last_image }, size })
+}
+
+/// Call after loading the store and when attaching a window. The application
+/// owns the image ID namespace. Closing a window releases all its textures.
+pub fn prepare_icons(mut s: State, store: tasks.Store, host: u64, mut last_image: u32) needs { ui.WindowHost } {
+    if host == 0 { return }
+    let icons = Icons { host }
+    let previous = std.mem.replace(mut s.icons, Icons {})
+    if previous.host != host { previous.sources.clear() }
+    for name in store.project_icons.keys_view() {
+        let .Some(source) = store.project_icons.get_view(name) else { continue }
+        if !source.starts_with("data:") {
+            if source != "" && source.len() < 80 { icons.glyphs.insert(name.clone(), source.to_owned()) }
+            continue
+        }
+        if !icons.sources.contains(source) {
+            let item = if previous.sources.remove(source) is .Some(cached) { cached } else { upload(source, host, mut last_image) }
+            icons.sources.insert(source.to_owned(), item)
+        }
+        if icons.sources.lookup(source) is .Some(.Some(logo)) { icons.logos.insert(name.clone(), logo) }
+    }
+    for entry in previous.sources.values_view() {
+        if entry is .Some(stale) { let _ = ui.WindowHost.release_image(host, stale.id.raw.to_u64()) }
+    }
+    s.icons = move icons
+}
+
+priv fn project_mark(mut v: ui.View<Msg>, s: State, name: str, p: look.Palette) {
+    if s.icons.logos.lookup(name) is .Some(logo) {
+        v.row("mark", ui.Box { w: .Fixed(look.ICON_PT), h: .Fixed(look.ICON_PT), align: .Center, justify: .Center }) { mut v =>
+            v.image("image", logo.size, logo.id)
+        }
+    } else {
+        let icon = s.icons.glyphs.get(name) ?? (if name == "" { "inbox" } else { "folder" })
+        look.icon(mut v, "mark", icon, look.ICON_PT, tint(name, p))
+    }
+    v.decorative()
+}
+
+priv fn project_chip(mut v: ui.View<Msg>, key: str, s: State, name: str, title: str, p: look.Palette) {
+    let ink = tint(name, p)
+    let box = v.style(ui.Style { bg: .Some(p.bg.mix_srgb(ink, 0.12)), radius: 5.0 })
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(23.0), align: .Center, gap: 5.0, pad: ui.Insets.xy(6.0, 0.0), style: box }) { mut v =>
+        project_mark(mut v, s, name, p)
+        let st = v.style(font(ink, 12.0, ui.FACE_MEDIUM))
+        v.text("label", title, st)
+    }
+}
