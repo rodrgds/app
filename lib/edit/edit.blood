@@ -751,7 +751,7 @@ fn State.press(mut s: edit.State, key: ui.KeyIn, m: ui.Mods, mut out: Vec<edit.A
         }
         .Up | .Down => {
             let down = key is .Down
-            if m.cmd { s.move_to(if down { s.doc.end() } else { edit.Pos { line: 0, col: s.home(0) } }, m.shift) } else { s.vertical(down, m.shift, 1) }
+            if m.opt && !m.cmd { s.move_lines(down, m.shift) } else if m.cmd { s.move_to(if down { s.doc.end() } else { edit.Pos { line: 0, col: s.home(0) } }, m.shift) } else { s.vertical(down, m.shift, 1) }
         }
         .PageUp | .PageDown => s.vertical(key is .PageDown, m.shift, std.num.max(s.height / (s.text_pt * look.LINE_HEIGHT) - 3.0, 1.0).to_u64())
         .Home => s.move_to(edit.Pos { line: s.caret.line, col: s.home(s.caret.line) }, m.shift)

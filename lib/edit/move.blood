@@ -1,0 +1,69 @@
+namespace edit
+
+fn State.list_depth(mut s: edit.State, line: u64) -> Option<u8> {
+    let _ = mark.line(s.doc.lines[line].text, s.doc.lines[line].state, mut s.doc.scratch)
+    if s.doc.scratch.block is .Bullet | .Ordered | .Task { .. } { return .Some(s.doc.scratch.depth) }
+    .None
+}
+
+fn State.with_children(mut s: edit.State, line: u64) -> u64 {
+    let depth = s.list_depth(line) ?? return line
+    let end = line
+    while end + 1 < s.doc.lines.len() && s.list_depth(end + 1) is .Some(next) && next > depth { end += 1 }
+    end
+}
+
+fn State.line_end(s: edit.State, line: u64) -> edit.Pos {
+    edit.Pos { line, col: s.doc.lines[line].text.len() }
+}
+
+/// Move a selection as a single replacement, preserving each block's internal
+/// line endings and the separator between them. The file's final EOL stays put.
+fn State.move_lines(mut s: edit.State, down: bool, copy: bool) {
+    let (a, b) = s.selection()
+    a = s.below_front(a)
+    b = s.below_front(b)
+    let first = a.line
+    let last = s.with_children(if b.line > first && b.col == 0 { b.line - 1 } else { b.line })
+    let start = edit.Pos { line: first }
+    let end = s.line_end(last)
+    let chosen = s.doc.slice(start, end)
+    let to = first
+    let from = start
+    let until = end
+    let other = ""
+    let sep = if s.doc.eol == .CrLf { "\r\n" } else { "\n" }
+    if copy {
+        if down { to += last + 1 - first }
+        other = chosen.clone()
+    } else if down {
+        if last + 1 >= s.doc.lines.len() { return }
+        until = s.line_end(s.with_children(last + 1))
+        let next = edit.Pos { line: last + 1 }
+        other = s.doc.slice(next, until)
+        sep = s.doc.slice(end, next)
+        to += until.line - last
+    } else {
+        if first <= s.body { return }
+        to -= 1
+        if s.list_depth(first) is .Some(depth) {
+            while to > s.body && s.list_depth(to) is .Some(prev) && prev > depth { to -= 1 }
+        }
+        from = edit.Pos { line: to }
+        let prev = s.line_end(first - 1)
+        other = s.doc.slice(from, prev)
+        sep = s.doc.slice(prev, start)
+    }
+    let text = if down { "$other$sep$chosen" } else { "$chosen$sep$other" }
+    s.doc.seal()
+    let _ = s.doc.replace(from, until, text, s.caret)
+    s.doc.seal()
+    let reverse = s.caret < s.anchor
+    a.line = to
+    b.line = to + (b.line - first)
+    b = if b.line >= s.doc.lines.len() { s.doc.end() } else { s.doc.clamp(b) }
+    s.caret = if reverse { a } else { b }
+    s.anchor = if reverse { b } else { a }
+    s.goal = .None
+    s.blink = true
+}

@@ -1,0 +1,34 @@
+namespace edit
+
+test "Option arrows move whole list items with children and undo in one step" {
+    provide { look.Metrics.Fixed } {
+        let text = "- first\n  - a\n- second\n  - b\n    - c\nend"
+        let s = at(text, 2, 4)
+        let _ = keyed(mut s, .Up, ui.Mods { opt: true })
+        assert s.doc.text() == "- second\n  - b\n    - c\n- first\n  - a\nend"
+        assert s.caret == edit.Pos { line: 0, col: 4 }
+        let _ = keyed(mut s, .Down, ui.Mods { opt: true })
+        assert s.doc.text() == text && s.caret.line == 2
+        let _ = keyed(mut s, .Down, ui.Mods { opt: true, shift: true })
+        assert s.doc.text() == "- first\n  - a\n- second\n  - b\n    - c\n- second\n  - b\n    - c\nend"
+        let _ = keyed(mut s, .Char { ch: 'z' }, ui.Mods { cmd: true })
+        assert s.doc.text() == text
+    }
+}
+
+test "Option arrows preserve reversed selections, CRLF and hidden properties" {
+    provide { look.Metrics.Fixed } {
+        let s = at("---\r\nx: 1\r\n---\r\none\r\ntwo\r\nthree", 3, 1)
+        s.set_head(.Some(30.0))
+        s.settle(500.0, 400.0)
+        s.anchor = edit.Pos { line: 4, col: 2 }
+        let _ = keyed(mut s, .Up, ui.Mods { opt: true })
+        assert s.doc.lines[2].text == "---" && s.caret.line == 3
+        let _ = keyed(mut s, .Down, ui.Mods { opt: true })
+        assert s.doc.text() == "---\r\nx: 1\r\n---\r\nthree\r\none\r\ntwo"
+        assert s.caret == edit.Pos { line: 4, col: 1 } && s.anchor == edit.Pos { line: 5, col: 2 }
+        let _ = keyed(mut s, .Up, ui.Mods { opt: true, shift: true })
+        assert s.doc.text() == "---\r\nx: 1\r\n---\r\nthree\r\none\r\ntwo\r\none\r\ntwo"
+        assert s.caret == edit.Pos { line: 4, col: 1 }
+    }
+}
