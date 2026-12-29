@@ -13,7 +13,7 @@ shareable extern service PageHost {
     fn info(path: [u8], which: u32) -> i64 = "rgo_info"
     fn queue(op: u32, path: [u8], data: [u8]) -> bool = "rgo_queue"
     fn link(url: [u8]) -> bool = "rgo_link"
-    fn status(path: [u8], dark: bool, typing: bool, more: bool, blocked: bool, unsaved: bool) = "rgo_status"
+    fn status(path: [u8], dark: bool, typing: bool, more: bool, blocked: bool, unsaved: bool, covered: bool) = "rgo_status"
 }
 
 layer WebClock: std.sys.Clock needs { PageHost } {
@@ -85,6 +85,12 @@ fn receive() -> Vec<Got> needs { PageHost, std.sys.Fs } fails { std.sys.IoError 
     all
 }
 
+/// Files in memory have no time of their own. Lists sort by it and see by it that a note changed.
+fn stamp(path: str, ns: i64) needs { std.sys.Fs } {
+    let at = std.sys.FileTime.At { value: std.time.Timestamp { ns } }
+    let _ = try std.sys.Fs.set_times(path, at, at)
+}
+
 /// The app saves through vault.write, vault.create and vault.rename/trash.
 /// Observe only their publication points. MemFs handles private staging names,
 /// descriptor locks, exact byte checks and the no-replace semantics of link.
@@ -92,6 +98,7 @@ layer Outbox: std.sys.Fs needs { std.sys.Fs, PageHost } {
     fn write(path: str, bytes: Vec<u8>) fails { std.sys.IoError } {
         if !PageHost.queue(1, path, bytes) { fail std.sys.io(.Denied, path) }
         std.sys.Fs.write(path, bytes)?
+        stamp(path, PageHost.wall())
     }
     fn link_os(from: std.path.OsPath, to: std.path.OsPath) fails { std.sys.IoError } {
         std.sys.Fs.link_os(from, to)?
@@ -100,6 +107,7 @@ layer Outbox: std.sys.Fs needs { std.sys.Fs, PageHost } {
             std.sys.Fs.remove_os(to)?
             fail std.sys.io(.Denied, path)
         }
+        stamp(path, PageHost.wall())
     }
     fn rename(from: str, to: str) fails { std.sys.IoError } {
         if !(std.sys.Fs.stat(from)?.kind is .File) || !PageHost.queue(3, from, to) { fail std.sys.io(.Denied, from) }

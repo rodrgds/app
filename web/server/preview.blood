@@ -2,7 +2,7 @@ namespace server
 
 // The frame runs at an opaque origin. Its inline renderer cannot read the
 // application, navigate the top window, or use the file API.
-const FRAME_CSP: str = "sandbox allow-scripts allow-popups; default-src 'none'; script-src https://rgo.pt 'unsafe-inline'; style-src https://rgo.pt 'unsafe-inline'; img-src https://rgo.pt data:; font-src https://rgo.pt data:; media-src https://rgo.pt data:; base-uri https://rgo.pt; frame-ancestors 'self'; form-action 'none'"
+const FRAME_CSP: str = "sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox; default-src 'none'; script-src https://rgo.pt 'unsafe-inline'; style-src https://rgo.pt 'unsafe-inline'; img-src https://rgo.pt data:; font-src https://rgo.pt data:; media-src https://rgo.pt data:; base-uri https://rgo.pt; frame-ancestors 'self'; form-action 'none'"
 
 struct Frame { token: str, expires: u64, html: str }
 

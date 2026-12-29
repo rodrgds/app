@@ -1,7 +1,8 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-out=$PWD/build/web
+out=${RGO_WEB_OUT:-$PWD/build/web}
+root=$PWD
 ws=$out/service
 mkdir -p "$ws/site" "$ws/vault" "$ws/server"
 rsync -rc --delete lib/vault/ "$ws/vault/"
@@ -34,7 +35,7 @@ case ${1:-native} in
       export BLOOD_MUSL_SYSROOT RGO_GCC_DIR
       export PATH=${RGO_LLD_BIN:-$(nix build --no-link --print-out-paths nixpkgs#llvmPackages_21.lld^out)/bin}:$PATH
       export RGO_CLANG=${RGO_CLANG:-$(nix build --no-link --print-out-paths nixpkgs#llvmPackages_21.clang-unwrapped^out)/bin/clang}
-      export BLOOD_CC="${BLOOD_CC:-$out/../../web/server/clang}"
+      export BLOOD_CC="${BLOOD_CC:-$root/web/server/clang}"
       test -f "$RGO_GCC_DIR/crtbeginT.o"
     fi
     ;;
