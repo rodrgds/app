@@ -4,7 +4,7 @@
 
 [![Blood 0.0.26](https://shieldcn.dev/badge/Blood-0.0.26-B1361E.svg)](https://blood-lang.org)
 [![macOS and web](https://shieldcn.dev/badge/Runs%20on-macOS%20%2B%20web-202020.svg?variant=secondary)](#running-it)
-[![MIT license](https://shieldcn.dev/badge/License-MIT-222222.svg?variant=outline)](LICENSE)
+[![MIT license](https://shieldcn.dev/badge/License-MIT-202020.svg?variant=secondary)](LICENSE)
 
 My notes app. It opens the same folder of Markdown files I use with Obsidian and has the things I need built in: tasks, daily notes, quarterly goals, canvases, diagrams and writing for [rgo.pt](https://rgo.pt). It's written in [Blood](https://blood-lang.org), draws its own interface and has to stay fast and light on memory.
 
@@ -85,7 +85,7 @@ To use your own, put its path in `~/Library/Application Support/rgo-app/config.j
 ## Credits
 
 - [Blood](https://github.com/anomalyco/blood) is the language, and its `ui` package does the windows and drawing.
-- [Flexoki](https://stephango.com/flexoki) by Steph Ango gives the colors, [Geist](https://github.com/vercel/geist-font) Serif by Vercel the type and [Lucide](https://lucide.dev) the icons.
+- [Flexoki](https://stephango.com/flexoki) by Steph Ango gives the colors, [Geist Serif](https://github.com/vercel/geist-font) by Vercel the type and [Lucide](https://lucide.dev) the icons.
 - [Obsidian](https://obsidian.md) is where the workflow comes from. My [Obsidian setup](https://github.com/rodrgds/obsidian-setup) is the plugin version of it.
 - [Mermaid](https://mermaid.js.org) defines the diagram syntax, and [Pele](https://pele.run) set the bar for how they should look.
 - [Self-hosted LiveSync](https://github.com/vrtmrz/obsidian-livesync) by vrtmrz is the sync format the app can read.
