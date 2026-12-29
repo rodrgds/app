@@ -688,6 +688,13 @@ pub fn on(mut s: edit.State, move msg: edit.Msg, mut out: Vec<edit.Action>) need
                 return
             }
             if clicks == 1 && !shift && s.picture_at(p.line, x, y) is .Some(target) { out.push(.OpenPicture(target)); return }
+            if clicks == 1 && !shift && s.doc.lines[p.line].laid.note && x >= 0.0 && x < s.width {
+                let top = s.line_y(p.line)
+                if y >= top && y < top + s.doc.lines[p.line].laid.h {
+                    follow(mark.LINK, s.doc.lines[p.line].laid.targets[0].clone(), cmd, mut out)
+                    return
+                }
+            }
             // A plain click follows a link unless the caret is already on its line.
             if clicks == 1 && !shift && s.link_at(p) is .Some(hit) && (cmd || p.line != s.caret.line) {
                 let (flags, target) = move hit

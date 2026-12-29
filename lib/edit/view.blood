@@ -72,6 +72,7 @@ fn State.paint_line<M>(s: edit.State, i: u64, x0: f32, below: f32, p: look.Palet
                 let _ = v.paint_text(o.kind, ui.PaintText { at: rect(x0, y0 + 6.0, s.width - 14.0, 18.0), color: p.muted, font: ui.Font { align: .Right, ..ui.Font.sized(11.5, look.MONO) } })
             }
         }
+        .Embed => if o.note { fill(mut v, x0, y0 + 3.0, s.width, o.h - 6.0, p.raised, 6.0) }
         .Quote => if !gallery {
             if s.callout_of(i) is .Some(kind) {
                 s.callout_box(i, kind, x0, y0, p, mut v)
@@ -145,7 +146,7 @@ fn State.paint_line<M>(s: edit.State, i: u64, x0: f32, below: f32, p: look.Palet
             if (g.flags & mark.HIGHLIGHT) != 0 { fill(mut v, rx, ry + 3.0, rw, o.row_h - 6.0, p.highlight, 2.0) }
             write(mut v, s.doc.lines[i].text[from..to], rx, ry, rw, o.row_h, ink, g.size, g.face)
             let base = ry + std.f32.round(o.row_h * 0.5 + g.size * 0.42)
-            if (g.flags & (mark.LINK | mark.URL)) != 0 && (g.flags & mark.SYNTAX) == 0 { fill(mut v, rx, base, if to > from && s.doc.lines[i].text.byte(to - 1) == ' ' { o.cells[j].x - o.cells[k].x } else { rw }, 1.0, ui.Color.over_srgb(p.bg, p.accent, 0.65), 0.0) }
+            if !o.note && (g.flags & (mark.LINK | mark.URL)) != 0 && (g.flags & mark.SYNTAX) == 0 { fill(mut v, rx, base, if to > from && s.doc.lines[i].text.byte(to - 1) == ' ' { o.cells[j].x - o.cells[k].x } else { rw }, 1.0, ui.Color.over_srgb(p.bg, p.accent, 0.65), 0.0) }
             let struck = (g.flags & mark.STRIKE) != 0 || o.block is .Task { done: true }
             if struck { fill(mut v, rx, ry + std.f32.round(o.row_h * 0.52), rw, 1.0, p.muted, 0.0) }
             k = j + 1
@@ -218,6 +219,7 @@ fn State.mark_of(s: edit.State, i: u64, p: look.Palette) -> Option<(str, ui.Rect
         return .None
     }
     match o.block {
+        .Embed => if o.note { .Some(("file-text", rect(11.0, mid - 8.0, 16.0, 16.0), p.muted)) } else { .None }
         .Task { done: true } => .Some(("check", rect(o.left - 20.5, mid - 6.0, 12.0, 12.0), p.bg))
         .Callout => if s.gallery_at(i) is .None { .Some((callout_icon(o.kind), rect(o.left - CALLOUT_ICON, mid - 9.0, 18.0, 18.0), callout_color(o.kind, p))) } else { .None }
         _ => .None

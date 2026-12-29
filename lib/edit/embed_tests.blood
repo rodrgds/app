@@ -23,3 +23,17 @@ test "image sizes in wiki and Markdown embeds set the drawn and reserved space" 
         }
     }
 }
+
+test "a note embed is readable and opens from anywhere in its row" {
+    provide { look.Metrics.Fixed } {
+        let s = edit.State.open("![[A note]]\n![[Folder/Note|Alias]]", "")
+        let out: Vec<edit.Action> = []
+        edit.on(mut s, .Focus, mut out)
+        assert displayed(s.doc.lines[0]) == "A note" && displayed(s.doc.lines[1]) == "Alias"
+        assert s.wanted.is_empty()
+        edit.on(mut s, .Down { x: 265.0, y: s.line_y(0) + 10.0, clicks: 1, cmd: false, shift: false }, mut out)
+        assert out[0] is .OpenLink { target: "A note", new_tab: false }
+        press_all(mut s, [.Down])
+        assert displayed(s.doc.lines[1]) == "![[Folder/Note|Alias]]"
+    }
+}
