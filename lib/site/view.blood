@@ -170,7 +170,7 @@ priv fn toolbar(mut v: ui.View<Msg>, s: State, p: look.Palette) {
         v.row("search", ui.Box { h: .Fixed(field), align: .Center, gap: 8.0 }) { mut v =>
             look.icon(mut v, "search", "search", 16.0, p.muted)
             let st = v.style(ui.Style { bg: .Some(p.bg), color: .Some(p.text), caret_ink: .Some(p.accent), font: ui.Font.sized(look.UI_PT, ui.FACE_REGULAR) })
-            v.text_field("filter", "Filter ${s.heading.lower()}", s.filter, ui.FieldSpec { style: st }) { move change => .Filter(move change) }
+            v.text_field("filter", "Filter ${if s.heading == "CV" { "CV" } else { s.heading.lower() }}", s.filter, ui.FieldSpec { style: st }) { move change => .Filter(move change) }
             v.on_key(.Enter, ui.Mods {}, .Choose(false))
             v.on_key(.Enter, ui.Mods { cmd: true }, .Choose(true))
             v.on_key(.Escape, ui.Mods {}, .Cancel)
