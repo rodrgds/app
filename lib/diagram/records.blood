@@ -130,6 +130,7 @@ priv fn Graph.class_edge(mut g: Graph, s: str, no: u64) fails { Bad } {
 priv fn Graph.member(mut g: Graph, id: u64, s: str, no: u64) fails { Bad } {
     if s.len() > 320 { fail bad(no, "This member name is too long") }
     if s.starts_with("<<") && s.ends_with(">>") {
+        if g.nodes[id].title.len()+s.len() > 512 { fail bad(no,"Too many class annotations") }
         g.nodes[id].title = "«${s[2..s.len()-2]}»\n${g.nodes[id].title}"
     } else {
         g.nodes[id].fields.push(Field { name: s.clone(), method: s.contains("(") })

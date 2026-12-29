@@ -32,6 +32,7 @@ struct Graph {
     edges: Vec<Edge> = []
     dir: Dir = .Down
     group: u64 = 0
+    label_budget: u64 = 32768
 }
 
 fn direction(s: str, no: u64) -> Dir fails { Bad } {
@@ -87,6 +88,12 @@ fn Graph.close(mut g: Graph, no: u64) fails { Bad } {
 fn Graph.link(mut g: Graph, move e: Edge) fails { Bad } {
     if g.edges.len() >= 1024 { fail bad(e.line, "Too many connections") }
     if e.text.len() > 512 { fail bad(e.line, "This label is too long") }
+    // A single statement may expand to a product of two sets of nodes.
+    // Charge for each measured copy, including the cost of each extra row.
+    let cost = e.text.len()
+    for i in 0..e.text.len() { if e.text.byte(i) == '\n' { cost += 12 } }
+    if cost > g.label_budget { fail bad(e.line, "Too much text on these connections") }
+    g.label_budget -= cost
     g.edges.push(move e)
 }
 

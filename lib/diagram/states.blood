@@ -22,6 +22,7 @@ priv fn Graph.state_declaration(mut g: Graph, text: str, no: u64) fails { Bad } 
     let name = if alias.after.is_empty() { alias.before.clone() } else { alias.after.trim() }
     if group { g.open(name, alias.before, no)?; return }
     let i = g.state(name, false, no)?
+    if g.nodes[i].shape == .Group { fail bad(no, "This name already belongs to a composite state") }
     if !alias.after.is_empty() { g.nodes[i].title = label(alias.before) }
     if body.ends_with("<<choice>>") { g.nodes[i].shape = .Diamond; g.nodes[i].title = "" }
     if body.ends_with("<<fork>>") || body.ends_with("<<join>>") {

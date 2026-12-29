@@ -1,0 +1,49 @@
+namespace diagram
+
+test "unfinished Unicode diagrams are safe at each editing boundary" {
+    provide { look.Metrics.Fixed } {
+        for text in [
+            "flowchart TB\nsubgraph L[Départ]\nA[\"雪\"] --> B((Café))\nend"
+            "sequenceDiagram\nactor A as Ana\nalt Ação\nA<<-->>+B: café\nend"
+            "stateDiagram-v2\nstate \"Ação\" as a\n[*] --> a: ἄλφα"
+            "classDiagram\nA \"1\" *-- \"多\" B : café"
+            "erDiagram\nBOOK ||--o{ COPY : contém"
+            "pie showData\n\"Café\": 42"
+            "mindmap\n root((雪))\n  Árvore"
+            "timeline\nsection 春\n2026 : Março"
+            "gantt\nEdição : a, 2026-03-01, 2d"
+            "quadrantChart\nÁgua: [0.2,0.5]"
+            "xychart-beta\nx-axis [\"Ação\",雪]\nline [1,2]"
+            "gitGraph\ncommit id: \"edição\""
+            "journey\nAndar: 5: Luís"
+        ] {
+            for i in 0..=text.len() {
+                if !text.is_char_boundary(i) { continue }
+                let d = read(text[..i],340.0)
+                if i == text.len() { assert d.error.is_empty() }
+                if d.error.is_empty() {
+                    assert d.size.w > 0.0 && d.size.h > 0.0 && std.f32.is_finite(d.size.w) && std.f32.is_finite(d.size.h)
+                } else { assert d.error.starts_with("Line ") && d.words.is_empty() }
+            }
+        }
+    }
+}
+
+test "expanded labels cannot multiply layout work beyond the input budget" {
+    provide { look.Metrics.Fixed } {
+        let left = "a"
+        let right = "b"
+        for i in 1..32 { left.push(" & a$i"); right.push(" & b$i") }
+        let text = ""
+        for _ in 0..40 { text.push("test<br>") }
+        let d = read("flowchart LR\n$left -->|$text| $right",340.0)
+        assert d.error.starts_with("Line 2:") && d.words.is_empty()
+    }
+}
+
+test "a composite state with a loop cannot be redeclared as a choice" {
+    provide { look.Metrics.Fixed } {
+        let d = read("stateDiagram-v2\nstate A {\nB --> B\n}\nstate A <<choice>>",340.0)
+        assert d.error.starts_with("Line 5:")
+    }
+}

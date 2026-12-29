@@ -313,6 +313,7 @@ fn Graph.arrange(g: Graph, dir: Dir, compact: bool) -> Plan fails { Bad } {
     }
     for i in 0..g.nodes.len() {
         let parent = g.nodes[i].parent
+        if g.nodes[parent].shape != .Group { fail bad(g.nodes[parent].line, "This node can no longer contain a group") }
         local.push(groups[parent].children.len())
         if i != 0 { groups[parent].children.push(i) }
     }
