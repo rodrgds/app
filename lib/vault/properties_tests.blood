@@ -28,3 +28,13 @@ test "refuse ambiguous edits instead of treating malformed YAML as an empty head
     assert (try remove_property("---\nx: 1\nx: 2\n---", "x")).is_err()
     assert (try remove_property("---\nx: &ref hi\ny: *ref\n---", "x")).is_err()
 }
+
+test "hashes inside quoted YAML values never become trailing comments" {
+    let scalar = "---\nnote: 'it''s # not a comment'  # keep\n---"
+    assert set_property(scalar, "note", .Null)? == "---\nnote: null  # keep\n---"
+}
+
+test "quoted flow items can start immediately after a comma" {
+    let list = "---\ntags: [\"a\",\"b # c\"] # keep\n---"
+    assert set_property(list, "tags", .List([]))? == "---\ntags: [] # keep\n---"
+}
