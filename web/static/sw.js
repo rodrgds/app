@@ -4,7 +4,14 @@ const shell = ["/", "/app.css", "/app.js", "/input.js", "/files.js", "/render.js
   "/abi.js", "/trap.js", "/app.wasm", "/serif.ttf", "/manifest.webmanifest",
   "/icon.png", "/icon-192.png", "/maskable.png", "/apple-touch-icon.png"];
 self.addEventListener("install", event => event.waitUntil(
-  caches.open(generation).then(cache => cache.addAll(shell))
+  caches.open(generation).then(cache => Promise.all(shell.map(async path=>{
+    // Revalidate the page's HTTP cache. A 304 reuses its response body.
+    const response=await fetch(path,{cache:"no-cache"});
+    if (!response.ok || "rgo-shell-"+response.headers.get("X-Rgo-Build")!==generation) {
+      throw Error("Shell changed during installation");
+    }
+    await cache.put(path,response);
+  })))
 ));
 self.addEventListener("activate", event => event.waitUntil((async () => {
   for (const key of await caches.keys()) {

@@ -1,15 +1,15 @@
 namespace server
 
-struct Config { root: str, static_dir: str, host: str, origin: str, endpoint: str }
+struct Config { root: str, static_dir: str, host: str, origin: str, endpoint: str, build: str }
 
 const CSP: str = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self'; font-src 'self'; img-src 'self' blob: https:; worker-src 'self'; frame-src 'self'; manifest-src 'self'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'"
 
-fn protect(move response: http.Response, policy: str = CSP) -> http.Response {
+fn protect(move response: http.Response, policy: str = CSP, cache: str = "no-store") -> http.Response {
     response.with_header("Content-Security-Policy", policy)
         .with_header("X-Content-Type-Options", "nosniff")
         .with_header("Cross-Origin-Resource-Policy", "same-origin")
         .with_header("Referrer-Policy", "no-referrer")
-        .with_header("Cache-Control", "no-store")
+        .with_header("Cache-Control", cache)
 }
 
 fn safe(req: http.Request, cfg: Config) -> bool {
@@ -26,6 +26,7 @@ fn safe(req: http.Request, cfg: Config) -> bool {
 }
 
 fn asset(req: http.Request, cfg: Config) -> http.Response needs { std.sys.Fs } {
+    if http.unmatched_response(req) is .Some(r) { return r.clone() }
     let name = if req.route_id == 0 { "index.html" } else { req.param(0) ?? "" }
     let mime = match name {
         "index.html" => "text/html; charset=utf-8"
@@ -37,17 +38,56 @@ fn asset(req: http.Request, cfg: Config) -> http.Response needs { std.sys.Fs } {
         "manifest.webmanifest" => "application/manifest+json"
         _ => return http.Response.status(404)
     }
-    let gzip = name == "app.wasm" && (req.header("Accept-Encoding") ?? "").contains("gzip")
-    let path = if gzip { "$name.gz" } else { name.clone() }
-    let bytes = vault.read_bytes(cfg.static_dir, path, MAX_BUNDLE) catch { _ => return http.Response.status(404) }
-    let r = http.Response.bytes(200, std.bytes.Bytes.into_vec(move bytes)).with_content_type(mime)
-    if gzip { r.with_header("Content-Encoding", "gzip").with_header("Vary", "Accept-Encoding") } else { move r }
+    let encodings = req.header("Accept-Encoding") ?? ""
+    for encoding in ["br", "gzip", "identity"] {
+        if encoding != "identity" && !accepts(encodings, encoding) { continue }
+        let path = match encoding { "br" => "$name.br", "gzip" => "$name.gz", _ => name.clone() }
+        let bytes = vault.read_bytes(cfg.static_dir, path, MAX_BUNDLE) catch { _ => continue }
+        let digest = std.enc.hex_32(std.hash.blake3(bytes.view_of()))
+        let tag = "\"$digest\""
+        let cached = false
+        for match_tag in (req.header("If-None-Match") ?? "").split(",") {
+            let item = match_tag.trim()
+            if item == "*" || item == tag || item == "W/$tag" { cached = true }
+        }
+        let r = if cached { http.Response.empty(304) }
+            else { http.Response.bytes(200, std.bytes.Bytes.into_vec(move bytes)).with_content_type(mime) }
+        if encoding != "identity" { r = r.with_header("Content-Encoding", encoding) }
+        return r.with_header("Vary", "Accept-Encoding").with_header("ETag", tag).with_header("X-Rgo-Build", cfg.build)
+    }
+    http.Response.status(404)
+}
+
+fn accepts(header: str, encoding: str) -> bool {
+    let wildcard = false
+    for part in header.split(",") {
+        let fields = part.split(";")
+        let name = fields[0].trim()
+        let enabled = true
+        for i in 1..fields.len() {
+            let q = fields[i].trim()
+            if q.starts_with("q=") { enabled = (std.num.parse_f64(q[2..]) ?? 0.0) > 0.0 }
+        }
+        if name.eq_ignore_ascii_case(encoding) { return enabled }
+        if name == "*" { wildcard = enabled }
+    }
+    wildcard
+}
+
+// stage.py stamps the immutable shell at build time. An installing worker
+// checks this generation before accepting any file into its cache.
+fn shell_build(dir: str) -> str needs { std.sys.Fs } {
+    let bytes = vault.read_bytes(dir, "sw.js", MAX_NOTE) catch { _ => return "" }
+    let script = std.bytes.Bytes.into_str(move bytes) catch { _ => return "" }
+    let parts = script.split("rgo-shell-")
+    if parts.len() < 2 { return "" }
+    parts[1].split("\"")[0].clone()
+
 }
 
 fn answer(req: http.Request, cfg: Config, mut h: History) -> http.Response needs { std.sys.Fs } {
     if http.unmatched_response(req) is .Some(r) { return r.clone() }
     match req.route_id {
-        0 | 1 => asset(req, cfg)
         2 => bundle(cfg.root, [], mut h) catch { e => error(e) }
         7 => {
             let paths = req.json<Vec<str>>() catch { _ => return http.Response.status(400) }
@@ -98,6 +138,7 @@ layer Web(cfg: Config): http.StreamApp, Polls needs { std.sys.Fs, std.sys.Net, s
             return .StartSse { config: http.SseConfig {} }
         }
         let response = match req.route_id {
+            0 | 1 => protect(asset(req, cfg), CSP, "no-cache")
             5 => protect(preview(req, cfg.endpoint, pages))
             6 => protect(frame(req, pages), FRAME_CSP)
             _ => protect(std.sync.Shared.with_mutex(history, { mut h => answer(req, cfg, mut h) }))
@@ -159,7 +200,8 @@ pub fn main() -> u8 fails { std.sys.IoError, http.RouteConflict } {
         let parts = origin.split("://")
         if parts.len() != 2 || !(parts[0] == "https" || parts[0] == "http") || parts[1] == "" || parts[1].contains("/") { return 2 }
         let addr = if std.sys.Env.var("RGO_BIND") == .Some("0.0.0.0") { http.ANY_ADDR } else { http.LOOPBACK }
-        let cfg = Config { root: root.clone(), static_dir, host: parts[1].clone(), origin, endpoint: std.sys.Env.var("RGO_PREVIEW") ?? "" }
+        let build = shell_build(static_dir)
+        let cfg = Config { root: root.clone(), build, static_dir, host: parts[1].clone(), origin, endpoint: std.sys.Env.var("RGO_PREVIEW") ?? "" }
         provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }), Web(cfg) } { serve(addr, port.to_u16())? }
         0
     }
