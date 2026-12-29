@@ -86,6 +86,11 @@ priv fn toggle(mut s: State, store: tasks.Store, today: str, id: str, mut out: V
     out.push(.After(4500, .Expire(s.serial)))
 }
 
+/// Carry out everything still waiting for its undo to run out. Call before quitting.
+pub fn flush(mut s: State, store: tasks.Store, today: str, mut out: Vec<Action>) {
+    while !s.pending.is_empty() { on(mut s, store, today, .Expire(s.pending[0].token), mut out) }
+}
+
 priv fn undo(mut s: State, store: tasks.Store, today: str, i: u64, mut out: Vec<Action>) {
     let entry = s.pending.remove(i) catch { std.NotFound {} => return }
     if entry.settled && !entry.deferred { out.push(.Change(.Reopen(entry.id))) }

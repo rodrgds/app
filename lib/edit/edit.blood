@@ -91,7 +91,7 @@ pub fn State.selection(s: edit.State) -> (edit.Pos, edit.Pos) {
 }
 
 /// Lay out what the viewport shows and keep the scroll position inside the note.
-pub fn State.settle(mut s: edit.State, width: f32, height: f32) needs { edit.Metrics } {
+pub fn State.settle(mut s: edit.State, width: f32, height: f32) needs { look.Metrics } {
     s.width = width
     s.height = height
     s.top = std.num.min(s.top, s.doc.lines.len() - 1)
@@ -121,7 +121,7 @@ pub fn State.settle(mut s: edit.State, width: f32, height: f32) needs { edit.Met
 fn head_h(s: edit.State) -> f32 { PAD_TOP + (if s.title.is_empty() { 0.0 } else { TITLE_H }) }
 
 /// Top of a line relative to the viewport. The line must be laid out or above the viewport.
-fn State.line_y(mut s: edit.State, line: u64) -> f32 needs { edit.Metrics } {
+fn State.line_y(mut s: edit.State, line: u64) -> f32 needs { look.Metrics } {
     let y = -s.off
     if line >= s.top {
         for i in s.top..line { s.lay(i); y += s.doc.lines[i].laid.h }
@@ -133,7 +133,7 @@ fn State.line_y(mut s: edit.State, line: u64) -> f32 needs { edit.Metrics } {
 }
 
 /// Scroll just enough to show the caret, or centre it after a jump.
-pub fn State.reveal(mut s: edit.State) needs { edit.Metrics } {
+pub fn State.reveal(mut s: edit.State) needs { look.Metrics } {
     let far = if s.caret.line > s.top { s.caret.line - s.top } else { s.top - s.caret.line }
     if far > 400 {
         s.top = s.caret.line
@@ -151,7 +151,7 @@ pub fn State.reveal(mut s: edit.State) needs { edit.Metrics } {
     s.settle(s.width, s.height)
 }
 
-pub fn State.scroll_to_line(mut s: edit.State, line: u64) needs { edit.Metrics } {
+pub fn State.scroll_to_line(mut s: edit.State, line: u64) needs { look.Metrics } {
     s.caret = s.doc.clamp(edit.Pos { line, col: 0 })
     s.caret.col = s.home(s.caret.line)
     s.anchor = s.caret
@@ -167,13 +167,13 @@ pub fn State.rewind(mut s: edit.State) {
 }
 
 /// First editable byte of a line.
-fn State.home(mut s: edit.State, line: u64) -> u64 needs { edit.Metrics } {
+fn State.home(mut s: edit.State, line: u64) -> u64 needs { look.Metrics } {
     s.lay(line)
     s.doc.lines[line].laid.from.to_u64()
 }
 
 /// The position under a point, relative to the text column.
-fn State.hit(mut s: edit.State, x: f32, y: f32) -> edit.Pos needs { edit.Metrics } {
+fn State.hit(mut s: edit.State, x: f32, y: f32) -> edit.Pos needs { look.Metrics } {
     let top = -s.off
     let i = s.top
     while i + 1 < s.doc.lines.len() {
@@ -203,7 +203,7 @@ fn State.move_to(mut s: edit.State, p: edit.Pos, extend: bool) {
 }
 
 /// One visual row up or down, keeping the column.
-fn State.vertical(mut s: edit.State, down: bool, extend: bool, rows: u64) needs { edit.Metrics } {
+fn State.vertical(mut s: edit.State, down: bool, extend: bool, rows: u64) needs { look.Metrics } {
     s.lay(s.caret.line)
     let c = s.doc.lines[s.caret.line].laid.cell(s.caret.col)
     let x = s.goal ?? (c.x + s.doc.lines[s.caret.line].laid.left)
@@ -316,7 +316,7 @@ fn State.continuation(mut s: edit.State, line: u64) -> str {
     }
 }
 
-fn State.enter(mut s: edit.State) needs { edit.Metrics } {
+fn State.enter(mut s: edit.State) needs { look.Metrics } {
     let (a, b) = s.selection()
     let more = if a.col >= s.home(a.line) { s.continuation(a.line) } else { "" }
     s.doc.seal()
@@ -330,7 +330,7 @@ fn State.enter(mut s: edit.State) needs { edit.Metrics } {
     s.doc.seal()
 }
 
-fn State.backspace(mut s: edit.State, word: bool, line: bool) needs { edit.Metrics } {
+fn State.backspace(mut s: edit.State, word: bool, line: bool) needs { look.Metrics } {
     if s.anchor == s.caret {
         let home = s.home(s.caret.line)
         if s.caret.col <= home && home > 0 {
@@ -407,7 +407,7 @@ fn follow(flags: u16, move target: str, new_tab: bool, mut out: Vec<edit.Action>
     else { out.push(.OpenLink { target: move target, new_tab }) }
 }
 
-pub fn on(mut s: edit.State, move msg: edit.Msg, mut out: Vec<edit.Action>) needs { edit.Metrics } {
+pub fn on(mut s: edit.State, move msg: edit.Msg, mut out: Vec<edit.Action>) needs { look.Metrics } {
     let rev = s.doc.rev
     let moved = true
     match move msg {
@@ -478,7 +478,7 @@ pub fn on(mut s: edit.State, move msg: edit.Msg, mut out: Vec<edit.Action>) need
 }
 
 /// Handle a key. Returns false when it changed nothing.
-fn State.press(mut s: edit.State, key: ui.KeyIn, m: ui.Mods, mut out: Vec<edit.Action>) -> bool needs { edit.Metrics } {
+fn State.press(mut s: edit.State, key: ui.KeyIn, m: ui.Mods, mut out: Vec<edit.Action>) -> bool needs { look.Metrics } {
     let (a, b) = s.selection()
     match key {
         .Left | .Right => {

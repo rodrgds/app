@@ -1,0 +1,56 @@
+namespace look
+
+/// Host text measurement, so layout works outside `draw` and in tests.
+pub service Metrics {
+    /// The x of each byte offset in `at`, for `text` shaped as one run.
+    fn offsets(text: str, size: f32, face: u8, at: Vec<u64>, mut out: Vec<f32>)
+}
+
+pub layer Metrics.Host(host: u64): Metrics needs { ui.WindowHost } {
+    fn offsets(text: str, size: f32, face: u8, at: Vec<u64>, mut out: Vec<f32>) {
+        out.clear()
+        for _ in at { out.push(0.0) }
+        let bytes = std.bytes.of_str(text)
+        let _ = ui.WindowHost.field_offsets(host, bytes.view_of(), size, face.to_u64(), at.view_of(), mut out.view_of_mut())
+    }
+}
+
+/// Every character is half its size wide.
+pub layer Metrics.Fixed: Metrics {
+    fn offsets(text: str, size: f32, _face: u8, at: Vec<u64>, mut out: Vec<f32>) {
+        out.clear()
+        for b in at {
+            let n: u64 = 0
+            for i in 0..b { if i < text.len() && text.is_char_boundary(i) { n += 1 } }
+            out.push(n.to_f32() * size * 0.5)
+        }
+    }
+}
+
+/// Break text into the rows it takes at `width`, at spaces where possible. When it needs more than
+/// `most` rows, the last one ends in an ellipsis.
+pub fn wrap(text: str, size: f32, face: u8, width: f32, most: u64) -> Vec<str> needs { look.Metrics } {
+    let rows: Vec<str> = []
+    let ats: Vec<u64> = []
+    for b in 0..text.len() { if text.is_char_boundary(b) { ats.push(b) } }
+    ats.push(text.len())
+    let xs: Vec<f32> = []
+    look.Metrics.offsets(text, size, face, ats, mut xs)
+    let from: u64 = 0
+    let gap: u64 = 0
+    for k in 1..ats.len() {
+        if text.byte(ats[k - 1]) == ' ' { gap = k }
+        if xs[k] - xs[from] <= width || k - 1 <= from { continue }
+        if rows.len() + 1 >= most {
+            let end = k - 1
+            while end > from + 1 && xs[end] - xs[from] > width - size { end -= 1 }
+            rows.push("${text[ats[from]..ats[end]].trim()}…")
+            return rows
+        }
+        let cut = if gap > from { gap } else { k - 1 }
+        rows.push(text[ats[from]..ats[cut]].trim())
+        from = cut
+    }
+    if from + 1 < ats.len() { rows.push(text[ats[from]..].trim()) }
+    rows
+}

@@ -31,6 +31,8 @@ for extra in ${WITH:-}; do
     if [ "$extra" = app ]; then from=app; else from="lib/$extra"; fi
     rsync -a --delete --exclude '*_demo.blood' "$root/$from/" "$next/$from/"
 done
+# A demo deleted here is gone, committed or not.
+for demo in "$next"/app/*_demo.blood; do [ -e "$root/app/${demo##*/}" ] || rm -f "$demo"; done
 mkdir -p "$box/ws"
 # One run at a time refreshes the workspace; checks, lint and tests can then overlap.
 tries=0

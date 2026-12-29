@@ -2,7 +2,7 @@
 namespace app.bench
 
 pub fn main() {
-    provide { std.sys.Host, edit.Metrics.Fixed } {
+    provide { std.sys.Host, look.Metrics.Fixed } {
         let text = ""
         for i in 0..2000 { text.push("## Part $i\n\nSome **bold** words with a [[link]] and `code`, long enough to wrap onto a second row of text in the pane.\n\n- [ ] a task #tag\n") }
         let t0 = std.sys.Clock.now()

@@ -1,17 +1,17 @@
 namespace edit
 
-fn press_all(mut s: edit.State, keys: Vec<ui.KeyIn>) needs { edit.Metrics } {
+fn press_all(mut s: edit.State, keys: Vec<ui.KeyIn>) needs { look.Metrics } {
     let out: Vec<edit.Action> = []
     for k in keys { edit.on(mut s, .Key { key: k, mods: ui.Mods {} }, mut out) }
 }
 
-fn keyed(mut s: edit.State, key: ui.KeyIn, mods: ui.Mods) -> Vec<edit.Action> needs { edit.Metrics } {
+fn keyed(mut s: edit.State, key: ui.KeyIn, mods: ui.Mods) -> Vec<edit.Action> needs { look.Metrics } {
     let out: Vec<edit.Action> = []
     edit.on(mut s, .Key { key, mods }, mut out)
     out
 }
 
-fn typed(mut s: edit.State, t: str) needs { edit.Metrics } {
+fn typed(mut s: edit.State, t: str) needs { look.Metrics } {
     let out: Vec<edit.Action> = []
     edit.on(mut s, .Text(t.clone()), mut out)
 }
@@ -31,7 +31,7 @@ test "text survives untouched, whatever its endings" {
 }
 
 test "typing, undo and redo" {
-    provide { edit.Metrics.Fixed } {
+    provide { look.Metrics.Fixed } {
         let s = at("one\ntwo", 1, 3)
         typed(mut s, "x")
         typed(mut s, "y")
@@ -45,7 +45,7 @@ test "typing, undo and redo" {
 }
 
 test "new lines keep the file's own ending" {
-    provide { edit.Metrics.Fixed } {
+    provide { look.Metrics.Fixed } {
         let s = at("one\r\ntwo\r\n", 0, 3)
         press_all(mut s, [.Enter])
         typed(mut s, "x")
@@ -54,7 +54,7 @@ test "new lines keep the file's own ending" {
 }
 
 test "enter continues lists and ends them" {
-    provide { edit.Metrics.Fixed } {
+    provide { look.Metrics.Fixed } {
         let s = at("\t- [x] done", 0, 11)
         press_all(mut s, [.Enter])
         assert s.doc.text() == "\t- [x] done\n\t- [ ] "
@@ -67,7 +67,7 @@ test "enter continues lists and ends them" {
 }
 
 test "backspace at the start of an item removes its marker" {
-    provide { edit.Metrics.Fixed } {
+    provide { look.Metrics.Fixed } {
         let s = at("- item", 0, 2)
         press_all(mut s, [.Backspace])
         assert s.doc.text() == "item"
@@ -75,7 +75,7 @@ test "backspace at the start of an item removes its marker" {
 }
 
 test "backspace joins lines and removes whole characters" {
-    provide { edit.Metrics.Fixed } {
+    provide { look.Metrics.Fixed } {
         let s = at("maçã\nb", 1, 0)
         press_all(mut s, [.Backspace])
         assert s.doc.text() == "maçãb"
@@ -85,7 +85,7 @@ test "backspace joins lines and removes whole characters" {
 }
 
 test "bold wraps the word and unwraps it" {
-    provide { edit.Metrics.Fixed } {
+    provide { look.Metrics.Fixed } {
         let s = at("one two", 0, 5)
         let _ = keyed(mut s, .Char { ch: 'b' }, ui.Mods { cmd: true })
         assert s.doc.text() == "one **two**"
@@ -95,7 +95,7 @@ test "bold wraps the word and unwraps it" {
 }
 
 test "replacing a large selection" {
-    provide { edit.Metrics.Fixed } {
+    provide { look.Metrics.Fixed } {
         let t = ""
         for i in 0..50 { t.push("line ${i}\n") }
         let s = at(t, 0, 0)
@@ -109,7 +109,7 @@ test "replacing a large selection" {
 }
 
 test "down and up walk wrapped rows and come back" {
-    provide { edit.Metrics.Fixed } {
+    provide { look.Metrics.Fixed } {
         // Ten points a character at 20 pt, so 60 characters fit in 600.
         let s = at("aaaaaaaaa aaaaaaaaa aaaaaaaaa aaaaaaaaa aaaaaaaaa aaaaaaaaa bbbbbbbbb\nc", 0, 5)
         s.text_pt = 20.0
@@ -124,7 +124,7 @@ test "down and up walk wrapped rows and come back" {
 }
 
 test "clicking a checkbox toggles it and keeps the block id" {
-    provide { edit.Metrics.Fixed } {
+    provide { look.Metrics.Fixed } {
         let s = edit.State.open("- [ ] Climb ^task-1", "")
         s.settle(600.0, 400.0)
         let out: Vec<edit.Action> = []
@@ -134,7 +134,7 @@ test "clicking a checkbox toggles it and keeps the block id" {
 }
 
 test "link suggestions follow the caret" {
-    provide { edit.Metrics.Fixed } {
+    provide { look.Metrics.Fixed } {
         let s = at("see [[Ice", 0, 9)
         assert s.query() == .Some(edit.Query { kind: '[', text: "Ice", from: edit.Pos { line: 0, col: 6 } })
         s.accept(edit.Pos { line: 0, col: 6 }, "Iceland]]")
@@ -144,7 +144,7 @@ test "link suggestions follow the caret" {
 }
 
 test "random edits undo back to the start" (seed: u64, mut tape: std.Tape) {
-    provide { edit.Metrics.Fixed } {
+    provide { look.Metrics.Fixed } {
         let start = "# Title\r\n\n- one\n- two ç\n```\ncode\n```\nend"
         let s = edit.State.open(start, "")
         let bits = ["a", "\n", "- ", "```", "é", "**", "\n\n", ""]
@@ -175,7 +175,7 @@ test "quoted lines know their callout" {
 }
 
 test "table cells line up under each other and keep their bytes" {
-    provide { edit.Metrics.Fixed } {
+    provide { look.Metrics.Fixed } {
         let s = edit.State.open("| Place | Days |\n| --- | --- |\n| A much longer place | 3 |\n\nend", "")
         s.caret.line = 4
         s.anchor = s.caret
@@ -190,7 +190,7 @@ test "table cells line up under each other and keep their bytes" {
 }
 
 test "a gallery fills the column, and its captions are edited in place" {
-    provide { edit.Metrics.Fixed } {
+    provide { look.Metrics.Fixed } {
         let s = edit.State.open("> [!gallery]\n> ![[a.jpg]] one\n> ![[b.jpg]] two\n> ![[c.jpg]] three\n> [Talk](https://example.com)\nafter", "")
         for t in ["a.jpg", "b.jpg", "c.jpg"] { s.images.push(edit.Image { target: t.clone(), id: ui.ImageId { raw: 1 }, w: 400.0, h: 300.0 }) }
         s.focused = true

@@ -1,4 +1,4 @@
-/// The sidebar alone, on made-up data. Run with tools/pkg app run app.side_demo.main.
+/// Made-up places for the tests.
 namespace side.demo
 
 pub fn sample() -> side.State {
@@ -11,19 +11,3 @@ pub fn sample() -> side.State {
         side.Group { name: "Site", places: [side.Place { id: "posts", label: "Posts", icon: "pen-line" }] }
     ], today)
 }
-
-priv fn draw(s: side.State, mut v: ui.View<side.Msg>) {
-    let p = look.dark()
-    let bg = v.style(ui.Style { bg: .Some(p.bg) })
-    v.row("root", ui.Box { h: .Fill, style: bg }) { mut v => side.draw(s, p, mut v) { move msg => move msg } }
-}
-
-priv fn on(mut s: side.State, move msg: side.Msg, mut cmds: ui.Cmds<side.Msg>) {
-    let out: Vec<side.Action> = []
-    side.on(mut s, move msg, mut out)
-    for a in out {
-        match a { .Focus(id) => cmds.focus(id), .Open(id) => s.active = id.clone(), _ => () }
-    }
-}
-
-pub fn show() -> u8 needs { ui.WindowHost } { ui.app.run("rgo-app Sidebar", 460.0, 760.0, sample(), draw, on) }

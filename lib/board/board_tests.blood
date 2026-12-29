@@ -311,3 +311,16 @@ test "the detail form can scroll to Save when the window is short" {
     assert h.m.state.detail.is_none()
     h.w.close()
 }
+
+test "quitting right after completing or deleting a task still does it" {
+    let store = example()
+    let s = new(store, TODAY)
+    let out: Vec<Action> = []
+    on(mut s, store, TODAY, .Toggle("b"), mut out)
+    out.clear()
+    flush(mut s, store, TODAY, mut out)
+    assert out.len() == 1 && out[0] is .Change(.Complete(id)) && id == "b"
+    out.clear()
+    flush(mut s, store, TODAY, mut out)
+    assert out.is_empty()
+}

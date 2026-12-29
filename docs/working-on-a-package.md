@@ -19,7 +19,7 @@ You own one folder in `lib/`. Several people work in `~/dev/tinta` at once, on t
   `~/.cache/tinta/fixture-vault`, read-only and private: copy it to a temp folder to write. Do not
   put its contents in the repository or in your report.
 - Views: put a runnable demo in `app/NAME_demo.blood` (only `app` may use `std.sys.Host`; copy the
-  shape of `app/edit_demo.blood`) and run it with `tools/pkg app run app.NAME_demo.main`. It builds
+  shape of `app/find_demo.blood`) and run it with `tools/pkg app run app.NAME_demo.main`. It builds
   against your *committed* library. Look at real screenshots (`ui` `Window.screenshot`, or
   `/usr/sbin/screencapture -x -o -l<window id>`), fix what looks wrong, then close the window.
   Compare with `~/.cache/tinta/obsidian-reference.png`. That is the floor: aim for better.

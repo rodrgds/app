@@ -66,7 +66,7 @@ test "picking a [[ suggestion finishes the link and keeps the keyboard in the no
         defer std.r#test.TempDir.close_quiet(move t)
         let r = rig(fixture(t.path())?)
         key(mut r, 'n')
-        provide { edit.Metrics.Fixed } { r.s.notes[0].e.settle(600.0, 600.0) }
+        provide { look.Metrics.Fixed } { r.s.notes[0].e.settle(600.0, 600.0) }
         send(mut r, .Commit { text: "[[B" })
         assert r.s.find.mode is .Suggest
         send(mut r, .Key { key: .Enter })

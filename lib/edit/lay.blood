@@ -1,33 +1,6 @@
 /// Turns lines into rows of positioned characters. Only lines near the viewport are laid out.
 namespace edit
 
-/// Host text measurement, so layout works outside `draw` and in tests.
-pub service Metrics {
-    /// The x of each byte offset in `at`, for `text` shaped as one run.
-    fn offsets(text: str, size: f32, face: u8, at: Vec<u64>, mut out: Vec<f32>)
-}
-
-pub layer Metrics.Host(host: u64): Metrics needs { ui.WindowHost } {
-    fn offsets(text: str, size: f32, face: u8, at: Vec<u64>, mut out: Vec<f32>) {
-        out.clear()
-        for _ in at { out.push(0.0) }
-        let bytes = std.bytes.of_str(text)
-        let _ = ui.WindowHost.field_offsets(host, bytes.view_of(), size, face.to_u64(), at.view_of(), mut out.view_of_mut())
-    }
-}
-
-/// Every character is half its size wide.
-pub layer Metrics.Fixed: Metrics {
-    fn offsets(text: str, size: f32, _face: u8, at: Vec<u64>, mut out: Vec<f32>) {
-        out.clear()
-        for b in at {
-            let n: u64 = 0
-            for i in 0..b { if i < text.len() && text.is_char_boundary(i) { n += 1 } }
-            out.push(n.to_f32() * size * 0.5)
-        }
-    }
-}
-
 /// One character on screen: its byte offset, left edge and row.
 @derive(Copy)
 struct Cell { at: u32, row: u32, x: f32, w: f32 }
@@ -114,7 +87,7 @@ fn State.columns(s: edit.State, i: u64) -> Vec<f32> {
 }
 
 /// Lay out one line unless that is already done. A gallery is laid out as a whole.
-fn State.lay(mut s: edit.State, i: u64) needs { edit.Metrics } {
+fn State.lay(mut s: edit.State, i: u64) needs { look.Metrics } {
     if s.gallery_at(i) is .Some(g) { s.lay_gallery(g.0, g.1); return }
     let active = s.focused && i >= std.num.min(s.anchor.line, s.caret.line) && i <= std.num.max(s.anchor.line, s.caret.line)
     let key = (s.width.to_u64() * 2 + (if active { 1 } else { 0 }) + 2).to_u32()
@@ -127,7 +100,7 @@ fn State.lay(mut s: edit.State, i: u64) needs { edit.Metrics } {
 }
 
 /// Lay out one line, at the full width or as the caption of a tile.
-fn State.lay_line(mut s: edit.State, i: u64, key: u32, active: bool, edges: Vec<f32>, tile: Option<ui.Rect>) needs { edit.Metrics } {
+fn State.lay_line(mut s: edit.State, i: u64, key: u32, active: bool, edges: Vec<f32>, tile: Option<ui.Rect>) needs { look.Metrics } {
     let _ = mark.line(s.doc.lines[i].text, s.doc.lines[i].state, mut s.doc.scratch)
     let o = std.mem.replace(mut s.doc.lines[i].laid, edit.Laid {})
     o.key = key
@@ -234,7 +207,7 @@ fn State.lay_line(mut s: edit.State, i: u64, key: u32, active: bool, edges: Vec<
         for b in a.to_u64()..sp.end.to_u64() { if s.doc.lines[i].text.is_char_boundary(b) { s.ats.push(b - a.to_u64()) } }
         s.ats.push((sp.end - a).to_u64())
         let part = s.doc.lines[i].text[a.to_u64()..sp.end.to_u64()].clone()
-        edit.Metrics.offsets(part, size, face, s.ats, mut s.xs)
+        look.Metrics.offsets(part, size, face, s.ats, mut s.xs)
         if fresh {
             let lead = part.len() - part.trim_start().len()
             if lead < part.len() { x -= s.xs[lead] }

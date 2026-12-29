@@ -99,7 +99,7 @@ pub fn State.fit(mut s: State) needs { ui.WindowHost } {
     let room = s.page_width()
     let col = std.num.min(room - 96.0, look.LINE_WIDTH)
     s.notes[i].e.left = std.f32.floor((room - col) / 2.0)
-    provide { edit.Metrics.Host(s.host) } { s.notes[i].e.settle(col, s.h - BAR) }
+    provide { look.Metrics.Host(s.host) } { s.notes[i].e.settle(col, s.h - BAR) }
 }
 
 /// Write a note if it has edits. False when it could not be saved.
@@ -205,7 +205,7 @@ pub fn State.show_line(mut s: State, path: str, line: u64, new_tab: bool) needs 
     s.show(page_for(path), new_tab)
     if line == 0 || s.host == 0 { return }
     let .Some(i) = s.current() else { return }
-    provide { edit.Metrics.Host(s.host) } { s.notes[i].e.scroll_to_line(line) }
+    provide { look.Metrics.Host(s.host) } { s.notes[i].e.scroll_to_line(line) }
 }
 
 /// The current tab changed.
@@ -335,6 +335,15 @@ pub fn State.load_tasks(mut s: State) needs { std.sys.Fs, std.sys.Clock, ui.Wind
         .None => { let b = board.new(store, today); s.planner = .Some(Planner { store: move store, board: move b }) }
     }
     s.project_logos()
+}
+
+/// Finish the task changes that could still be undone.
+pub fn State.flush_tasks(mut s: State) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
+    let .Some(pl) = std.mem.replace(mut s.planner, .None) else { return }
+    let out: Vec<board.Action> = []
+    board.flush(mut pl.board, pl.store, s.today(), mut out)
+    s.planner = .Some(move pl)
+    for a in out { if a is .Change(change) { s.change_task(change) } }
 }
 
 /// Hand the projects' logos to the window, once there is one.

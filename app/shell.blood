@@ -164,7 +164,7 @@ fn handle(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
                 return
             }
             let out: Vec<edit.Action> = []
-            provide { edit.Metrics.Host(s.host) } { edit.on(mut s.notes[i].e, move m, mut out) }
+            provide { look.Metrics.Host(s.host) } { edit.on(mut s.notes[i].e, move m, mut out) }
             for a in out { editor(mut s, i, a, mut cmds) }
         }
         .Board(m) => {
@@ -196,7 +196,7 @@ fn handle(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
                     .Accept(text) => {
                         let .Some(i) = s.current() else { continue }
                         s.notes[i].e.accept(s.completing, text)
-                        provide { edit.Metrics.Host(s.host) } { s.notes[i].e.reveal() }
+                        provide { look.Metrics.Host(s.host) } { s.notes[i].e.reveal() }
                         changed(mut s, mut cmds)
                     }
                     .Close => {}
@@ -220,6 +220,7 @@ fn handle(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
         .Keep(mine) => s.settle_conflict(mine)
         .Dismiss => s.notice = ""
         .Quit => {
+            s.flush_tasks()
             // A second quit leaves even if something could not be saved.
             if s.save_all() || s.quitting { cmds.quit() } else { s.quitting = true; s.notice = "Some edits aren't saved. Quit again to discard them." }
         }
@@ -233,7 +234,7 @@ fn editor(mut s: State, i: u64, a: edit.Action, mut cmds: ui.Cmds<Msg>)
         .Paste => {
             let .Some(text) = ui.engine.host_clipboard_read(s.host) else { return }
             s.notes[i].e.insert(text)
-            provide { edit.Metrics.Host(s.host) } { s.notes[i].e.reveal() }
+            provide { look.Metrics.Host(s.host) } { s.notes[i].e.reveal() }
             changed(mut s, mut cmds)
         }
         .Changed => changed(mut s, mut cmds)

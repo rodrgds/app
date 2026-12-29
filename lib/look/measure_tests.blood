@@ -1,0 +1,11 @@
+namespace look
+
+test "wrapping breaks at spaces, splits long words and marks what was cut" {
+    provide { look.Metrics.Fixed } {
+        // Ten points is five per character: ten characters fit in 50.
+        assert look.wrap("one two three four", 10.0, 0, 50.0, 9) == ["one two", "three four"]
+        assert look.wrap("abcdefghijklmno", 10.0, 0, 50.0, 9) == ["abcdefghij", "klmno"]
+        assert look.wrap("one two three four five", 10.0, 0, 50.0, 2) == ["one two", "three fo…"]
+        assert look.wrap("", 10.0, 0, 50.0, 2).is_empty()
+    }
+}
