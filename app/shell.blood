@@ -124,11 +124,11 @@ fn page(s: State, p: look.Palette, mut v: ui.View<Msg>) {
 
 /// Everything below the bar.
 fn body(s: State, page: Page, p: look.Palette, mut v: ui.View<Msg>) {
-    if !s.notice.is_empty() { notice(s.notice, p, mut v) }
+    if !s.notice.is_empty() { notice(s.notice, s.strip_h(), p, mut v) }
     match page {
         .Note(path) => {
             let .Some(i) = s.find_note(path) else { return }
-            if s.notes[i].conflict { conflict(p, mut v) }
+            if s.notes[i].conflict { conflict(s.phone(), s.strip_h(), p, mut v) }
             if s.notes[i].board is .Some(b) { canvas.draw(b, p, mut v) { move m => Msg.Canvas(move m) } } else {
                 let clip = v.style(ui.Style { clip_children: true })
                 v.stack("note", ui.Box { w: .Fill, h: .Fill, style: clip }) { mut v =>
@@ -145,22 +145,22 @@ fn body(s: State, page: Page, p: look.Palette, mut v: ui.View<Msg>) {
     }
 }
 
-fn strip(key: str, text: str, p: look.Palette, mut v: ui.View<Msg>, actions: |mut ui.View<Msg>| -> ()) {
+fn strip(key: str, text: str, h: f32, p: look.Palette, mut v: ui.View<Msg>, actions: |mut ui.View<Msg>| -> ()) {
     let st = v.style(ui.Style { bg: .Some(p.raised) })
-    v.row(key, ui.Box { h: .Fixed(40.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(16.0, 0.0), style: st }) { mut v =>
+    v.row(key, ui.Box { h: .Fixed(h), gap: 8.0, align: .Center, pad: ui.Insets.xy(16.0, 0.0), style: st }) { mut v =>
         let ink = v.style(ui.Style { color: .Some(p.text), font: ui.Font.sized(13.0, ui.FACE_REGULAR), text_trim: .Cap })
-        v.text_box("text", text, .Fill, .Fixed(40.0), ink)
+        v.text_box("text", text, .Fill, .Fixed(h), ink)
         actions(mut v)
     }
 }
 
-fn notice(text: str, p: look.Palette, mut v: ui.View<Msg>) {
-    strip("notice", text, p, mut v) { mut v => look.icon_button(mut v, "hide", p, "x", "Dismiss", .Dismiss) }
+fn notice(text: str, h: f32, p: look.Palette, mut v: ui.View<Msg>) {
+    strip("notice", text, h, p, mut v) { mut v => look.icon_button(mut v, "hide", p, "x", "Dismiss", .Dismiss) }
 }
 
-fn conflict(p: look.Palette, mut v: ui.View<Msg>) {
-    strip("conflict", "This note also changed on disk.", p, mut v) { mut v =>
-        look.text_button(mut v, "theirs", p, "Use the disk version", .Plain, .Keep(false))
+fn conflict(phone: bool, h: f32, p: look.Palette, mut v: ui.View<Msg>) {
+    strip("conflict", if phone { "Changed elsewhere" } else { "This note also changed elsewhere." }, h, p, mut v) { mut v =>
+        look.text_button(mut v, "theirs", p, if phone { "Use theirs" } else { "Use the other version" }, .Plain, .Keep(false))
         look.text_button(mut v, "mine", p, "Keep mine", .Primary, .Keep(true))
     }
 }
@@ -215,7 +215,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
     } else if s.phone() && !s.hand.write {
         // Opening a note to read it doesn't bring up the keyboard.
         s.refocus = false
-        if !(covered is .None) && s.cover() is .None { cmds.focus(if s.typing() { s.page_id().child("note").child("editor") } else { ui.NO_KEY }) }
+        if !(covered is .None) && s.cover() is .None { cmds.focus(if s.typing() && s.notes[s.current() ?? 0].board is .None { s.page_id().child("note").child("editor") } else { ui.NO_KEY }) }
     } else if s.refocus || searching || naming || (seeking && s.seek is .None) || (capturing && !s.capturing()) {
         s.refocus = false
         let main = s.page_id()

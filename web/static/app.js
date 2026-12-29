@@ -485,6 +485,7 @@ async function main() {
     }, blood_ui_set_ime_cursor:()=>0n, blood_ui_set_overlay_hits:()=>0n
   };
   host.importPhoto=importPhoto;
+  host.paste=paste;
   host.vault=vault;
   host.save=save;
   resize();

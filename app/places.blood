@@ -91,7 +91,12 @@ fn State.on_quarters(mut s: State, a: year.QuarterAction, mut cmds: ui.Cmds<Msg>
     match a {
         .Toggle(goal) => s.change_task(.ToggleGoal(goal.clone()))
         .Rename { goal, text } => s.change_task(.RenameGoal { goal: goal.clone(), text: text.clone() })
-        .Delete(goal) => s.change_task(.DeleteGoal(goal.clone()))
+        .Delete(goal) => {
+            let before = s.text_of(goal.source_path) ?? ""
+            s.change_task(.DeleteGoal(goal.clone()))
+            let after = s.text_of(goal.source_path) ?? ""
+            if before != after { s.undo = .Some(Undo { what: "Deleted “${goal.text}”", line: .Some((goal.source_path.clone(), before, vault.Version.of(after))), until: tick() + UNDO_NS }) }
+        }
         .Create { quarter, text } => s.change_task(.AddGoal { quarter: quarter.clone(), text: text.clone() })
         .Open(quarter) => s.open_or_create("quarters/$quarter.md")
         .Focus(id) => cmds.focus(id)

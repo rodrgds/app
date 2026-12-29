@@ -187,6 +187,9 @@ fn append_record(mut a: str, gap: str, raw: str) {
     a.push(raw)
 }
 
+/// Whether a card or the label of a connection is being written.
+pub fn writing(s: State) -> bool { s.editing is .Some || s.labeling is .Some }
+
 pub fn text(s: State) -> str {
     let nodes = "["
     for n in s.nodes { append_record(mut nodes, n.gap, n.raw) }

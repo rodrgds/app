@@ -141,6 +141,10 @@ pub fn step_surface(handle: u64, now_ns: u64, kind: u32, mods: u32, a: i32, b: i
             }
             if kind == 102 {
                 let _ = s.model.save_all()
+                // Going back or forward leaves nothing of the old page open over the new one.
+                if s.model.covering() is .Some(closing) {
+                    ui.dispatch_with(mut s.surface.win, mut s.model, move closing, draw, { mut m, move msg, move cmds => update_browser(mut m, move msg, move cmds) })
+                }
                 s.model.show(page_for(value(2)), false)
                 s.surface.win.invalidate()
             }

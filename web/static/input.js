@@ -6,6 +6,7 @@ const keys = {Tab:9,Enter:13,Escape:27,Backspace:127,ArrowUp:63232,ArrowDown:632
 const mods = e => (e.metaKey || e.ctrlKey ? 1:0)|(e.shiftKey?2:0)|(e.altKey?4:0);
 const precise = 0x00400000;
 const button = e => [0,2,1][e.button]<<16;
+const mac = /Mac/.test(navigator.platform);
 // In the order of rgo_cursor in browser.blood.
 const shapes = ["default","pointer","text","ew-resize","ns-resize","grab","grabbing","move","crosshair","nwse-resize","nesw-resize"];
 
@@ -228,7 +229,11 @@ export function input(canvas,send,host,frame,ask,schedule) {
   addEventListener("keydown",e=>{
     if (e.isComposing || composing || e.key==="Process" || e.keyCode===229) return;
     const cmd=e.metaKey || e.ctrlKey;
-    if (cmd && e.key.toLowerCase()==="v") return;
+    if (cmd && e.key.toLowerCase()==="v") {
+      // The browser pastes by itself, except for Ctrl+V on a Mac.
+      if (mac && !e.metaKey) { e.preventDefault(); host.paste(); }
+      return;
+    }
     const key=keys[e.key] ?? ([...e.key].length===1 ? (cmd?e.key.toLowerCase():e.key).codePointAt(0) : 0);
     if (!key) return;
     e.preventDefault();

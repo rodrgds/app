@@ -42,7 +42,7 @@ fn State.place_suggestions(mut s: State, i: u64) {
     if s.find.mode != .Suggest { return }
     let .Some(at) = s.notes[i].e.caret_box() else { find.dismiss(mut s.find); return }
     let x = s.w - s.room()
-    let y = s.bar() + (if s.notice.is_empty() { 0.0 } else { 40.0 }) + (if s.notes[i].conflict { 40.0 } else { 0.0 })
+    let y = s.bar() + (if s.notice.is_empty() { 0.0 } else { s.strip_h() }) + (if s.notes[i].conflict { s.strip_h() } else { 0.0 })
     let area = ui.Rect { x, y, w: s.page_width(), h: s.h - s.foot() - y }
     find.position(mut s.find, ui.Rect { x: x + at.x, y: y + at.y, ..at }, area)
 }

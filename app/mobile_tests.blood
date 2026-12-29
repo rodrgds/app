@@ -145,3 +145,26 @@ test "the round button stays on a page with nothing to scroll, and pulling down 
         assert f.r.s.hand.fab.x == 0.0
     }
 }
+
+test "pulling down the list of projects goes back to the task, with what was typed in it" {
+    provide { std.sys.Host, ui.WindowHost, Chooser.Nothing } {
+        let t = std.r#test.TempDir.with_prefix("rgo-app")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let _ = vault.create(t.path(), "inbox/Tasks.md", "- [ ] Call mum ^task-1\n")?
+        let s = fixture(t.path())?
+        s.show(.View(TASKS), false)
+        let f = phone_rig(move s)
+        let .Some(pl) = f.r.s.planner else { assert false; return }
+        let id = pl.store.tasks[0].id.clone()
+        dispatch(mut f.r, .Board(.Open(ui.key("window"), id)))
+        f.rest()
+        dispatch(mut f.r, .Board(.Edit(.Browse)))
+        f.rest()
+        dispatch(mut f.r, .Board(.Dismiss))
+        f.rest()
+        assert f.r.s.cover() is .Board && f.r.s.hand.sheet.x == 0.0 && !f.r.s.hand.leaving
+        dispatch(mut f.r, .Board(.Dismiss))
+        f.rest()
+        assert f.r.s.cover() is .None
+    }
+}

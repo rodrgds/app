@@ -286,3 +286,27 @@ test "Publish keeps the value still being typed, then asks" {
         assert text.contains("description: new\n") && text.contains("published: ")
     }
 }
+
+test "a deleted goal comes back with Undo, unless its note changed since" {
+    provide { std.sys.Host, ui.WindowHost, Chooser.Nothing } {
+        let t = std.r#test.TempDir.with_prefix("rgo-app")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let note = "# Q4\n\n- [ ] Ship it\n- [ ] Rest\n"
+        let _ = vault.create(t.path(), "quarters/2026-Q4.md", note)?
+        let s = fixture(t.path())?
+        s.show(.View("quarters"), false)
+        s.load_tasks()
+        let cmds = ui.Cmds.new<Msg>()
+        for touched in [false, true] {
+            let .Some(pl) = s.planner else { assert false; return }
+            let goal = pl.store.goals[0].clone()
+            assert goal.text == "Ship it"
+            s.on_quarters(.Delete(goal), mut cmds)
+            let without = vault.read(s.root, "quarters/2026-Q4.md")?.text
+            assert !without.contains("Ship it") && s.undo is .Some
+            if touched { std.sys.write_text("${t.path()}/quarters/2026-Q4.md", "$without- [ ] More\n")? }
+            s.bring_back()
+            assert vault.read(s.root, "quarters/2026-Q4.md")?.text == (if touched { "$without- [ ] More\n" } else { note.clone() })
+        }
+    }
+}

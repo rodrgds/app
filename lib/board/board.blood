@@ -135,6 +135,7 @@ pub fn on(mut s: State, store: tasks.Store, today: str, move msg: Msg, mut out: 
             if s.picker.is_some() { s.picker = .None }
             else if s.more != "" { s.more = "" }
             else if s.menu != .None { s.menu = .None }
+            else if s.detail is .Some(d) && d.browse && !d.direct { edit_task(mut s, store, today, .Browse, mut out) }
             else { s.detail = .None; s.quick = .None }
         }
         .Show(page) => {

@@ -131,8 +131,15 @@ fn context_menu(s: State, m: Menu, p: look.Palette, mut v: ui.View<Msg>) {
     }
 }
 
-/// What went to the trash last, for a moment: a note, and before it its published copy.
-pub struct Undo { files: Vec<(str, str)>, until: u64 }
+/// What was removed last, for a moment.
+pub struct Undo {
+    what: str
+    /// What went to the trash: a note, and before it its published copy.
+    files: Vec<(str, str)> = []
+    /// A note that lost a line: its path, its text before, and the version without it.
+    line: Option<(str, str, vault.Version)> = .None
+    until: u64
+}
 const UNDO_NS: u64 = 8_000_000_000
 
 /// The time the window's timers go by.
@@ -152,13 +159,14 @@ fn trash(mut s: State, path: str) needs { std.sys.Fs, std.sys.Clock, ui.WindowHo
         s.sync([p.clone()])
         if text is .Some(t) { gone.push((p.clone(), t)) } else { readable = false }
     }
-    s.undo = if readable { .Some(Undo { files: move gone, until: tick() + UNDO_NS }) } else { .None }
+    s.undo = if readable { .Some(Undo { what: "Moved “${name_of(path)}” to the trash", files: move gone, until: tick() + UNDO_NS }) } else { .None }
     s.arrive()
 }
 
 /// Its copy stays in the trash.
 fn State.bring_back(mut s: State) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
     let .Some(u) = std.mem.replace(mut s.undo, .None) else { return }
+    if u.line is .Some(l) { let _ = s.put_text(l.0, l.1, l.2) }
     for (path, text) in u.files {
         let _ = vault.create(s.root, path, text) catch { e => { s.notice = why(e); return } }
         s.sync([path.clone()])
@@ -182,7 +190,7 @@ fn undo_toast(u: Undo, p: look.Palette, mut v: ui.View<Msg>) {
             shadow_blur: 16.0, shadow_dy: 4.0, shadow_alpha: if p.dark { 0.36 } else { 0.12 }
         })
         v.row("toast", ui.Box { w: .Hug, h: .Fixed(42.0), align: .Center, gap: 10.0, pad: ui.Insets { left: 14.0, right: 5.0 }, style: st }) { mut v =>
-            v.text("what", "Moved “${name_of(u.files[u.files.len() - 1].0)}” to the trash", v.style(ui.Style { color: .Some(p.text), font: ui.Font.sized(13.5, ui.FACE_REGULAR) }))
+            v.text("what", u.what, v.style(ui.Style { color: .Some(p.text), font: ui.Font.sized(13.5, ui.FACE_REGULAR) }))
             look.text_button(mut v, "undo", look.on_raised(p), "Undo", .Plain, .Restore)
         }
     }
