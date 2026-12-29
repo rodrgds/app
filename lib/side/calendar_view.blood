@@ -10,7 +10,7 @@ priv fn text_style(color: ui.Color, pt: f32, face: u8, align: ui.TextAlign = .Le
 }
 
 priv fn control(p: look.Palette) -> ui.Style {
-    ui.Style { bg: .Some(p.bg), hover_bg: .Some(p.hover), pressed_bg: .Some(p.active), radius: 5.0 }
+    look.focus(p, ui.Style { bg: .Some(p.bg), hover_bg: .Some(p.hover), pressed_bg: .Some(p.active), radius: 5.0 })
 }
 
 priv fn icon_button(mut v: ui.View<Msg>, key: str, icon: str, label: str, move msg: Msg, w: f32, p: look.Palette) {
@@ -27,18 +27,34 @@ priv fn header(c: Calendar, width: f32, p: look.Palette, mut v: ui.View<Msg>) {
     let month = c.anchor.month
     let full = std.time.month_long(month)
     let font = ui.Font.sized(look.UI_PT - 1.0, ui.FACE_SEMIBOLD)
-    let compact = v.measure_text("$full $year", font) + 172.0 > width
+    let compact = v.measure_text("$full $year", font) + 186.0 > width
     let title = if compact { "${std.time.month_short(month)} $year" } else { "$full $year" }
     let quarter = (month - 1) / 3 + 1
     let button = ui.Style { font, color: .Some(p.text), pad: ui.Insets.xy(4.0, 0.0), ..control(p) }
-    v.row("heading", ui.Box { h: .Fixed(33.0), align: .Center }) { mut v =>
-        v.button_box("month", title, .Hug, .Fixed(26.0), v.style(button), .ToggleMonth)
-        let q = ui.Style { color: .Some(p.side_muted), hover_color: .Some(p.accent), ..button }
-        v.button_box("quarter", "(Q$quarter)", .Hug, .Fixed(26.0), v.style(q), .Quarter)
+    let h = ui.Sizing.Fixed(26.0)
+    v.row("heading", ui.Box { h: .Fixed(33.0), align: .Center, pad: ui.Insets { left: 5.0 } }) { mut v =>
+        let hit = v.style(control(p))
+        let pad = ui.Insets.xy(4.0, 0.0)
+        // The arrow says that the name opens and closes the whole month.
+        v.row("month", ui.Box { w: .Hug, h, align: .Center, gap: 2.0, pad, style: hit }) { mut v =>
+            v.text("name", title, v.style(ui.Style { font, color: .Some(p.text), text_trim: .Cap }))
+            look.icon(mut v, "arrow", if c.expanded { "chevron-down" } else { "chevron-up" }, 12.0, p.muted)
+        }
+        v.on_click(.ToggleMonth)
+        v.describe_click_label(if c.expanded { "Show two weeks" } else { "Show the month" })
+        let name = "Q$quarter"
+        let wide = v.measure_text(name, font)
+        v.row("quarter", ui.Box { w: .Hug, h, align: .Center, pad, style: hit }) { mut v =>
+            // Underlined like a link, because it opens the quarter's note.
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 4.0, y: 20.0, w: wide, h: 1.0 }, fill: p.faint })
+            v.text("name", name, v.style(ui.Style { font, color: .Some(p.side_muted), hover_color: .Some(p.accent), inherit_hover: true, text_trim: .Cap }))
+        }
+        v.on_click(.Quarter)
+        v.describe_click_label("Open Q$quarter $year")
         v.spacer("gap", .Fill, .Fixed(1.0))
         icon_button(mut v, "previous", "chevron-left", "Previous", .Previous, 22.0, p)
         let today = ui.Style { font: ui.Font.sized(look.UI_PT - 2.0, ui.FACE_MEDIUM), color: .Some(p.side_muted), ..button }
-        v.button_box("today", "Today", .Hug, .Fixed(26.0), v.style(today), .Today)
+        v.button_box("today", "Today", .Hug, h, v.style(today), .Today)
         icon_button(mut v, "next", "chevron-right", "Next", .Next, 22.0, p)
     }
 }
@@ -46,18 +62,18 @@ priv fn header(c: Calendar, width: f32, p: look.Palette, mut v: ui.View<Msg>) {
 priv fn day_cell(c: Calendar, date: std.time.Date, col: u64, grid: ui.Id, p: look.Palette, mut v: ui.View<Msg>) {
     let today = date == c.today
     let selected = c.selected == .Some(date)
-    let ink = if today { p.accent_hover } else if date.month == c.anchor.month { p.text } else { p.muted }
-    let fill = if today { ui.Color.over_srgb(p.bg, p.accent, 0.16) } else if col > 4 { p.hover } else { p.bg }
+    let ink = if today { p.text } else if date.month == c.anchor.month { p.text } else { p.muted }
+    let fill = if today { ui.Color.over_srgb(p.bg, p.accent, if p.dark { 0.42 } else { 0.34 }) } else if col > 4 { ui.Color.over_srgb(p.bg, p.text, 0.03) } else { p.bg }
     let st = v.style(ui.Style {
-        bg: .Some(fill), hover_bg: .Some(p.active), pressed_bg: .Some(p.active)
-        border: .Some(p.accent), border_w: if selected { 1.5 } else { 0.0 }, radius: look.RADIUS
+        bg: .Some(fill), hover_bg: .Some(if today { fill.mix_srgb(p.text, 0.12) } else { p.active }), pressed_bg: .Some(p.active)
+        border: .Some(if selected { p.accent } else { ui.Color.clear() }), pressed_border: .Some(p.accent), border_w: 1.5, radius: look.RADIUS
     })
-    let weight = if today || selected { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }
+    let weight = if today { ui.FACE_BOLD } else if selected { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }
     let number = v.style(text_style(ink, look.UI_PT - 1.0, weight, .Center))
     v.col_ix(col, ui.Box { h: .Fixed(DAY - 1.0), align: .Center, style: st }) { mut v =>
         v.text_box("number", "${date.day.to_u64()}", .Fill, .Fixed(22.0), number)
         if c.days.lookup(date) is .Some(much) && much > 0 {
-            let dot = v.style(ui.Style { bg: .Some(if today || selected { p.accent } else { p.side_muted }), radius: 2.0 })
+            let dot = v.style(ui.Style { bg: .Some(ink.mix_srgb(fill, 0.35)), radius: 2.0 })
             v.row("dots", ui.Box { w: .Hug, h: .Fixed(3.0), gap: 2.0 }) { mut v =>
                 for i in 0..much.to_u64() { v.col_ix(i, ui.Box { w: .Fixed(3.0), h: .Fixed(3.0), style: dot }) { _v => } }
             }
@@ -83,6 +99,8 @@ priv fn draw_calendar(c: Calendar, width: f32, p: look.Palette, mut v: ui.View<M
     v.col("calendar", ui.Box { h: .Fixed(calendar_height(c) - 1.0), pad }) { mut v =>
         header(c, width, p, mut v)
         let muted = v.style(text_style(p.muted, look.UI_PT - 3.0, ui.FACE_MEDIUM, .Center))
+        // Week numbers start where the month's name does.
+        let week = v.style(ui.Style { pad: ui.Insets { left: 9.0 }, ..text_style(p.muted, look.UI_PT - 3.0, ui.FACE_MEDIUM) })
         let days = ["M", "T", "W", "T", "F", "S", "S"]
         v.row("days", ui.Box { h: .Fixed(23.0), gap: 1.0 }) { mut v =>
             v.spacer("week", .Fixed(WEEK), .Fill)
@@ -97,7 +115,7 @@ priv fn draw_calendar(c: Calendar, width: f32, p: look.Palette, mut v: ui.View<M
         for i in 0..weeks(c) {
             let date = std.time.add_days(monday, i.to_i64() * 7)
             v.row_ix(i, ui.Box { h: .Fixed(DAY), gap: 1.0 }) { mut v =>
-                v.text_box("week", "${iso_week(date)}", .Fixed(WEEK), .Fixed(22.0), muted)
+                v.text_box("week", "${iso_week(date)}", .Fixed(WEEK), .Fixed(22.0), week)
                 for j in 0..7 { day_cell(c, std.time.add_days(date, j.to_i64()), j, grid, p, mut v) }
             }
         }

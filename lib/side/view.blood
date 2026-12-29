@@ -4,19 +4,17 @@ namespace side
 priv const TOP: f32 = 38.0
 /// Clear of the window buttons.
 pub const BUTTONS: f32 = 78.0
-priv const ROW: f32 = 30.0
 priv const HEADING: f32 = 38.0
 
 priv fn place(s: State, item: Place, i: u64, last: u64, p: look.Palette, mut v: ui.View<Msg>) {
     let active = s.active == item.id
     let list = v.scope_id()
-    let hovered = v.is_hovered(list.index(i))
-    let style = v.style(ui.Style {
+    let style = v.style(look.focus(p, ui.Style {
         bg: .Some(if active { p.active } else { p.bg }), hover_bg: .Some(if active { p.active } else { p.hover })
         pressed_bg: .Some(p.active), radius: look.RADIUS
-    })
-    v.row_ix(i, ui.Box { h: .Fixed(ROW), align: .Center, gap: 10.0, pad: ui.Insets.xy(9.0, 0.0), style }) { mut v =>
-        look.icon(mut v, "icon", item.icon, look.ICON_PT, if active { p.accent } else if hovered { p.text } else { p.side_muted })
+    }))
+    v.row_ix(i, ui.Box { h: .Fixed(look.ROW_HEIGHT), align: .Center, gap: 8.0, pad: ui.Insets.xy(9.0, 0.0), style }) { mut v =>
+        look.icon(mut v, "icon", item.icon, look.ICON_PT, if active { p.accent } else { p.side_muted })
         v.text("label", item.label, v.style(text_style(p.text, look.UI_PT, if active { ui.FACE_MEDIUM } else { ui.FACE_REGULAR })))
     }
     v.on_click(.Open(item.id.clone()))
@@ -46,9 +44,11 @@ priv fn places(s: State, p: look.Palette, mut v: ui.View<Msg>) {
 }
 
 priv fn handle(p: look.Palette, mut v: ui.View<Msg>) {
-    let line = v.style(ui.Style { bg: .Some(p.line) })
-    let st = v.style(ui.Style { hover_bg: .Some(p.active), pressed_bg: .Some(p.active) })
-    v.row("resize", ui.Box { w: .Fixed(6.0), h: .Fill, justify: .End, style: st }) { mut v =>
+    // The line gets a point thicker while the pointer can move it. The room to grab it is wider.
+    let line = v.style(ui.Style { bg: .Some(p.line), hover_bg: .Some(p.faint), inherit_hover: true })
+    let glow = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(p.faint), inherit_hover: true })
+    v.row("resize", ui.Box { w: .Fixed(6.0), h: .Fill, justify: .End }) { mut v =>
+        v.rect("glow", ui.Box { w: .Fixed(1.0), h: .Fill, style: glow })
         v.rect("line", ui.Box { w: .Fixed(1.0), h: .Fill, style: line })
     }
     v.on_drag { ev => .Some(.Drag(ev)) }
