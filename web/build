@@ -11,10 +11,11 @@ git archive HEAD workspace.blood app assets lib | tar -xf - -C "$next"
 cp web/*.blood "$next/app/"
 # Do not lower the AppKit entry point or its WKWebView into the Wasm module.
 rm "$next/app/pane.blood"
-sed -i '/^pub fn main()/,$d' "$next/app/main.blood"
+sed -i.bak '/^pub fn main()/,$d' "$next/app/main.blood"
 echo 'pub fn main() -> u8 { 0 }' >> "$next/app/main.blood"
-sed -i '/name: "mac"/d; /name: "objc"/d' "$next/app/package.blood"
-sed -i "s/^fn State.upload(/fn State.upload_desktop(/" "$next/app/pictures.blood"
+sed -i.bak '/name: "mac"/d; /name: "objc"/d' "$next/app/package.blood"
+sed -i.bak "s/^fn State.upload(/fn State.upload_desktop(/" "$next/app/pictures.blood"
+rm "$next"/app/*.bak
 # The sample uses fixed-width OutlineText and removes text drawn by DOM inputs.
 # Use the host text path and keep text fields in the same canvas as the editor.
 mkdir -p "$next/lib/surface"
