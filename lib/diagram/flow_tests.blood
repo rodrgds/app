@@ -12,6 +12,18 @@ test "chains and joins keep names, quoted punctuation and edge labels" {
     assert g.edges[2].a == 3 && g.edges[2].b == 4 && g.edges[3].b == 1
 }
 
+test "several style rules can tint different parts of the same nodes" {
+    provide { look.Metrics.Fixed } {
+        let d = read("graph TD; A:::warm --> B; class B warm; class A,B frame; style\tA,B color:#123; classDef warm fill:#abc; classDef frame stroke:#456", 340.0)
+        assert d.error.is_empty() && d.plates.len() == 2 && d.words.len() == 2
+        for p in d.plates {
+            assert match p.fill { .Tint(c) => c == 0xaabbcc, _ => false }
+            assert match p.edge { .Rim(c) => c == 0x445566, _ => false }
+        }
+        for w in d.words { assert match w.ink { .Type(c) => c == 0x112233, _ => false } }
+    }
+}
+
 test "labels reserve their own clear lanes through ranks and cycles" {
     provide { look.Metrics.Fixed } {
         for dir in ["TD", "LR", "BT", "RL", "TB"] {

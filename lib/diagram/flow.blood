@@ -276,8 +276,8 @@ priv fn rgb(name: str) -> Option<u32> {
     .Some(n)
 }
 
-priv fn style(s: str, base: Style) -> Style {
-    let st = base
+priv fn style(s: str) -> Style {
+    let st = Style {}
     for part in s.split(",") {
         let kv = std.text.split_once(part, ":") ?? continue
         let .Some(c) = rgb(kv.after.trim()) else { continue }
@@ -291,33 +291,43 @@ priv fn style(s: str, base: Style) -> Style {
     st
 }
 
+priv fn overlay(mut target: Style, rule: Style) {
+    if rule.fill is .Tint(c) { target.fill = .Tint(c) }
+    if rule.edge is .Rim(c) { target.edge = .Rim(c) }
+    if rule.text is .Type(c) { target.text = .Type(c) }
+}
+
 priv fn styles(mut g: Graph, rules: Vec<str>) {
     let defs: Map<str, Style> = Map.new()
     for s in rules {
-        let names = first(s)
-        let body = s[names.len()..].trim()
-        if names == "classDef" {
-            let key = first(body)
-            let st = style(body[key.len()..], Style {})
-            for name in key.split(",") { defs.insert(name.clone(), st) }
-        } else if names == "class" {
-            let ids = first(body)
-            let key = body[ids.len()..].trim()
-            for id in ids.split(",") {
-                let i = g.ids.get(id) ?? continue
-                g.nodes[i].class = key.clone()
-            }
+        if first(s) != "classDef" { continue }
+        let body = s[8..].trim()
+        let key = first(body)
+        let st = style(body[key.len()..])
+        for name in key.split(",") {
+            let item = defs.get(name) ?? Style {}
+            overlay(mut item, st)
+            defs.insert(name.clone(), item)
         }
     }
     let fallback = defs.get("default") ?? Style {}
-    for i in 1..g.nodes.len() { g.nodes[i].style = defs.get(g.nodes[i].class) ?? fallback }
-    for s in rules {
-        if s.starts_with("style ") {
-            let body = s[6..].trim()
+    for i in 1..g.nodes.len() {
+        let st = defs.get(g.nodes[i].class) ?? Style {}
+        g.nodes[i].style = fallback
+        overlay(mut g.nodes[i].style, st)
+    }
+    // A rule can address hundreds of nodes. Parse it once, then apply its
+    // properties without erasing other classes. Inline styles take priority.
+    for cmd in ["class", "style"] {
+        for s in rules {
+            if first(s) != cmd { continue }
+            let body = s[cmd.len()..].trim()
             let ids = first(body)
+            let value = body[ids.len()..].trim()
+            let st = if cmd == "class" { defs.get(value) ?? Style {} } else { style(value) }
             for id in ids.split(",") {
                 let i = g.ids.get(id) ?? continue
-                g.nodes[i].style = style(body[ids.len()..], g.nodes[i].style)
+                overlay(mut g.nodes[i].style, st)
             }
         }
     }

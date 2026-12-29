@@ -10,7 +10,7 @@ priv fn measure_nodes(mut g: Graph) needs { look.Metrics } fails { Bad } {
             g.nodes[i].title_size = measure(g.nodes[i].title, 13.0, ui.FACE_SEMIBOLD)
             continue
         }
-        if kind == .Record { measure_record(mut g.nodes[i], ); continue }
+        if kind == .Record { measure_record(mut g.nodes[i]); continue }
         let t = measure(g.nodes[i].title, 14.0)
         g.nodes[i].title_size = t
         let w = std.num.max(50.0, t.w + 30.0)
