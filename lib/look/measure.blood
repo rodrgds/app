@@ -27,6 +27,13 @@ pub layer Metrics.Fixed: Metrics {
     }
 }
 
+/// Width of a line of text.
+pub fn text_width(text: str, size: f32, face: u8) -> f32 needs { look.Metrics } {
+    let at: Vec<f32> = []
+    look.Metrics.offsets(text, size, face, [text.len()], mut at)
+    at.get(0) ?? 0.0
+}
+
 /// Break text into the rows it takes at `width`, at spaces where possible. When it needs more than
 /// `most` rows, the last one ends in an ellipsis.
 pub fn wrap(text: str, size: f32, face: u8, width: f32, most: u64) -> Vec<str> needs { look.Metrics } {

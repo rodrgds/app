@@ -10,35 +10,39 @@ fn write<M>(mut v: ui.View<M>, t: str, at: ui.Rect, color: ui.Color, size: f32, 
     let _ = v.paint_text(t, ui.PaintText { at, color, font: ui.Font.aligned(size, face, align) })
 }
 
-/// Where a year starts on screen.
-fn Days.year_at(s: Days, year: i32) -> f32 { (year - s.first).to_f32() * s.year_h() - s.off }
+const NUMBERS: [str; 31] = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16",
+    "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31"]
 
 fn Days.month(s: Days, year: i32, month: u64, p: look.Palette, mut v: ui.View<DayMsg>) {
     let (x, top) = s.month_at(year, month)
     let y = top - s.off
-    if y > s.height || y + s.month_h() < 0.0 { return }
+    let edge = s.cell - DAY_GAP
+    let count = weeks(year, month)
+    if y > s.height || y + MONTH_HEAD + s.cell * count.to_f32() < YEAR_HEAD { return }
     let now = s.today.year == year && s.today.month.to_u64() == month
-    write(mut v, std.time.month_long(std.time.Month(month.to_u8())), rect(x + 6.0, y, s.month_w(), 26.0), if now { p.accent } else { p.text }, 17.0, look.SERIF)
+    write(mut v, std.time.month_long(std.time.Month(month.to_u8())), rect(x, y, s.month_w(), 26.0), if now { p.accent } else { p.text }, 17.0, look.SERIF)
     let letters = ["M", "T", "W", "T", "F", "S", "S"]
-    for i in 0..7 { write(mut v, letters[i], rect(x + s.cell * i.to_f32(), y + 32.0, s.cell, 18.0), p.faint, 11.0, ui.FACE_MEDIUM, .Center) }
+    for i in 0..7 { write(mut v, letters[i], rect(x + s.cell * i.to_f32(), y + 32.0, edge, 18.0), p.muted, 11.0, ui.FACE_MEDIUM, .Center) }
     let first = std.time.Date { year, month: std.time.Month(month.to_u8()), day: 1 }
     let lead = monday_offset(first)
     for n in 0..std.time.days_in_month(year, std.time.Month(month.to_u8())).to_u64() {
         let d = std.time.Date { day: std.time.Day((n + 1).to_u8()), ..first }
         let i = lead + n
-        let at = rect(x + s.cell * (i % 7).to_f32() + 1.5, y + MONTH_HEAD + s.cell * (i / 7).to_f32() + 1.5, s.cell - 3.0, s.cell - 3.0)
+        let at = rect(x + s.cell * (i % 7).to_f32(), y + MONTH_HEAD + s.cell * (i / 7).to_f32(), edge, edge)
         if at.y > s.height || at.y + at.h < 0.0 { continue }
         let much = s.days.lookup(d) ?? 0
         let today = d == s.today
         let here = s.at == .Some(d)
-        if much > 0 || here || today {
+        let picked = s.cursor == .Some(d)
+        if much > 0 || here || today || picked {
             let strength: f32 = if much == 2 { 0.26 } else if much == 1 { 0.13 } else { 0.0 }
             let base = ui.Color.over_srgb(p.bg, p.accent, strength)
-            block(mut v, at, if here { ui.Color.over_srgb(base, p.text, 0.12) } else { base }, look.RADIUS, if today { .Some(p.accent) } else { .None })
+            let ring: Option<ui.Color> = if picked { .Some(p.text) } else if today { .Some(p.accent) } else { .None }
+            block(mut v, at, if here { ui.Color.over_srgb(base, p.text, 0.12) } else { base }, look.RADIUS, ring)
         }
-        let ink = if today { p.accent_hover } else if much > 0 { p.text } else if d > s.today { p.faint } else { p.muted }
+        let ink = if today { p.accent_hover } else if much > 0 { p.text } else if d > s.today { p.muted } else { p.side_muted }
         let up: f32 = if much > 0 { 3.0 } else { 0.0 }
-        write(mut v, "${n + 1}", rect(at.x, at.y + at.h / 2.0 - 9.0 - up, at.w, 18.0), ink, 13.0, if today || much > 0 { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }, .Center)
+        write(mut v, NUMBERS[n], rect(at.x, at.y + at.h / 2.0 - 9.0 - up, at.w, 18.0), ink, 13.0, if today { ui.FACE_BOLD } else if much > 0 { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }, .Center)
         // One dot for a day with something, two for a full one.
         let dy = at.y + at.h / 2.0 + 8.0
         let mid = at.x + at.w / 2.0
@@ -50,32 +54,48 @@ fn Days.month(s: Days, year: i32, month: u64, p: look.Palette, mut v: ui.View<Da
     }
 }
 
+/// The name of a year over its months. The one at the top also has the way around.
+fn Days.header(s: Days, year: i32, y: f32, p: look.Palette, mut v: ui.View<DayMsg>) {
+    let n = s.counts[(year - s.first).to_u64()]
+    let bar = v.style(ui.Style { bg: .Some(p.bg) })
+    v.stack("bar", ui.Box { h: .Fixed(YEAR_HEAD - 8.0), style: bar }) { mut v =>
+        if y < 0.0 { let _ = v.paint_rect(ui.PaintRect { at: rect(0.0, YEAR_HEAD - 9.0, s.width, 1.0), fill: p.line }) }
+        look.page_head(mut v, p, "$year", s.width, 0.0) { mut v =>
+            v.spacer("near", .Fixed(14.0), .Fixed(1.0))
+            let st = v.style(ui.Style { color: .Some(p.muted), font: ui.Font.sized(13.0, ui.FACE_REGULAR), text_trim: .Cap, pad: ui.Insets { top: 8.0 } })
+            if s.width > 420.0 { v.text("count", if n == 1 { "1 day written" } else { "$n days written" }, st) }
+            v.spacer("push", .Fill, .Fixed(1.0))
+            if y > 0.0 { return }
+            if year > s.first { look.icon_button(mut v, "before", p, "chevron-left", "Previous year", .Year(year - 1)) }
+            if year < s.last { look.icon_button(mut v, "after", p, "chevron-right", "Next year", .Year(year + 1)) }
+            else { v.spacer("none", .Fixed(28.0), .Fixed(1.0)) }
+            v.spacer("gap", .Fixed(8.0), .Fixed(1.0))
+            look.page_button(mut v, "today", p, "", "Today", .Today)
+        }
+    }
+}
+
 pub fn Days.draw<M: std.Clone + std.Storable>(s: Days, p: look.Palette, mut v: ui.View<M>, wrap: |move DayMsg| -> M) {
+    if s.tops.is_empty() { return }
     v.scope("days", |move m: DayMsg| -> M { wrap(move m) }) { mut v =>
         let clip = v.style(ui.Style { bg: .Some(p.bg), clip_children: true })
         v.stack("page", ui.Box { w: .Fill, h: .Fill, style: clip }) { mut v =>
+            for key in [ui.KeyIn.Up, .Down, .Left, .Right] { v.key(key, ui.Mods {}, .Key(key)) }
+            if s.cursor.is_some() { v.key(.Enter, ui.Mods {}, .Key(.Enter)); v.key(.Escape, ui.Mods {}, .Key(.Escape)) }
             for year in s.first..=s.last {
-                let y = s.year_at(year)
-                if y > s.height || y + s.year_h() < 0.0 { continue }
+                let (from, to) = s.year_at(year)
+                if from - s.off > s.height || to < s.off { continue }
                 for month in 1u64..=12 { s.month(year, month, p, mut v) }
             }
             for year in s.first..=s.last {
-                let y = s.year_at(year)
-                if y > s.height || y + s.year_h() < 0.0 { continue }
-                let n: u64 = 0
-                for d in s.days.keys_view() { if d.year == year && (s.days.lookup(d) ?? 0) > 0 { n += 1 } }
+                let (from, to) = s.year_at(year)
+                if from - s.off > s.height || to <= s.off { continue }
                 // Pinned to the top until the next year pushes it away.
-                let top = std.num.min(std.num.max(y, 0.0), y + s.year_h() - YEAR_HEAD)
-                v.col_ix(year.to_u64(), ui.Box { pad: ui.Insets { top } }) { mut v =>
-                    v.stack("bar", ui.Box { h: .Fixed(YEAR_HEAD - 10.0), style: v.style(ui.Style { bg: .Some(p.bg) }) }) { mut v =>
-                        write(mut v, "$year", rect(s.left + 6.0, 16.0, 120.0, 42.0), p.text, 32.0, look.SERIF)
-                        write(mut v, if n == 1 { "1 day written" } else { "$n days written" }, rect(s.left + 92.0, 31.0, 200.0, 18.0), p.muted, 13.0, ui.FACE_REGULAR)
-                    }
-                }
+                let top = std.num.min(std.num.max(from - s.off, 0.0), to - s.off - YEAR_HEAD)
+                let at = ui.ListAt { first: 0, end: 1, anchor: 0, top, sticky: .None, count: 1 }
+                v.list("y$year", ui.Box { h: .Fill }, at) { mut v => s.header(year, from - s.off, p, mut v) }
             }
-            v.row("head", ui.Box { h: .Fixed(YEAR_HEAD), justify: .End, align: .Center, pad: ui.Insets { right: s.left } }) { mut v =>
-                look.text_button(mut v, "today", p, "Today", .Plain, .Today)
-            }
+            look.scrollbar(mut v, p, s.off, s.height, s.total()) { to => .Scroll(to) }
         }
         v.describe_label("Daily notes")
         v.on_input { move ev =>
@@ -84,7 +104,6 @@ pub fn Days.draw<M: std.Clone + std.Storable>(s: Days, p: look.Palette, mut v: u
                 .Leave => .Send(.Leave)
                 .Down { button, .. } => if button is .Left { .Send(.Click(ev.x, ev.y)) } else { .Pass }
                 .Wheel { dy, .. } => .Send(.Wheel(-dy))
-                .Key { key, .. } if ev.mods == ui.Mods {} && key is .Left | .Right | .Up | .Down | .Enter => .Send(.Key(key))
                 _ => .Pass
             }
         }

@@ -18,7 +18,7 @@ test "every day can be found under the pointer, across years and after a resize"
             let i = monday_offset(first) + d.day.to_u64() - 1
             let px = x + s.cell * ((i % 7).to_f32() + 0.5)
             let py = y - s.off + MONTH_HEAD + s.cell * ((i / 7).to_f32() + 0.5)
-            assert py > YEAR_HEAD && py < 800.0
+            assert px > 0.0 && px < width && py > YEAR_HEAD && py < 800.0
             assert s.on(.Click(px, py)) == .Some(d)
         }
     }
