@@ -1,0 +1,190 @@
+namespace diagram
+
+struct Task {
+    name: str, section: str, start: i64, end: i64
+    marker: bool = false, ink: Ink, height: f32 = 0.0
+}
+
+struct Schedule {
+    tasks: Vec<Task> = []
+    ids: Map<str,u64> = Map.new()
+    weekends: bool = false
+    fmt: str = "%b %d"
+}
+
+priv fn day(t: str, no: u64) -> i64 fails { Bad } {
+    if t.len() != 10 { fail bad(no,"Use YYYY-MM-DD for a date") }
+    let date = std.time.parse_date(t) ?? fail bad(no,"Check this calendar date")
+    std.time.days_from_civil(date)
+}
+
+priv fn workday(n: i64) -> bool {
+    let weekday = std.time.weekday(std.time.civil_from_days(n))
+    weekday != .Sat && weekday != .Sun
+}
+
+priv fn Schedule.start(s: Schedule, t: str, no: u64) -> i64 fails { Bad } {
+    if t.is_empty() {
+        if s.tasks.is_empty() { fail bad(no,"Give the first task a start date") }
+        return s.tasks[s.tasks.len()-1].end
+    }
+    if !t.starts_with("after ") { return day(t,no)? }
+    let start: i64 = -100000000
+    for word in std.text.words_views(t[6..]) {
+        let i = s.ids.get_str(word) ?? fail bad(no,"The preceding task ID is unknown")
+        start = std.num.max(start,s.tasks[i].end)
+    }
+    if start == -100000000 { fail bad(no,"Name a preceding task") }
+    start
+}
+
+priv fn Schedule.finish(s: Schedule, start: i64, value: str, no: u64) -> i64 fails { Bad } {
+    if value.starts_with("until ") {
+        let id = s.ids.get(value[6..].trim()) ?? fail bad(no,"The end task ID is unknown")
+        return s.tasks[id].start
+    }
+    if !value.ends_with("d") && !value.ends_with("w") { return day(value,no)? }
+    let n = std.num.parse_u64(value[..value.len()-1]) ?? fail bad(no,"Use days or weeks for this duration")
+    if n > 3650 { fail bad(no,"This task is too long") }
+    let days = n.to_i64()*(if value.ends_with("w") { 7 } else { 1 })
+    if !s.weekends { return start+days }
+    let end = start+(days/5)*7
+    let remaining = days%5
+    while remaining > 0 {
+        if workday(end) { remaining -= 1 }
+        end += 1
+    }
+    end
+}
+
+priv fn Schedule.task(mut s: Schedule, row: Line, section: str, color: u64) fails { Bad } {
+    let no = row.no
+    let p = std.text.split_once(row.text,":") ?? fail bad(no,"Put task dates after a colon")
+    let name = label(p.before)
+    if name.is_empty() || name.len() > 256 { fail bad(no,"Give this task a short name") }
+    let fields = p.after.split(",")
+    let first: u64 = 0
+    let ink: Ink = .Series(color)
+    let marker = false
+    while first < fields.len() {
+        match fields[first].trim() {
+            "crit" => ink = .Series(5)
+            "active" => ink = .Series(1)
+            "done" => ink = .Border
+            "milestone" => marker = true
+            _ => break
+        }
+        first += 1
+    }
+    let n = fields.len()-first
+    if n == 0 || n > 3 { fail bad(no,"Check the task ID, start and duration") }
+    let end = fields[fields.len()-1].trim()
+    let id = if n == 3 { fields[first].trim() } else { "" }
+    let start = s.start(if n >= 2 { fields[fields.len()-2].trim() } else { "" },no)?
+    if s.weekends { while !workday(start) { start += 1 } }
+    let finish = s.finish(start,end,no)?
+    if finish < start { fail bad(no,"The task ends before it starts") }
+    if !id.is_empty() {
+        if s.ids.contains_str(id) { fail bad(no,"Use a different task ID") }
+        s.ids.insert(move id,s.tasks.len())
+    }
+    s.tasks.push(Task { name: move name, section: section.clone(), start, end: finish, marker: marker || finish == start, ink })
+}
+
+fn schedule(src: Source) -> Schedule fails { Bad } {
+    let s = Schedule {}
+    let section = ""
+    let color: u64 = 0
+    for i in 1..src.lines.len() {
+        let row: view Line = src.lines[i]
+        let cmd = first(row.text)
+        let val = row.text[cmd.len()..].trim()
+        match cmd {
+            "dateFormat" => if val != "YYYY-MM-DD" { fail bad(row.no,"Use YYYY-MM-DD for Gantt dates") }
+            "axisFormat" => {
+                if val.len() > 32 { fail bad(row.no,"Use a short date format") }
+                s.fmt = move val
+            }
+            "excludes" => {
+                if val != "weekends" { fail bad(row.no,"Only weekend exclusions are supported") }
+                s.weekends = true
+            }
+            "section" => {
+                if val.len() > 128 { fail bad(row.no,"Use a shorter section name") }
+                if !s.tasks.is_empty() { color += 1 }
+                section = move val
+            }
+            "todayMarker" | "tickInterval" => {}
+            _ => {
+                if s.tasks.len() >= 256 { fail bad(row.no,"Too many tasks") }
+                s.task(row,section,color)?
+            }
+        }
+    }
+    if s.tasks.is_empty() { fail bad(src.lines[0].no,"Add a task to the schedule") }
+    s
+}
+
+priv fn tick(n: i64, fmt: str) -> str {
+    let date = std.time.civil_from_days(n)
+    let time = std.time.TimeOfDay { hour: 0, minute: 0, second: 0, nano: 0 }
+    std.time.format_civil(std.time.DateTime { date, time },fmt)
+}
+
+fn gantt(src: Source, width: f32) -> Drawing needs { look.Metrics } fails { Bad } {
+    let s = schedule(src)?
+    let w = std.num.clamp(width-20.0,300.0,720.0)
+    let max_label = std.num.min(190.0,w*0.32)
+    let left: f32 = 62.0
+    let start = s.tasks[0].start
+    let end = s.tasks[0].end
+    let height: f32 = 29.0
+    for i in 0..s.tasks.len() {
+        let t = wrap_lines(s.tasks[i].name,max_label,13.0)
+        let size = measure(t,13.0)
+        s.tasks[i].name = move t
+        s.tasks[i].height = size.h+13.0
+        left = std.num.max(left,size.w+18.0)
+        start = std.num.min(start,s.tasks[i].start)
+        end = std.num.max(end,s.tasks[i].end)
+        if !s.tasks[i].section.is_empty() && (i == 0 || s.tasks[i].section != s.tasks[i-1].section) { height += 28.0 }
+        height += s.tasks[i].height
+    }
+    let span = std.num.max(1i64,end-start)
+    let tick_width = std.num.max(50.0,look.text_width(tick(start,s.fmt),11.5,ui.FACE_REGULAR)+14.0)
+    left = std.num.max(left,tick_width*0.5)
+    w = std.num.max(w,left+tick_width*2.6)
+    let extent = w-left-tick_width*0.5
+    let step = extent/span.to_f32()
+    let stride = std.num.max(1,std.f32.ceil(tick_width/step).to_u64())
+    let n = std.num.max(1,span.to_u64()/stride)
+    let d = Drawing { size: ui.Size { w, h: height } }
+    for i in 0..=n {
+        let offset = (span*i.to_i64()+n.to_i64()/2)/n.to_i64()
+        let x = left+offset.to_f32()*step
+        d.write(tick(start+offset,s.fmt),center(x,10.0,tick_width,20.0),.Quiet,11.5)
+        d.plate(ui.Rect.new(x,25.0,1.0,height-25.0),.Edge,.Clear,0.0,0.0,true)
+    }
+    let y: f32 = 29.0
+    for i in 0..s.tasks.len() {
+        let task: view Task = s.tasks[i]
+        if !task.section.is_empty() && (i == 0 || task.section != s.tasks[i-1].section) {
+            let b = ui.Rect.new(0.0,y,w,28.0)
+            d.plate(b,.Panel,.Clear,0.0,4.0)
+            d.write(task.section,b.inset_xy(7.0,0.0),.Text,13.0,ui.FACE_SEMIBOLD,.Left)
+            y += 28.0
+        }
+        let x = left+(task.start-start).to_f32()*step
+        let mid = y+task.height*0.5
+        let length = (task.end-task.start).to_f32()*step
+        d.write(task.name,ui.Rect.new(0.0,y,left-12.0,task.height),.Text,13.0,ui.FACE_REGULAR,.Right)
+        if task.marker {
+            let cx = x+length*0.5
+            d.polygon([pt(cx,mid-6.0),pt(cx+6.0,mid),pt(cx,mid+6.0),pt(cx-6.0,mid)],task.ink,task.ink)
+        } else {
+            d.plate(ui.Rect.new(x,mid-7.5,std.num.max(length,2.0),15.0),task.ink,.Clear,0.0,4.0)
+        }
+        y += task.height
+    }
+    d
+}

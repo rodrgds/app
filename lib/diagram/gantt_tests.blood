@@ -1,0 +1,23 @@
+namespace diagram
+
+test "a dependency waits for the last predecessor and skips excluded weekends" {
+    let s = schedule(source("gantt\nexcludes weekends\nPlan : a, 2025-01-03, 1d\nDraft : b, 2025-01-02, 1d\nReview : c, after a b, 2d\nLaunch : milestone, after c, 0d")?)?
+    assert s.tasks[2].start == std.time.days_from_civil(std.time.parse_date("2025-01-06")?)
+    assert s.tasks[3].marker && s.tasks[3].start == std.time.days_from_civil(std.time.parse_date("2025-01-08")?)
+    provide { look.Metrics.Fixed } {
+        assert !read("gantt\nBad : after missing, 1d",340.0).error.is_empty()
+        assert !read("gantt\nBad : 2025-02-29, 1d",340.0).error.is_empty()
+        let d = read("gantt\nsection Build\nWork : 2025-01-01, 2w\nWrap : 1d",340.0)
+        assert !d.wide && word_box(d,"Wrap").y > word_box(d,"Work").y
+    }
+}
+
+test "rounding the date axis to whole days leaves room for every tick" {
+    provide { look.Metrics.Fixed } {
+        let d = read("gantt\nPerformers : 2026-05-01, 18d",700.0)
+        assert d.error.is_empty()
+        for i in 1..d.words.len() {
+            if d.words[i].box.y == d.words[0].box.y { assert !intersects(d.words[i-1].box,d.words[i].box) }
+        }
+    }
+}
