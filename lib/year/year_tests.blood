@@ -90,3 +90,40 @@ test "leaving a new goal saves it once, while escape and blank fields cancel" {
     ])
     assert g.actions.len() == 2 && g.actions[1] is .Focus(_) && g.page.adding.is_empty()
 }
+
+priv fn with_goal() -> Goals {
+    let today = day(2026, 2, 1)
+    let g = Goals { page: quarters(today) }
+    g.page.set([tasks.Goal { quarter: "2026-Q2", text: "Read [[Livro]]", done: true, source_path: "quarters/2026-Q2.md", line: 12 }], today)
+    g
+}
+
+test "F2 renames the goal at the cursor and Delete targets the same source line" {
+    let g = with_goal()
+    play(mut g, [
+        .Key { key: .Right }, .Key { key: .F { n: 2 } }, .Commit { text: "Edited" },
+        .Key { key: .Enter }, .Key { key: .Delete }
+    ])
+    assert g.actions.len() == 3 && g.actions[0] is .Focus(_)
+    assert g.actions[1] is .Rename { goal, text: "Edited" } && goal.line == 12 && goal.text == "Read [[Livro]]"
+    assert g.actions[2] is .Delete(deleted) && deleted.line == 12
+}
+
+test "clicking a goal still ticks it and Escape cancels an inline rename" {
+    let g = with_goal()
+    play(mut g, [
+        .Down { x: 620.0, y: 200.0 }, .Up { x: 620.0, y: 200.0 },
+        .Key { key: .F { n: 2 } }, .Commit { text: "Discard" }, .Key { key: .Escape }
+    ])
+    assert g.actions.len() == 2 && g.actions[0] is .Toggle(_) && g.actions[1] is .Focus(_)
+}
+
+test "the context menu acts on the pointed goal without ticking it" {
+    let g = with_goal()
+    provide { look.Metrics.Fixed } { g.page.settle(1000.0, 800.0) }
+    g.page.on(.Menu(0, look.Spot { x: 25.0, y: 12.0 }), mut g.actions)
+    let at = g.page.menu ?? fail std.NotFound {}
+    play(mut g, [.Down { x: at.x + 45.0, y: at.y + 50.0 }, .Up { x: at.x + 45.0, y: at.y + 50.0 }])
+    assert g.actions.len() == 1 && g.actions[0] is .Delete(goal) && goal.line == 12
+    assert g.page.menu.is_none()
+}

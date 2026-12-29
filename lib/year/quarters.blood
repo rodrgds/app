@@ -35,6 +35,9 @@ pub struct Quarters {
     placed: bool = false
     /// The quarter a goal is being typed for.
     adding: str = ""
+    /// Keep the version the user started with, even across a reload.
+    renaming: Option<tasks.Goal> = .None
+    menu: Option<look.Spot> = .None
     field: ui.TextField = ui.TextField {}
     cursor: Option<Spot> = .None
 }
@@ -43,6 +46,8 @@ pub fn quarters(today: std.time.Date) -> Quarters { Quarters { today } }
 
 pub enum QuarterMsg {
     Toggle(u64)
+    Menu(u64, look.Spot)
+    CloseMenu
     Open(str)
     Add(str, ui.Id)
     Type(ui.FieldChange)
@@ -58,6 +63,8 @@ pub enum QuarterMsg {
 /// Create asks for a new line in the quarter's note.
 pub enum QuarterAction {
     Toggle(tasks.Goal)
+    Rename { goal: tasks.Goal, text: str }
+    Delete(tasks.Goal)
     Create { quarter: str, text: str }
     Open(str)
     Focus(ui.Id)
@@ -67,6 +74,7 @@ fn quarter_name(year: i32, n: u64) -> str { "$year-Q$n" }
 
 pub fn Quarters.set(mut s: Quarters, goals: Vec<tasks.Goal>, today: std.time.Date) {
     s.today = today
+    s.menu = .None
     s.goals.clear()
     for g in goals { if !g.text.trim().is_empty() { s.goals.push(g.clone()) } }
     s.dirty = true
@@ -148,6 +156,14 @@ fn Quarters.spot(s: Quarters) -> Option<Spot> {
     .Some(Spot { line: std.num.min(at.line, s.lines(at)), ..at })
 }
 
+fn Quarters.locate(s: Quarters, goal: u64) -> Option<Spot> {
+    for b in 0..s.bands.len() { for q in 0..s.bands[b].quads.len() {
+        let lines: view Vec<Line> = s.bands[b].quads[q].lines
+        if (lines.find_index { l => l.goal == goal }) is .Some(i) { return .Some(Spot { band: b, quad: q, line: i }) }
+    } }
+    .None
+}
+
 fn Quarters.step(s: Quarters, at: Spot, key: ui.KeyIn) -> Spot {
     match key {
         .Down | .Char { ch: 'j' } => {
@@ -186,6 +202,7 @@ fn Quarters.reveal(mut s: Quarters, at: Spot) {
 }
 
 fn Quarters.press(mut s: Quarters, page: ui.Id, key: ui.KeyIn, mut out: Vec<QuarterAction>) {
+    s.menu = .None
     let was = s.spot()
     if key is .Escape { s.cursor = .None; return }
     let .Some(at) = (if was is .Some { was } else { s.now() }) else { return }
@@ -196,7 +213,15 @@ fn Quarters.press(mut s: Quarters, page: ui.Id, key: ui.KeyIn, mut out: Vec<Quar
         s.adding = quad.name.clone()
         s.field = ui.TextField {}
         out.push(.Focus(page.child("bands").index(at.band).child(quad.name).child("foot").child("goal")))
-    } else if key is .Space | .Enter {
+    } else if key is .Enter | .F { n: 2 } | .Delete | .Backspace {
+        if was.is_none() || at.line >= quad.lines.len() { return }
+        let goal = s.goals[quad.lines[at.line].goal]
+        if key is .Delete | .Backspace { out.push(.Delete(goal.clone())); return }
+        s.renaming = .Some(goal.clone())
+        s.field.set(goal.text)
+        s.field.select_all()
+        out.push(.Focus(page.child("bands").index(at.band).child(quad.name).child("goals").index(at.line).child("goal")))
+    } else if key is .Space {
         out.push(.Toggle(s.goals[quad.lines[at.line].goal].clone()))
         return
     } else { s.cursor = .Some(s.step(at, key)) }
@@ -204,31 +229,61 @@ fn Quarters.press(mut s: Quarters, page: ui.Id, key: ui.KeyIn, mut out: Vec<Quar
 }
 
 fn Quarters.finish(mut s: Quarters, again: bool, mut out: Vec<QuarterAction>) {
-    if s.adding.is_empty() { return }
     let text = s.field.value.trim()
     s.field = ui.TextField {}
+    if std.mem.replace(mut s.renaming, .None) is .Some(goal) {
+        if !text.is_empty() && text != goal.text { out.push(.Rename { goal: goal.clone(), text }) }
+        return
+    }
+    if s.adding.is_empty() { return }
     if !text.is_empty() { out.push(.Create { quarter: s.adding.clone(), text: text.clone() }) }
     if !again || text.is_empty() { s.adding = "" }
 }
 
 pub fn Quarters.on(mut s: Quarters, move msg: QuarterMsg, mut out: Vec<QuarterAction>) {
     match move msg {
-        .Toggle(i) => if i < s.goals.len() { out.push(.Toggle(s.goals[i].clone())) }
+        .Toggle(i) => if i < s.goals.len() {
+            s.cursor = s.locate(i)
+            out.push(.Toggle(s.goals[i].clone()))
+        }
+        .Menu(i, offset) => if s.locate(i) is .Some(at) {
+            let b = s.bands[at.band]
+            let x = s.left + QUAD_PAD - 8.0 + at.quad.to_f32() * (s.room + GAP) * 0.5
+            let y = b.y - s.off + QUAD_HEAD
+            for k in 0..at.line { y += b.quads[at.quad].lines[k].h }
+            s.cursor = .Some(at)
+            s.menu = .Some(look.Spot { x: x + offset.x, y: y + offset.y })
+        }
+        .CloseMenu => s.menu = .None
         .Open(name) => out.push(.Open(move name))
         .Add(name, id) => { s.adding = move name; s.field = ui.TextField {}; out.push(.Focus(id)) }
         .Type(change) => { let _ = s.field.apply_change(change) }
         .Commit => s.finish(true, mut out)
         .Blur => s.finish(false, mut out)
-        .Dismiss => { s.adding = ""; s.field = ui.TextField {} }
+        .Dismiss => { s.renaming = .None; s.adding = ""; s.field = ui.TextField {} }
         .Wheel(dy) => { s.off -= dy; s.clamp() }
         .Scroll(to) => { s.off = to; s.clamp() }
         .Key(page, key) => s.press(page, key, mut out)
     }
 }
 
+fn Quarters.editor(s: Quarters, label: str, p: look.Palette, mut v: ui.View<QuarterMsg>) {
+    v.text_field("goal", label, s.field, ui.FieldSpec { h: .Fixed(30.0), style: v.style(look.input_style(p, s.field.value.is_empty())) }) { move change => QuarterMsg.Type(move change) }
+    v.on_input_masked(ui.InputMask.of(.Blur)) { move _ => .Send(.Blur) }
+    v.on_key(.Enter, ui.Mods {}, .Commit)
+    v.on_key(.Escape, ui.Mods {}, .Dismiss)
+}
+
 /// One goal. All of its row toggles it.
 fn Quarters.goal(s: Quarters, i: u64, l: Line, w: f32, picked: bool, p: look.Palette, mut v: ui.View<QuarterMsg>) {
-    let done = s.goals[l.goal].done
+    let goal: view tasks.Goal = s.goals[l.goal]
+    if s.renaming is .Some(g) && g.quarter == goal.quarter && g.line == goal.line {
+        v.row_ix(i, ui.Box { h: .Fixed(l.h), pad: ui.Insets { left: 8.0 + GOAL_X } }) { mut v =>
+            s.editor("Rename goal", p, mut v)
+        }
+        return
+    }
+    let done = goal.done
     let st = v.style(ui.Style {
         radius: look.RADIUS, bg: .Some(ui.Color.clear()), hover_bg: .Some(p.text.scale_alpha(0.06)), pressed_bg: .Some(p.text.scale_alpha(0.1))
         border_w: 1.5, border: .Some(if picked { p.accent } else { ui.Color.clear() }), pressed_border: .Some(p.accent)
@@ -242,6 +297,9 @@ fn Quarters.goal(s: Quarters, i: u64, l: Line, w: f32, picked: bool, p: look.Pal
         look.check_box(mut v, "done", p, done, false, if done { p.accent } else { p.muted })
     }
     v.on_click(.Toggle(l.goal))
+    v.on_input_masked(ui.InputMask.of(.Down)) { move ev =>
+        if ev.kind is .Down { button: .Right, .. } { .Send(.Menu(l.goal, look.Spot { x: ev.x, y: ev.y })) } else { .Pass }
+    }
     v.describe_label(l.rows.get(0) ?? "Goal")
     v.describe_switch(done)
 }
@@ -271,10 +329,7 @@ fn Quarters.quad(s: Quarters, q: Quad, w: f32, h: f32, now: bool, cursor: Option
         }
         v.row("foot", ui.Box { h: .Fixed(36.0), align: .Center, pad: ui.Insets.xy(QUAD_PAD - 8.0, 0.0) }) { mut v =>
             if s.adding == q.name {
-                v.text_field("goal", "New goal", s.field, ui.FieldSpec { h: .Fixed(30.0), style: v.style(look.input_style(p, s.field.value.is_empty())) }) { move change => QuarterMsg.Type(move change) }
-                v.on_input_masked(ui.InputMask.of(.Blur)) { move _ => .Send(.Blur) }
-                v.on_key(.Enter, ui.Mods {}, .Commit)
-                v.on_key(.Escape, ui.Mods {}, .Dismiss)
+                s.editor("New goal", p, mut v)
             } else {
                 let here = v.scope_id()
                 let quiet = v.style(ui.Style {
@@ -296,7 +351,7 @@ fn Quarters.keys(s: Quarters, page: ui.Id, mut v: ui.View<QuarterMsg>) {
     for key in [ui.KeyIn.Up, .Down, .Left, .Right, .Char { ch: 'j' }, .Char { ch: 'k' }, .Char { ch: 'a' }] { v.key(key, ui.Mods {}, .Key(page, key)) }
     // Without a cursor, these belong to whatever has the focus.
     if s.cursor.is_none() { return }
-    for key in [ui.KeyIn.Space, .Enter, .Escape] { v.key(key, ui.Mods {}, .Key(page, key)) }
+    for key in [ui.KeyIn.Space, .Enter, .Escape, .F { n: 2 }, .Delete, .Backspace] { v.key(key, ui.Mods {}, .Key(page, key)) }
 }
 
 pub fn Quarters.draw<M: std.Clone + std.Storable>(s: Quarters, p: look.Palette, mut v: ui.View<M>, wrap: |move QuarterMsg| -> M) {
@@ -306,7 +361,8 @@ pub fn Quarters.draw<M: std.Clone + std.Storable>(s: Quarters, p: look.Palette, 
             let from = s.bands.find_index { b => b.y + b.h > s.off } ?? return
             let now = quarter_name(s.today.year, (s.today.month.to_u64() + 2) / 3)
             let cursor = s.spot()
-            if s.adding.is_empty() { s.keys(v.scope_id(), mut v) }
+            let page = v.scope_id()
+            if s.adding.is_empty() && s.renaming.is_none() && s.menu.is_none() { s.keys(page, mut v) }
             let end = from
             while end < s.bands.len() && s.bands[end].y < s.off + s.height { end += 1 }
             // The first one can start above the edge.
@@ -327,6 +383,12 @@ pub fn Quarters.draw<M: std.Clone + std.Storable>(s: Quarters, p: look.Palette, 
             }
             look.page_head(mut v, p, "Quarters", s.width, s.off) { _v => }
             look.scrollbar(mut v, p, s.off, s.height, s.total()) { to => .Scroll(to) }
+            if s.menu is .Some(at) {
+                look.menu(mut v, "menu", p, at, 2, 0, .CloseMenu, .Some(ui.Size { w: s.width, h: s.height })) { mut v =>
+                    look.menu_row(mut v, "rename", p, "pencil", "Rename", "F2", .Key(page, .F { n: 2 }))
+                    look.menu_row(mut v, "delete", p, "trash-2", "Delete", "", .Key(page, .Delete), true)
+                }
+            }
         }
         v.on_input_masked(ui.InputMask.of(.Wheel)) { move ev =>
             match ev.kind { .Wheel { dy, .. } => .Send(.Wheel(-dy)), _ => .Pass }
