@@ -3,17 +3,22 @@ namespace edit
 
 pub fn State.at_top(s: edit.State) -> bool { s.top == 0 && s.off <= -(head_h(s)) + 0.5 }
 
-/// Turn the lines into `marker` items ("- " or "- [ ] "), or back into plain text when they all are.
+/// Turn the lines into `marker` items ("- ", "- [ ] " or "1. ", which counts up), or back into plain text when they all are.
 pub fn State.toggle_list(mut s: edit.State, marker: str) {
     let (a, b) = s.selection()
     let on = true
-    for i in a.line..=b.line { if item(s.doc.lines[i].text).1 != marker { on = false } }
+    let count: u64 = 0
+    for i in a.line..=b.line {
+        let now = item(s.doc.lines[i].text).1
+        if now != marker && !(marker == "1. " && now.ends_with(". ")) { on = false }
+    }
     let caret = s.caret
     let anchor = s.anchor
     for i in a.line..=b.line {
         let text = s.doc.lines[i].text.clone()
         let (from, now) = item(text)
-        let to = if on { "" } else { marker.clone() }
+        count += 1
+        let to = if on { "" } else if marker == "1. " { "$count. " } else { marker.clone() }
         if now == to { continue }
         let _ = s.doc.replace(edit.Pos { line: i, col: from }, edit.Pos { line: i, col: from + now.len() }, to, s.caret)
         if caret.line == i { caret.col = shifted(caret.col, from, now.len(), to.len()) }
@@ -33,5 +38,23 @@ fn item(text: str) -> (u64, str) {
     while from < text.len() && (text.byte(from) == ' ' || text.byte(from) == '\t') { from += 1 }
     let rest = text[from..]
     for m in ["- [ ] ", "- [x] ", "- [X] ", "- "] { if rest.starts_with(m) { return (from, m.clone()) } }
+    let digits: u64 = 0
+    while digits < rest.len() && std.text.is_ascii_digit(rest.byte(digits)) { digits += 1 }
+    if digits > 0 && rest[digits..].starts_with(". ") { return (from, rest[..digits + 2].clone()) }
     (from, "")
+}
+
+/// Plain text becomes a heading, a heading a smaller one, and the third size plain text again.
+pub fn State.next_heading(mut s: edit.State) {
+    let i = s.caret.line
+    let text = s.doc.lines[i].text.clone()
+    let was: u64 = 0
+    while was < text.len() && text.byte(was) == '#' { was += 1 }
+    if was > 0 { was = if was < text.len() && text.byte(was) == ' ' { was + 1 } else { 0 } }
+    let to = match was { 0 => "# ", 2 => "## ", 3 => "### ", _ => "" }
+    let caret = s.caret
+    let _ = s.doc.replace(edit.Pos { line: i, col: 0 }, edit.Pos { line: i, col: was }, to, s.caret)
+    caret.col = shifted(caret.col, 0, was, to.len())
+    s.caret = s.doc.clamp(caret)
+    s.anchor = s.caret
 }

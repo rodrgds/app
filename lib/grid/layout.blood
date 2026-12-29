@@ -145,6 +145,19 @@ pub fn State.settle(mut s: State, width: f32, height: f32) needs { look.Metrics 
     scroll(mut s, s.off)
 }
 
+/// The note on the card at a point of the page.
+pub fn State.note_at(s: State, x: f32, y: f32) -> Option<str> {
+    let left = look.page_left(s.width)
+    for list in s.columns {
+        if x >= left && x < left + s.column {
+            for i in list { if y + s.off >= s.cards[i].y && y + s.off < s.cards[i].y + s.cards[i].h { return .Some(s.cards[i].path.clone()) } }
+            return .None
+        }
+        left += s.column + s.gap
+    }
+    .None
+}
+
 fn State.first_near(s: State, list: Vec<u64>) -> u64 {
     list.view_of().partition_point { i => s.cards[i].y + s.cards[i].h < s.off - s.height * 0.5 }
 }

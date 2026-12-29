@@ -36,10 +36,11 @@ fn context_menu(s: State, m: Menu, p: look.Palette, mut v: ui.View<Msg>) {
             let .Some(e) = vault.lookup(s.index, path) else { return }
             let text = e.ext == "md" && s.grid.kind is .Notes
             let pinned = e.props.any { q => q.name == "pinned" && q.value is .Bool(true) }
-            look.menu(mut v, "menu", up, m.at, if text { 5 } else { 4 }, 1, .CloseMenu, .None) { mut v =>
+            look.menu(mut v, "menu", up, m.at, if text { 6 } else { 4 }, 1, .CloseMenu, .None) { mut v =>
                 look.menu_row(mut v, "open", up, "file-text", "Open", "", .OpenPath(path.clone()))
                 look.menu_row(mut v, "tab", up, "plus", "Open in new tab", "", .OpenTab(path.clone()))
                 if text { look.menu_row(mut v, "pin", up, "pin", if pinned { "Unpin" } else { "Pin" }, "", .Grid(.Pin(path.clone()))) }
+                if text { look.menu_row(mut v, "color", up, "palette", "Color", "", .Grid(.Colors(path.clone()))) }
                 look.menu_row(mut v, "rename", up, "pencil", "Rename", "", .RenameNote(path.clone()))
                 look.menu_rule(mut v, "rule", up)
                 look.menu_row(mut v, "trash", up, "trash-2", "Move to trash", "", .Trash(path.clone()), true)

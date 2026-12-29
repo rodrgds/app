@@ -79,6 +79,17 @@ priv fn names() -> Vec<str> {
         "copy"
         "terminal"
         "bell"
+        "menu"
+        "list"
+        "list-indent-increase"
+        "list-indent-decrease"
+        "bold"
+        "italic"
+        "undo-2"
+        "keyboard-off"
+        "square-pen"
+        "heading"
+        "list-ordered"
     ]
 }
 

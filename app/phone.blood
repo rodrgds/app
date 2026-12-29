@@ -26,6 +26,8 @@ fn tools() -> Vec<Offer> {
     [
         Offer { icon: "square-check", label: "Checkbox" }
         Offer { icon: "list", label: "Bullet" }
+        Offer { icon: "list-ordered", label: "Numbered list" }
+        Offer { icon: "heading", label: "Heading" }
         Offer { icon: "list-indent-increase", label: "Indent" }
         Offer { icon: "list-indent-decrease", label: "Outdent" }
         Offer { icon: "link", label: "Link to a note" }
@@ -275,20 +277,22 @@ fn State.use_tool(mut s: State, i: u64, mut cmds: ui.Cmds<Msg>) needs { std.sys.
     let .Some(n) = s.current() else { return }
     let rev = s.notes[n].e.doc.rev
     let key: Option<(ui.KeyIn, ui.Mods)> = match i {
-        2 => .Some((.Tab, ui.Mods {}))
-        3 => .Some((.Tab, ui.Mods { shift: true }))
-        5 => .Some((.Char { ch: 'b' }, ui.Mods { cmd: true }))
-        6 => .Some((.Char { ch: 'i' }, ui.Mods { cmd: true }))
-        8 => .Some((.Char { ch: 'z' }, ui.Mods { cmd: true }))
+        4 => .Some((.Tab, ui.Mods {}))
+        5 => .Some((.Tab, ui.Mods { shift: true }))
+        7 => .Some((.Char { ch: 'b' }, ui.Mods { cmd: true }))
+        8 => .Some((.Char { ch: 'i' }, ui.Mods { cmd: true }))
+        10 => .Some((.Char { ch: 'z' }, ui.Mods { cmd: true }))
         _ => .None
     }
     if key is .Some(k) { handle(mut s, .Edit(.Key { key: k.0, mods: k.1 }), mut cmds); return }
     match i {
         0 => s.notes[n].e.toggle_list("- [ ] ")
         1 => s.notes[n].e.toggle_list("- ")
+        2 => s.notes[n].e.toggle_list("1. ")
+        3 => s.notes[n].e.next_heading()
         // Typing it opens the suggestions, as it does by hand.
-        4 => { handle(mut s, .Edit(.Text("[[")), mut cmds); return }
-        7 => { paste_picture(mut s, n, mut cmds); return }
+        6 => { handle(mut s, .Edit(.Text("[[")), mut cmds); return }
+        9 => { paste_picture(mut s, n, mut cmds); return }
         _ => { s.notes[n].e.focused = false; cmds.focus(ui.NO_KEY); return }
     }
     provide { look.Metrics.Host(s.host) } { s.notes[n].e.reveal() }

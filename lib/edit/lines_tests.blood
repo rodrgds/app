@@ -11,3 +11,15 @@ test "a list button turns a line into an item and back, and swaps one kind for t
         assert s.doc.text() == "one\n"
     }
 }
+
+test "a numbered list counts up, and headings go round their sizes" {
+    let s = edit.State.open("one\ntwo", "")
+    s.anchor = edit.Pos { line: 0, col: 0 }
+    s.caret = edit.Pos { line: 1, col: 3 }
+    s.toggle_list("1. ")
+    assert s.doc.text() == "1. one\n2. two" && s.caret.col == 6
+    s.toggle_list("1. ")
+    assert s.doc.text() == "one\ntwo"
+    for want in ["# two", "## two", "### two", "two"] { s.next_heading(); assert s.doc.text() == "one\n$want" }
+    assert s.caret.col == 3
+}

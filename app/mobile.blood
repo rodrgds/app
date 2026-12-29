@@ -250,7 +250,7 @@ fn State.soon(mut s: State, move msg: Msg) {
 
 /// The round button is there: nothing is open, nobody types.
 fn State.fab_shown(s: State) -> bool {
-    if !s.phone() || s.mobile.keyboard > 0.0 || !(s.cover() is .None) || s.viewer is .Some { return false }
+    if !s.phone() || s.mobile.keyboard > 0.0 || !(s.cover() is .None) || s.viewer is .Some || s.menu is .Some { return false }
     if s.place() == "quarters" { return !s.quarters.menu_open() }
     if s.current() is .Some(i) && s.notes[i].board is .Some(b) { return !b.menu_open() }
     true
@@ -297,7 +297,7 @@ pub fn touch(mut s: State, id: u32, kind: u32, x: f32, y: f32, time_ms: f64) -> 
     if kind == 5 {
         let top = s.bar() + (if s.notice.is_empty() { 0.0 } else { 40.0 })
         if s.hand.hold is .Undecided && s.hand.drawer.x == 0.0 && s.cover() is .None && s.menu.is_none() &&
-            s.place() == "quarters" && s.quarters.hold(x, y - top) { s.hand.hold = .Spent }
+            s.held_down(x, y - top) { s.hand.hold = .Spent }
         return s.holding()
     }
     // A finger that stopped before lifting throws nothing.
@@ -307,6 +307,19 @@ pub fn touch(mut s: State, id: u32, kind: u32, x: f32, y: f32, time_ms: f64) -> 
     s.hand.hold = .None
     s.hand.clock = time_ms
     took
+}
+
+/// What a finger that stays put opens, if anything.
+fn State.held_down(mut s: State, x: f32, y: f32) -> bool {
+    match s.place() {
+        "quarters" => s.quarters.hold(x, y)
+        "notes" | "people" => {
+            let .Some(path) = s.grid.note_at(x, y) else { return false }
+            s.menu = .Some(Menu { of: .Note(path), at: look.Spot { x, y } })
+            true
+        }
+        _ => false
+    }
 }
 
 fn State.holding(s: State) -> bool { !(s.hand.hold is .None | .Undecided | .Page) }
