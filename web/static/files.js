@@ -5,7 +5,9 @@ export const post = (route, body = "") => fetch("/api/" + route, {
   method: "POST", headers: {"X-Rgo":"1"}, body, signal: AbortSignal.timeout(30000)
 });
 const change = (op, path, text = "", version = "", to = "") => ({op, path, version, text, to});
+const uploads = new Map();
 export const picture = async path => {
+  if (uploads.has(path)) return new Blob([Uint8Array.from(atob(uploads.get(path)), c=>c.charCodeAt(0))]);
   const response = await post("file", JSON.stringify(change("picture", path)));
   if (!response.ok) throw Error("Picture unavailable");
   return response.blob();
@@ -38,6 +40,8 @@ function replay(rows, queue) {
       const old = map.get(op.path);
       if (op.to && old) map.set(op.to, {...old, path:op.to});
       map.delete(op.path);
+    } else if (op.op === "upload") {
+      map.set(op.path, local(op.path,"",op.version));
     } else map.set(op.path, local(op.path, op.text, op.version));
   }
   return map;
@@ -46,6 +50,7 @@ function replay(rows, queue) {
 export async function files() {
   const cache = await database();
   const queue = JSON.parse(localStorage.getItem(journal) || "[]");
+  for (const op of queue) if (op.op === "upload") uploads.set(op.path,op.text);
   let snapshot = await cache();
   if (!snapshot) { snapshot = await bundle(); await cache(snapshot); }
   let view = replay(snapshot.rows, queue);
@@ -121,6 +126,7 @@ export async function files() {
         await cache(next);
         snapshot = next;
         queue.shift();
+        if (op.op === "upload") uploads.delete(op.path);
         const following = queue.find(x => x.path === path);
         if (following && following.op !== "create") following.version = version;
         if (view.has(path)) view.get(path).version = version;
@@ -145,7 +151,7 @@ export async function files() {
     if (code === 3) {
       const to = data.slice(2);
       op = to.startsWith(".trash/") ? change("trash",path) : change("rename",path,"","",to);
-    } else if (code === 4) return false;
+    } else if (code === 4) op = change("upload",path,data);
     else op = change(code === 1 ? "write" : "create",path,data);
     op.version = previous?.version || "";
     const tail = queue.at(-1);
@@ -155,6 +161,9 @@ export async function files() {
     if (code === 3) {
       if (op.to && previous) view.set(op.to,{...previous,path:op.to});
       view.delete(path);
+    } else if (code === 4) {
+      uploads.set(path,data);
+      view.set(path,local(path,"",""));
     } else view.set(path,local(path,data,op.version));
     clearTimeout(pending); pending = setTimeout(flush, 200);
     return true;

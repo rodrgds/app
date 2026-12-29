@@ -1,6 +1,8 @@
 namespace app
 
 shareable extern service PageHost {
+    fn choose(key: [u8], site: bool, paste: bool) = "rgo_choose"
+    fn inset(n: u32) -> f32 = "rgo_inset"
     fn draft(body: [u8]) = "rgo_draft"
     fn preview(active: bool, x: f32, y: f32, w: f32, h: f32) = "rgo_preview"
     fn wall() -> i64 = "rgo_wall"
@@ -82,8 +84,19 @@ layer Outbox: std.sys.Fs needs { std.sys.Fs, PageHost } {
     }
     fn copy_file_with(from: str, to: str, opts: std.sys.CopyOptions) -> u64 fails { std.sys.IoError } {
         let size = std.sys.Fs.copy_file_with(from, to, opts)?
-        if !PageHost.queue(4, to, std.sys.Fs.read(to)?) { std.sys.Fs.remove(to)?; fail std.sys.io(.Denied, to) }
+        if !PageHost.queue(4, to, std.enc.base64_str(std.sys.Fs.read(to)?.view_of(), .Standard)) { std.sys.Fs.remove(to)?; fail std.sys.io(.Denied, to) }
         size
     }
     ..
+}
+
+layer WebChooser: Chooser needs { PageHost } {
+    fn picture() -> Option<str> { incoming() }
+    fn pasted() -> Option<str> { incoming() }
+}
+
+fn incoming() -> Option<str> needs { PageHost } {
+    let name = value(6)
+    if name.is_empty() || !vault.visible(name) || name.contains("/") { return .None }
+    .Some("incoming/$name")
 }

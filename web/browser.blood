@@ -17,6 +17,7 @@ pub fn open_surface(width: f32, height: f32, reduced: bool) -> u64 {
             e.size = PageHost.info(e.path, 1).to_u64()
         }
         vault.parse_all(mut model.index) catch { _ => return 0 }
+        model.reduced = reduced
         model.host = 1
         model.w = width
         model.h = height
@@ -24,6 +25,7 @@ pub fn open_surface(width: f32, height: f32, reduced: bool) -> u64 {
         model.focused = true
         model.dark = value(3) != "light"
         model.side.collapsed = width < 680.0
+        insets(mut model)
         let page = value(2)
         model.show(page_for(if page == "" { TASKS } else { page.clone() }), false)
         let volume = std.sys.MemoryVolume.new()
@@ -50,6 +52,10 @@ pub fn close_surface(handle: u64) -> bool {
 
 fn update_browser(mut m: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg>
     needs { ui.WindowHost, std.sys.Fs, std.sys.Clock, std.sys.Process, PageHost, Chooser } {
+    if incoming() is .None {
+        if msg is .Form(.Image(key, source)) && source is .Paste | .Pick { PageHost.choose(key, false, source is .Paste); return move cmds }
+        if msg is .Site(.Edit(.Form(.Image(key, source)))) && source is .Paste | .Pick { PageHost.choose(key, true, source is .Paste); return move cmds }
+    }
     if msg is .Keep(mine) && m.current() is .Some(i) {
         let _ = PageHost.queue(if mine { 5 } else { 6 }, m.notes[i].path, "")
     }
@@ -66,9 +72,11 @@ fn update_browser(mut m: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cm
 fn redraw(mut s: Browser, kind: u32, a: i32, b: i32)
     needs { ui.WindowHost, std.sys.Fs, std.sys.Clock, PageHost } {
     if kind == ui.engine.EV_RESIZE {
+        let narrow = s.model.w < 680.0
         s.model.w = a.to_f32() / 16.0
         s.model.h = b.to_f32() / 16.0
-        s.model.side.collapsed = s.model.w < 680.0
+        if narrow != (s.model.w < 680.0) { s.model.side.collapsed = s.model.w < 680.0 }
+        insets(mut s.model)
         s.model.fit()
     }
     if kind == 101 {
@@ -93,14 +101,27 @@ fn redraw(mut s: Browser, kind: u32, a: i32, b: i32)
 pub fn step_surface(handle: u64, now_ns: u64, kind: u32, mods: u32, a: i32, b: i32, mut header: [u32]) -> u32 {
     let .Some(s) = std.hot.try_box_take<Browser>(handle) else { return 0u32 }
     defer { std.hot.box_put<Browser>(handle, move s) }
-    provide { PageHost, ui.WindowHost, std.sys.MemFs, WebClock, std.sys.Process.Test, WebLinks, Chooser.Nothing } {
+    provide { PageHost, ui.WindowHost, std.sys.MemFs, WebClock, std.sys.Process.Test, WebLinks, WebChooser } {
         std.sys.VolumeSwap.swap(mut s.volume)
         redraw(mut s, kind, a, b)
+        let picked: Option<str> = if kind == 106 { incoming() } else { .None }
+        if picked is .Some(path) {
+            let _ = try std.sys.Fs.make_dir_all("incoming")
+            let _ = try std.sys.Fs.write(path, field(5))
+        }
         let result = provide { Outbox } {
             if s.model.refocus {
                 ui.dispatch_with(mut s.surface.win, mut s.model, .Settle, draw, { mut m, move msg, move cmds => update_browser(mut m, move msg, move cmds) })
             }
             let rev = s.model.edits
+            if picked is .Some {
+                let action: Msg = match a {
+                    1 => .Form(.Image(value(7), .Pick))
+                    2 => .Site(.Edit(.Form(.Image(value(7), .Pick))))
+                    _ => .Edit(.Key { key: .Char { ch: 'v' }, mods: ui.Mods { cmd: true } })
+                }
+                ui.dispatch_with(mut s.surface.win, mut s.model, move action, draw, { mut m, move msg, move cmds => update_browser(mut m, move msg, move cmds) })
+            }
             if kind == 107 && s.model.next_draft() is .Some(body) { PageHost.draft(body) }
             if kind == 108 {
                 s.model.previewed(match a { 200 => .Ready, 422 => .Problems, 0 => .Offline, _ => .Refused(a.to_u64()) }, value(8))
@@ -112,6 +133,9 @@ pub fn step_surface(handle: u64, now_ns: u64, kind: u32, mods: u32, a: i32, b: i
             if kind == 104 {
                 s.surface.win.input_with(mut s.model, .Commit { text: value(4) }, draw, { mut m, move msg, move cmds => update_browser(mut m, move msg, move cmds) })
             }
+            let moving = animate(mut s.model, now_ns.to_f64() / 1000000.0)
+            if moving { s.surface.win.invalidate() }
+            let collapsed = s.model.side.collapsed
             let h = s.surface.step_with(mut s.model, now_ns, if kind >= 100 { ui.engine.EV_TICK } else { kind }, mods, a, b, draw, { mut m, move msg, move cmds => update_browser(mut m, move msg, move cmds) })
             if rev != s.model.edits || kind == 100 { let _ = s.model.save_all() }
             let more = s.model.next_picture()
@@ -121,9 +145,10 @@ pub fn step_surface(handle: u64, now_ns: u64, kind: u32, mods: u32, a: i32, b: i
             if s.model.preview_box() is .Some(box) {
                 PageHost.preview(true, box.x, box.y, box.w, box.h)
             } else { PageHost.preview(s.model.preview is .Some, 0.0, 0.0, 0.0, 0.0) }
-            PageHost.status(path, s.model.dark, typing, more || s.model.find.pending, s.model.notes.any { n => n.conflict })
+            PageHost.status(path, s.model.dark, typing, more || moving || collapsed != s.model.side.collapsed || s.model.find.pending, s.model.notes.any { n => n.conflict })
             webui.write_header(h, mut header)
         }
+        if picked is .Some(path) { let _ = try std.sys.Fs.remove(path) }
         std.sys.VolumeSwap.swap(mut s.volume)
         result
     }
@@ -133,7 +158,7 @@ pub fn step_surface(handle: u64, now_ns: u64, kind: u32, mods: u32, a: i32, b: i
 pub fn edit_surface(handle: u64, id: u64, time_ns: u64, basis: u64, command: u32, anchor: u32, caret: u32, data: [u8]) -> bool {
     let .Some(s) = std.hot.try_box_take<Browser>(handle) else { return false }
     defer { std.hot.box_put<Browser>(handle, move s) }
-    provide { PageHost, ui.WindowHost, std.sys.MemFs, WebClock, std.sys.Process.Test, WebLinks, Chooser.Nothing, Outbox } {
+    provide { PageHost, ui.WindowHost, std.sys.MemFs, WebClock, std.sys.Process.Test, WebLinks, WebChooser, Outbox } {
         std.sys.VolumeSwap.swap(mut s.volume)
         let ok = s.surface.edit_with(mut s.model, id, time_ns, basis, command, anchor, caret, data, draw, { mut m, move msg, move cmds => update_browser(mut m, move msg, move cmds) })
         std.sys.VolumeSwap.swap(mut s.volume)

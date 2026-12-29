@@ -23,6 +23,7 @@ for name in ["abi.js", "trap.js"]:
 window = replace((js / "window.js").read_text(), 'width, height, reduced) {', 'width, height, reduced, host) {')
 window = replace(window, 'WebAssembly.instantiate(bytes, {})', 'WebAssembly.instantiate(bytes, { env: host.env })')
 window = replace(window, "if (WebAssembly.Module.imports(module).length) throw Error('Unexpected imports')", 'host.memory = e.memory')
+window = replace(window, '  if (!handle) throw', '  host.exports = e; host.handle = handle\n  if (!handle) throw')
 (out / "window.js").write_text(window)
 
 render = (js / "render.js").read_text()

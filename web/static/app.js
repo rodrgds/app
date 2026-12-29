@@ -11,13 +11,45 @@ const host = {clipboard:"", typing:false}, textures = new Map();
 const bytes = (p,n) => new Uint8Array(host.memory.buffer,p,n);
 const read = (p,n) => decoder.decode(bytes(p,n));
 function write(p,n,text) {
-  const data = encoder.encode(text);
+  const data = text instanceof Uint8Array ? text : encoder.encode(text);
   if (n && data.length <= n) bytes(p,n).set(data);
   return data.length;
 }
 const current = () => decodeURIComponent(location.hash.slice(1)) || "tasks";
 const color = () => localStorage.getItem("theme") || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
 
+async function importPhoto(file,key="",target=0,sourcePage=page) {
+  if (!file || page !== sourcePage) return;
+  const ext = {"image/png":"png","image/jpeg":"jpg","image/webp":"webp"}[file.type];
+  if (!ext || file.size > 2*1024*1024) {
+    document.querySelector("output").textContent="Choose a PNG, JPEG or WebP up to 2 MB.";
+    return;
+  }
+  const data=new Uint8Array(await file.arrayBuffer());
+  if (page !== sourcePage) return;
+  const stem=(file.name || "Picture").replace(/\.[^.]*$/,"").replace(/[^\p{L}\p{N} _-]/gu,"").slice(0,100);
+  host.clipboard="";
+  host.picked=[data,(stem || "Picture")+"."+ext,key];
+  try { send(106,0,target); } finally { host.picked=null; }
+}
+async function choose(p,n,site,paste) {
+  const key=read(p,n), target=site?2:1, sourcePage=page;
+  if (!paste) {
+    const picker=document.createElement("input");
+    picker.type="file";
+    picker.accept="image/png,image/jpeg,image/webp";
+    picker.onchange=()=>importPhoto(picker.files[0],key,target,sourcePage);
+    picker.click();
+    return;
+  }
+  try {
+    for (const item of await navigator.clipboard.read()) {
+      const type=item.types.find(t=>t.startsWith("image/"));
+      if (type) return importPhoto(await item.getType(type),key,target,sourcePage);
+    }
+  } catch { /* Clipboard permissions vary by browser. */ }
+  document.querySelector("output").textContent="Can’t read a picture. Choose a file instead.";
+}
 function measure(_,p,n,size,face,positions,count,out) {
   metrics.font = (FACES[face] ?? FACES[0]).replace("{s}",size);
   const x = new Float32Array(host.memory.buffer,out,count);
@@ -88,8 +120,9 @@ function paint() {
 function resize() {
   const main = canvas.parentElement, vv = visualViewport;
   const css = getComputedStyle(main);
-  const top = parseFloat(css.top), bottom = parseFloat(css.bottom);
-  width = main.clientWidth; height = Math.round(Math.min(innerHeight,vv?.height ?? innerHeight)-top-bottom);
+  const safe=["paddingTop","paddingRight","paddingBottom","paddingLeft"].map(key=>parseFloat(css[key]));
+  host.insets=[...safe,Math.max(0,innerHeight-(vv?.height??innerHeight)),navigator.maxTouchPoints?1:0];
+  width = main.clientWidth; height = innerHeight;
   height = Math.max(1,height);
   scale = Math.min(devicePixelRatio,2);
   canvas.style.height = height + "px";
@@ -179,12 +212,14 @@ async function main() {
   draw = painter[1];
   host.env = {
     ...preview(vault),
+    rgo_choose:choose,
+    rgo_inset:n=>host.insets[n],
     rgo_wall:()=>BigInt(Date.now())*1000000n,
     rgo_offset:ns=>BigInt(-new Date(Number(ns/1000000n)).getTimezoneOffset()*60),
     rgo_now:()=>BigInt(Math.floor(performance.now()*1e6)),
     rgo_next:vault.next,
     rgo_info:(p,n,k)=>vault.info(read(p,n),k),
-    rgo_field:(k,p,n)=>write(p,n,k===8 ? host.at : k===9 ? location.search : k===4 ? host.text : k===2 ? current() : k===3 ? color() : vault.field(k)),
+    rgo_field:(k,p,n)=>write(p,n,k>=5 && k<=7 ? host.picked?.[k-5] || "" : k===8 ? host.at : k===9 ? location.search : k===4 ? host.text : k===2 ? current() : k===3 ? color() : vault.field(k)),
     rgo_queue:(op,p,n,q,m)=>vault.enqueue(op,read(p,n),read(q,m)),
     rgo_link:(p,n)=>{ const url=read(p,n); if(!/^(https?:\/\/|mailto:)/.test(url)) return false; window.open(url,"_blank","noopener,noreferrer"); return true; },
     rgo_status:status,
@@ -203,13 +238,14 @@ async function main() {
       return 4n;
     }, blood_ui_set_ime_cursor:()=>0n, blood_ui_set_overlay_hits:()=>0n
   };
+  host.importPhoto=importPhoto;
   resize();
   ui = await openWindow(wasm,width,height,matchMedia("(prefers-reduced-motion: reduce)").matches,host);
   const navigate = () => send(location.search && !location.hash ? 109 : 102);
   if (location.search && !location.hash) navigate();
   else send();
   vault.start(send);
-  input(canvas,send,host,()=>frame,ui);
+  input(canvas,send,host,()=>frame);
   addEventListener("resize",resize);
   visualViewport?.addEventListener("resize",resize);
   addEventListener("popstate",navigate);
