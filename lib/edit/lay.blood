@@ -15,6 +15,7 @@ struct Laid {
     cells: Vec<edit.Cell> = []
     segs: Vec<edit.Seg> = []
     targets: Vec<str> = []
+    /// Callout or fence label, or the filename to show if an image cannot load.
     kind: str = ""
     block: mark.Block = .Blank
     depth: u8 = 0
@@ -426,6 +427,7 @@ fn State.lay_line(mut s: edit.State, i: u64, key: u32, active: bool, edges: Vec<
                     o.picture_w = size.w
                     o.h = size.h + 16.0
                 } else {
+                    o.h = 50.0
                     s.want(o.targets[0])
                 }
             }
@@ -434,6 +436,14 @@ fn State.lay_line(mut s: edit.State, i: u64, key: u32, active: bool, edges: Vec<
             .FrontmatterRule => o.h = if i == 0 { 2.0 } else { 22.0 }
             _ => {}
         }
+    }
+    // Failure is reported asynchronously. Prepare the small filename now
+    // so the next frame can show it without parsing or measuring in draw.
+    if (o.tile is .Some || (o.block is .Embed && !active && !o.note)) && !o.targets.is_empty() && is_image(o.targets[0]) && s.image(o.targets[0]) is .None {
+        let name = std.path.file_name(o.targets[0]) ?? o.targets[0].clone()
+        let w = if o.tile is .Some(r) { r.w } else { s.width }
+        let label = look.wrap(name, look.UI_PT, ui.FACE_REGULAR, std.num.max(8.0, w - 24.0), 1)
+        if !label.is_empty() { o.kind = label[0].clone() }
     }
     if i < s.body { o.h = 0.0 }
     s.doc.lines[i].laid = move o

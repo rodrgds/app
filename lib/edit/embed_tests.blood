@@ -37,3 +37,17 @@ test "a note embed is readable and opens from anywhere in its row" {
         assert displayed(s.doc.lines[1]) == "![[Folder/Note|Alias]]"
     }
 }
+
+test "missing pictures retain their filename, caption and space after decoding fails" {
+    provide { look.Metrics.Fixed } {
+        let s = edit.State.open("![[lit/missing.jpg|200]]\n![[lit/missing.jpg|large]] afternoon", "")
+        s.settle(360.0, 620.0)
+        s.give_up("lit/missing.jpg")
+        assert s.doc.lines[0].laid.h >= 40.0
+        assert s.doc.lines[0].laid.kind == "missing.jpg"
+        assert s.doc.lines[1].laid.kind == "missing.jpg" && displayed(s.doc.lines[1]).trim() == "afternoon"
+        s.relayout()
+        s.settle(360.0, 620.0)
+        assert s.doc.lines[0].laid.kind == "missing.jpg"
+    }
+}

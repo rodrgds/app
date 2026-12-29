@@ -55,6 +55,12 @@ fn State.paint_line<M>(s: edit.State, i: u64, x0: f32, below: f32, p: look.Palet
             fill(mut v, cx - 21.0, cy - 21.0, 42.0, 42.0, p.bg, 21.0)
         }
     }
+    if !o.kind.is_empty() && (o.block is .Embed || o.tile is .Some) && !o.targets.is_empty() && s.failed.contains(o.targets[0]) {
+        let w = if o.tile is .Some(r) { r.w } else { s.width }
+        let h = if o.tile is .Some(r) { r.h } else { o.h }
+        if o.tile is .None { fill(mut v, x, y0 + 4.0, w, h - 8.0, p.raised, 6.0) }
+        let _ = v.paint_text(o.kind, ui.PaintText { at: rect(x + 8.0, y0 + h / 2.0 - 10.0, std.num.max(1.0, w - 16.0), 20.0), color: p.muted, font: ui.Font { align: .Center, ..ui.Font.sized(look.UI_PT, ui.FACE_REGULAR) } })
+    }
     if s.figure_of(o.figure) is .Some(k) && !s.figures[k].error.is_empty() {
         write(mut v, s.figures[k].error, x0, y0 + o.figure_top + 2.0, s.width, FIGURE_NOTE, p.red, 13.0, ui.FACE_REGULAR)
     }
