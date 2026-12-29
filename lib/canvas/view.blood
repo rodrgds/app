@@ -1,0 +1,278 @@
+/// Paint only the viewport. The stack puts group backgrounds below the wires,
+/// cards above them and a small set of fixed-size controls above the board.
+namespace canvas
+
+fn color(name: str, p: look.Palette, fallback: ui.Color) -> ui.Color {
+    match name {
+        "1" => p.red
+        "2" => p.accent
+        "3" => p.yellow
+        "4" => p.green
+        "5" => p.cyan
+        "6" => p.purple
+        _ => {
+            if name.len() != 7 || name.byte(0) != '#' { return fallback }
+            let rgb: u32 = 0
+            for i in 1..7 {
+                let .Some(n) = std.enc.hex_nibble(name.byte(i)) else { return fallback }
+                rgb = rgb * 16 + n.to_u32()
+            }
+            ui.Color.from_rgb(rgb, 1.0)
+        }
+    }
+}
+
+fn rect<M>(mut v: ui.View<M>, b: ui.Rect, fill: ui.Color, radius: f32, border: f32, ink: ui.Color) {
+    let _ = v.paint_rect(ui.PaintRect { at: b, fill, radius, border_w: border, border_color: ink })
+}
+
+fn fill<M>(mut v: ui.View<M>, b: ui.Rect, ink: ui.Color, radius: f32) {
+    let _ = v.paint_rect(ui.PaintRect { at: b, fill: ink, radius })
+}
+
+fn write<M>(mut v: ui.View<M>, t: str, b: ui.Rect, ink: ui.Color, size: f32, face: u8) {
+    let _ = v.paint_text(t, ui.PaintText { at: b, color: ink, font: ui.Font.sized(size, face) })
+}
+
+fn State.grid<M>(s: State, p: look.Palette, mut v: ui.View<M>) {
+    let pitch = s.zoom * 20.0
+    while pitch < 20.0 { pitch *= 2.0 }
+    while pitch > 40.0 { pitch *= 0.5 }
+    let ink = ui.Color.over_srgb(p.bg, p.muted, 0.38)
+    let start = s.left - std.f32.floor(s.left / pitch) * pitch
+    let y = s.top - std.f32.floor(s.top / pitch) * pitch
+    while y < s.height {
+        let x = start
+        while x < s.width {
+            fill(mut v, ui.Rect.new(x - 0.85, y - 0.85, 1.7, 1.7), ink, 0.85)
+            x += pitch
+        }
+        y += pitch
+    }
+}
+
+fn arrow(mut c: ui.canvas.Ctx, pt: ui.canvas.Pt, side: u8, ink: ui.Color, size: f32) {
+    let d = direction(side)
+    let foot = pt.translate(size * d.x, size * d.y)
+    let x = d.y * size * 0.45
+    let y = -d.x * size * 0.45
+    c.tri_solid(pt, foot.translate(x, y), foot.translate(-x, -y), ink, 0)
+}
+
+fn wire(mut c: ui.canvas.Ctx, q: Curve, ink: ui.Color, weight: f32, first: bool, last: bool) {
+    let h = std.num.max(5.0, weight * 4.5)
+    let a = direction(q.start)
+    let d = direction(q.end)
+    let start = if first { q.a.translate(a.x * h * 0.75, a.y * h * 0.75) } else { q.a }
+    let end = if last { q.d.translate(d.x * h * 0.75, d.y * h * 0.75) } else { q.d }
+    c.cubic_bezier(start, q.b, q.c, end, ui.canvas.StrokeStyle { width: weight, ink, caps: ui.CAP_ROUND })
+    if first { arrow(mut c, q.a, q.start, ink, h) }
+    if last { arrow(mut c, q.d, q.end, ink, h) }
+}
+
+fn Curve.visible(q: Curve, w: f32, h: f32) -> bool {
+    !(q.a.x < 0.0 && q.b.x < 0.0 && q.c.x < 0.0 && q.d.x < 0.0)
+        && !(q.a.x > w && q.b.x > w && q.c.x > w && q.d.x > w)
+        && !(q.a.y < 0.0 && q.b.y < 0.0 && q.c.y < 0.0 && q.d.y < 0.0)
+        && !(q.a.y > h && q.b.y > h && q.c.y > h && q.d.y > h)
+}
+
+fn State.wires<M>(s: State, p: look.Palette, mut v: ui.View<M>) {
+    // At most sixteen quadratics per cubic, 256 strokes per painter.
+    let size = ui.Size { w: s.width, h: s.height }
+    let weight = std.num.clamp(2.4 * s.zoom, 1.2, 6.0)
+    let i: u64 = 0
+    while i < s.edges.len() {
+        let end = std.num.min(s.edges.len(), i + 16)
+        v.canvas_static("wires$i", size) { mut c =>
+            for k in i..end {
+                let e: view Edge = s.edges[k]
+                let .Some(q) = s.route(e) else { continue }
+                if !q.visible(s.width, s.height) { continue }
+                let ink = if e.selected { p.accent } else { color(e.color, p, p.muted) }
+                wire(mut c, q, ink, if e.selected { weight + 1.0 } else { weight }, e.from_end == "arrow", e.to_end == "arrow")
+            }
+        }
+        i = end
+    }
+    if s.drag is .Wire { i, side } {
+        let q = curve(port(s.screen(s.nodes[i].box), side), side, s.pointer, (side + 2) % 4, s.zoom)
+        v.canvas_static("drawing", size) { mut c => wire(mut c, q, p.accent, weight, false, true) }
+    }
+}
+
+fn State.labels<M>(s: State, p: look.Palette, mut v: ui.View<M>) {
+    if s.zoom < DETAIL { return }
+    for e in s.edges {
+        if e.label.is_empty() { continue }
+        let .Some(q) = s.route(e) else { continue }
+        let at = q.point(0.5)
+        let w = (e.label.char_count().to_f32() * 8.0 + 16.0) * s.zoom
+        let b = ui.Rect.new(at.x - w * 0.5, at.y - 13.0 * s.zoom, w, 26.0 * s.zoom)
+        if !intersects(b, ui.Rect.new(0.0, 0.0, s.width, s.height)) { continue }
+        fill(mut v, b, p.bg, 5.0)
+        write(mut v, e.label, b.inset_xy(6.0 * s.zoom, 0.0), color(e.color, p, p.text), look.UI_PT * s.zoom, 0)
+    }
+}
+
+fn State.frame<M>(s: State, n: Node, b: ui.Rect, p: look.Palette, mut v: ui.View<M>) {
+    let group = n.kind == "group"
+    let ink = color(n.color, p, p.faint)
+    let line = if n.selected { p.accent } else { ink }
+    let stroke = if n.selected { 2.5 } else { std.num.clamp(s.zoom * 1.6, 1.0, 3.0) }
+    let r = std.num.clamp(9.0 * s.zoom, 2.0, 22.0)
+    let base = if group { p.bg } else if s.zoom < DETAIL { p.active } else { p.raised }
+    let tint: f32 = if group { 0.09 } else if n.color.is_empty() { 0.0 } else if s.zoom < DETAIL { 0.50 } else { 0.14 }
+    let bg = ui.Color.over_srgb(base, ink, tint)
+    rect(mut v, b, bg, r, stroke, line)
+    if n.selected && !s.read_only && s.zoom >= DETAIL && s.editing.is_none() {
+        for k in 0..4 {
+            let at = port(b, k.to_u8())
+            rect(mut v, ui.Rect.new(at.x-5.0, at.y-5.0, 10.0, 10.0), p.bg, 5.0, 2.0, line)
+        }
+    }
+}
+
+fn State.content<M>(s: State, i: u64, b: ui.Rect, p: look.Palette, mut v: ui.View<M>) {
+    let n: view Node = s.nodes[i]
+    let raw = s.editing == .Some(i)
+    let z = s.zoom
+    if !raw && z < DETAIL { return }
+    if !raw && n.kind == "group" {
+        write(mut v, n.body, ui.Rect.new(b.x, b.y - 35.0*z, b.w, 32.0*z), color(n.color, p, p.text), 22.0*z, look.SERIF_BOLD)
+        return
+    }
+    if n.kind == "file" && s.image(n.body) is .Some(im) && im.w > 0.0 && im.h > 0.0 {
+        let k = std.num.min((b.w - 6.0) / im.w, (b.h - 6.0) / im.h)
+        if k <= 0.0 { return }
+        let pad = ui.Insets { left: b.x + (b.w - im.w * k) * 0.5, top: b.y + (b.h - im.h * k) * 0.5, right: 0.0, bottom: 0.0 }
+        v.col_ix(i, ui.Box { w: .Hug, h: .Hug, pad }) { mut v =>
+            v.image("picture", ui.Size { w: im.w * k, h: im.h * k }, im.id)
+        }
+        return
+    }
+    let y = b.y - (if raw { s.scroll*z } else { 0.0 })
+    if raw {
+        let a = std.num.min(s.caret, s.anchor)
+        let end = std.num.max(s.caret, s.anchor)
+        for k in 0..n.layout.cells.len() {
+            let c = n.layout.cells[k]
+            if c.at < a || c.at >= end { continue }
+            let top = y + c.y*z
+            if top < b.y || top + ROW*z > b.bottom() { continue }
+            let next = n.layout.cells[k+1]
+            let w = if next.y == c.y { next.x - c.x } else { 6.0 }
+            fill(mut v, ui.Rect.new(b.x+c.x*z, top, w*z, ROW*z), p.highlight, 0.0)
+        }
+    }
+    for run in n.layout.runs {
+        let x = b.x + run.box.x*z
+        let top = y + run.box.y*z
+        let w = run.box.w*z
+        let h = run.box.h*z
+        if top + h < 0.0 || top < b.y || x + w < 0.0 || x > s.width { continue }
+        if top + h > b.bottom() || top > s.height { break }
+        if run.task is .Some(done) {
+            let box = ui.Rect.new(x, top + (h-15.0*z)*0.5, 15.0*z, 15.0*z)
+            rect(mut v, box, if done { p.accent } else { p.bg }, 4.0*z, 1.5*z, if done { p.accent } else { p.muted })
+            if done { write(mut v, "✓", ui.Rect.new(x+1.5*z, top, 18.0*z, h), p.bg, 14.0*z, 0) }
+            continue
+        }
+        let link = (run.flags & (mark.URL | mark.LINK)) != 0
+        let ink = if run.muted { p.muted } else if link { p.accent } else { p.text }
+        if (run.flags & (mark.CODE | mark.HIGHLIGHT)) != 0 {
+            let bg = if (run.flags & mark.CODE) != 0 { p.active } else { p.highlight }
+            fill(mut v, ui.Rect.new(x-2.0*z, top+2.0*z, w+4.0*z, h-4.0*z), bg, 3.0*z)
+        }
+        let room = std.num.min(w + 8.0*z, b.right() - x - 3.0*z)
+        if room <= 0.0 { continue }
+        write(mut v, run.text, ui.Rect.new(x, top, room, h), ink, run.size*z, run.face)
+        if link && !run.muted { fill(mut v, ui.Rect.new(x, top+h*0.86, w, z), ink, 0.0) }
+        if (run.flags & mark.STRIKE) != 0 { fill(mut v, ui.Rect.new(x, top+h*0.52, w, z), p.muted, 0.0) }
+    }
+    if raw {
+        let c = n.layout.cell(s.caret)
+        fill(mut v, ui.Rect.new(b.x + c.x*z, y + c.y*z, 1.8, ROW*z), p.accent, 0.8)
+    }
+}
+
+fn State.toolbar<M>(s: State, p: look.Palette, mut v: ui.View<M>) {
+    if s.drag is .Box(_) {
+        rect(mut v, between(s.origin, s.pointer), p.accent.with_alpha(0.10), 2.0, 1.0, p.accent)
+    }
+    let panel = ui.Rect.new(s.width - 56.0, s.height - 156.0, 40.0, 140.0)
+    rect(mut v, panel, p.raised, 10.0, 1.0, p.active)
+    let x = panel.x + 20.0
+    for i in 0..4 {
+        let y = panel.y + 17.5 + 35.0*i.to_f32()
+        if i > 0 { fill(mut v, ui.Rect.new(x-12.0, y-18.0, 24.0, 1.0), p.active, 0.0) }
+        if i < 2 {
+            fill(mut v, ui.Rect.new(x-7.5, y-0.8, 15.0, 1.6), p.text, 0.8)
+            if i == 0 { fill(mut v, ui.Rect.new(x-0.8, y-7.5, 1.6, 15.0), p.text, 0.8) }
+        } else {
+            let ink = if i == 2 || s.selected() { p.text } else { p.faint }
+            for dx in [-1.0f32, 1.0] {
+                for dy in [-1.0f32, 1.0] {
+                    fill(mut v, ui.Rect.new(x + dx*5.0-2.8, y + dy*7.0-0.8, 5.6, 1.6), ink, 0.8)
+                    fill(mut v, ui.Rect.new(x + dx*7.0-0.8, y + dy*5.0-2.8, 1.6, 5.6), ink, 0.8)
+                }
+            }
+            if i == 3 { fill(mut v, ui.Rect.new(x-3.0, y-3.0, 6.0, 6.0), ink, 1.0) }
+        }
+    }
+    if s.read_only || s.editing.is_some() || !s.selected() { return }
+    let start = s.width*0.5 - 112.0
+    rect(mut v, ui.Rect.new(start, 16.0, 224.0, 40.0), p.raised, 10.0, 1.0, p.active)
+    for k in 0..7 {
+        let dot = ui.Rect.new(start + 7.0 + k.to_f32()*32.0, 27.0, 18.0, 18.0)
+        if k == 0 { rect(mut v, dot, p.bg, 9.0, 1.5, p.muted) }
+        else { fill(mut v, dot, color("$k", p, p.faint), 9.0) }
+    }
+}
+
+fn accepts(key: ui.KeyIn, mods: ui.Mods, editing: bool) -> bool {
+    match key {
+        .Char { ch } => (mods.cmd || mods.ctrl) && !mods.opt &&
+            (ch == '0' || ch == '1' || ch == '=' || ch == '+' || ch == '-' || ch == 'z' || ch == 'a' || ch == 'd' || ch == 'c' || ch == 'v' || ch == 'x')
+        .Escape | .Space | .Delete | .Backspace | .Enter => true
+        .Up | .Down | .Left | .Right => !(mods.cmd && mods.opt)
+        .Home | .End | .Tab => editing
+        _ => false
+    }
+}
+
+pub fn draw<M: std.Clone + std.Storable>(s: State, p: look.Palette, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let style = v.style(ui.Style { bg: .Some(p.bg), clip_children: true })
+    v.stack("canvas", ui.Box { h: .Fill, style }) { mut v =>
+        if !v.is_probe {
+            s.grid(p, mut v)
+            for i in s.visible {
+                let n: view Node = s.nodes[i]
+                if n.kind == "group" { s.frame(n, s.screen(n.box), p, mut v) }
+            }
+            s.wires(p, mut v)
+            v.stack("cards", ui.Box { h: .Fill }) { mut v =>
+                s.labels(p, mut v)
+                for i in s.visible {
+                    let n: view Node = s.nodes[i]
+                    let b = s.screen(n.box)
+                    if n.kind != "group" { s.frame(n, b, p, mut v) }
+                    s.content(i, b, p, mut v)
+                }
+            }
+            v.stack("controls", ui.Box { h: .Fill }) { mut v => s.toolbar(p, mut v) }
+        }
+    }
+    let id = v.last_id()
+    v.on_input { move event =>
+        let take = match event.kind {
+            .Move => !(s.drag is .Idle)
+            .Down { button, .. } => !(button is .Right)
+            .Up { .. } | .Wheel { .. } | .Blur | .Cancel | .KeyUp { key: .Space } => true
+            .Key { key, .. } => accepts(key, event.mods, s.editing.is_some())
+            .Text { .. } => !s.read_only
+            _ => false
+        }
+        if take { .Send(wrap(.Input { event: move event, id })) } else { .Pass }
+    }
+}
