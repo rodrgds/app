@@ -259,7 +259,8 @@ async function sync(br) {
         }
       };
       consume();
-      module.handed_over?.();
+      if (seed) module.handed_over();
+      else bridge.handed_over();
       bridge.start(consume);
       window.hide=value=>{
         Object.defineProperty(document,"hidden",{configurable:true,value});

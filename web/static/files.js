@@ -33,6 +33,15 @@ const photoCache="rgo-pictures-v1";
 const photoLimit=60*1024*1024;
 const photoIndex="/_pictures/index";
 let currentFiles;
+const mediaPath="site/assets/media.json";
+// Wasm owns the text after the initial transfer. Keep the one manifest
+// that media() reads and the separate, durable queue of unconfirmed edits.
+export function handed_over() {
+  if (!currentFiles) return;
+  for (const row of currentFiles.values()) if (row.path!==mediaPath) row.text="";
+}
+const metadata=row=>row.path===mediaPath || !row.text ? row : {...row,text:""};
+
 async function cachedPicture(key, blob) {
   if (!navigator.locks || !globalThis.caches) return;
   return navigator.locks.request(photoCache,async()=>{
@@ -243,7 +252,7 @@ export async function files() {
     for (const row of patch.rows) {
       const old=view.get(row.path);
       if (!old || old.version!==row.version || (!row.version && old.stamp!==row.stamp)) changes.push(row);
-      view.set(row.path,row);
+      view.set(row.path,metadata(row));
     }
     cursor=patch.cursor;
     if (changes.length) emit(101);
@@ -373,7 +382,7 @@ export async function files() {
       if (!conflict || name !== conflict.op.path) return true;
       if (code===5) { conflict.keeping=true; return true; }
       for (let i=queue.length-1;i>=0;i--) if (queue[i].path === name) queue.splice(i,1);
-      if (conflict.remote) view.set(name,conflict.remote);
+      if (conflict.remote) view.set(name,metadata(conflict.remote));
       else view.delete(name);
       conflict = null; persist(); setTimeout(flush); schedule(); return true;
     }
@@ -396,7 +405,7 @@ export async function files() {
       queue.unshift(op);
       if (!persist()) { queue.splice(0,queue.length,...saved); return false; }
       conflict=null;
-      view.set(path,local(path,data,op.version));
+      view.set(path,metadata(local(path,data,op.version)));
       setTimeout(flush);
       return true;
     }
@@ -416,7 +425,7 @@ export async function files() {
     } else if (code === 4) {
       uploads.set(path,data);
       view.set(path,local(path,"",""));
-    } else view.set(path,local(path,data,op.version));
+    } else view.set(path,metadata(local(path,data,op.version)));
     clearTimeout(pending); pending = setTimeout(flush, 200);
     return true;
   }
@@ -425,11 +434,11 @@ export async function files() {
     field: n => n===10 ? conflict?.op.path || "" : n ? active?.text : active?.path,
     info: (path, n) => BigInt(n === 2 ? Number(path === conflict?.op.path) : view.get(path)?.[n ? "size" : "time"] ?? 0),
     media(id) {
-      const media = JSON.parse(view.get("site/assets/media.json")?.text || "{}");
+      const media = JSON.parse(view.get(mediaPath)?.text || "{}");
       const item = media.files?.find(f => String(f.id) === id);
       if (item && /^[^.\\/][^\\/]*\.(png|jpe?g|gif|webp)$/i.test(item.file)) return picture("site/assets/" + item.file);
     },
-    enqueue,
+    enqueue, handed_over,
     start(send) {
       emit=send;
       addEventListener("online",resume);
