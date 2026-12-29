@@ -40,7 +40,7 @@ pub enum Block {
     Fence
     Code
     Frontmatter
-    /// `---` around frontmatter.
+    /// `---` around frontmatter, or `...` at its end.
     FrontmatterRule
     TableRow { header: bool }
     TableRule
@@ -169,7 +169,7 @@ fn block(t: str, n: u64, state: mark.State, mut out: mark.Line) -> mark.State {
             return state
         }
         .Frontmatter => {
-            if last == 3 && starts_at(t, 0, n, "---") {
+            if t[..last] == "---" || t[..last] == "..." {
                 out.block = .FrontmatterRule
                 out.paint(0, n, SYNTAX)
                 return .Body
@@ -179,7 +179,7 @@ fn block(t: str, n: u64, state: mark.State, mut out: mark.Line) -> mark.State {
         }
         _ => {}
     }
-    if state is .Start && last == 3 && starts_at(t, 0, n, "---") {
+    if state is .Start && (t[..last] == "---" || t[..last] == "\u{feff}---") {
         out.block = .FrontmatterRule
         out.paint(0, n, SYNTAX)
         return .Frontmatter

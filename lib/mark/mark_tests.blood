@@ -84,6 +84,12 @@ test "state carries across lines" {
     assert l.block == .Frontmatter
     s = mark.line("---", s, mut l)
     assert s == .Body
+    s = mark.line("\u{feff}--- ", .Start, mut l)
+    assert s == .Frontmatter
+    s = mark.line("  ...", s, mut l)
+    assert s == .Frontmatter
+    s = mark.line("... ", s, mut l)
+    assert s == .Body && l.block == .FrontmatterRule
 }
 
 test "nesting" {
