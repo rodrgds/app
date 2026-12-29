@@ -1,0 +1,27 @@
+namespace vault
+
+/// A visible path as returned by list. Hidden components are private to the vault.
+pub fn visible(path: str) -> bool {
+    valid(path) && !path.starts_with(".") && !path.contains("/.")
+}
+
+pub fn read_bytes(root: str, path: str, limit: u64) -> std.bytes.Bytes needs { std.sys.Fs } fails { Error } {
+    let full = checked(root, path)?
+    std.sys.Fs.read_regular_bounded_nofollow(full, limit) catch { e => fail .Io(e) }
+}
+
+pub fn Version.hex(v: Version) -> str { std.enc.hex_32(v.digest) }
+
+/// Move one regular file. The caller publishes any link edits separately, each
+/// with its own expected version. A missing destination means local trash.
+pub fn move_file(root: str, path: str, to: Option<str>, expected: str, limit: u64)
+    needs { std.sys.Fs } fails { Error } {
+    let file = checked(root, path)?
+    let fd = std.sys.Fs.open(file, .ReadNonBlockNoFollow) catch { e => fail .Io(e) }
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.lock(fd, .Exclusive) catch { e => fail .Io(e) }
+    let before = std.sys.Fs.stat_fd(fd) catch { e => fail .Io(e) }
+    let data = std.sys.Fs.read_regular_bounded_fd(fd, limit) catch { e => fail .Io(e) }
+    if std.enc.hex_32(std.hash.blake3(data.view_of())) != expected || movable(root, path)? != before { fail .Changed }
+    if to is .Some(dest) { relocate(root, path, dest)? } else { trash(root, path)? }
+}
