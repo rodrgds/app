@@ -2,7 +2,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 B=${BLOOD_SRC:-$HOME/.cache/rgo-app/blood-src}
-out=$PWD/build/web
+out=${RGO_WEB_OUT:-$PWD/build/web}
+export RGO_WEB_OUT=$out
+root=$PWD
 ws=$out/work
 mkdir -p "$ws" "$out/static"
 next=$(mktemp -d "$out/source.XXXXXX")
@@ -40,5 +42,5 @@ export BLOOD_CC=${BLOOD_CC:-$(nix build --no-link --print-out-paths nixpkgs#llvm
 export BLOOD_WASM_LD=${BLOOD_WASM_LD:-$(nix build --no-link --print-out-paths nixpkgs#llvmPackages_21.lld^out)/bin/wasm-ld}
 blood --db "$out/db" --all-errors build app --emit cdylib --target wasm32 --opt z --lto full -o "$out/static/app.wasm"
 
-cd "$out/../.."
+cd "$root"
 python3 web/stage.py "$B"

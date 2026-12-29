@@ -28,6 +28,8 @@ pid=$!
 
 Run `timeout 600 web/server/build test` to check cursor history. Set `NODE_PATH` to a directory containing Playwright if needed. With Chromium installed, `timeout 600 node web/test.cjs` creates a synthetic vault, runs the server on loopback and closes both the server and browser. It exercises request guards, compressed responses and ETags, journal migration, incremental updates, two-tab races, offline deletes, background saves, conflicts, picture caching and phone input. Set `RGO_TEST_STATIC` to test a separate staged build.
 
+`RGO_WEB_OUT=/some/folder` builds the web version and the native server there instead of in `build/web`, so that a try-out doesn't touch what is about to be deployed. `RGO_TEST_SERVER` and `RGO_TEST_STATIC` point the browser tests at it.
+
 ## Configuration
 
 | Environment | Default | Meaning |
@@ -65,6 +67,16 @@ The server checks Host and any Origin, requires the exact Origin and `X-Rgo: 1` 
 - While a client is waiting, `vault.native.Watcher` triggers a listing on changes and overflow. A safety scan runs after 60 seconds. If the watcher is unavailable the interval backs off from 500 ms to four seconds. The server keeps up to 32 changes in memory. The vault is the only persistent server state.
 - Supported text extensions are md, canvas, json, base, planner and txt. Limits are 2 MiB per text file or upload, 16 MiB per bundle or picture read. Viewed pictures are cached by path and file stamp for offline use. The browser evicts the least recently used pictures to stay within 60 MiB. Import any picture the browser can read: one over 2 MiB, or not PNG, JPEG or WebP, is scaled down and converted first.
 - `/?file=site/posts/example.md` and `/?new=posts` open the app's site editor. `/api/preview` sends the draft to the configured endpoint with an eight-second timeout. The returned document gets a single-use URL valid for 30 seconds. A separate sandbox policy restricts the frame to site assets and data URLs. Publishing follows the same file operations as the Mac app.
+
+## Mouse, scrolling and history
+
+The wheel and the trackpad scroll a real element behind the canvas (`scroll.js`), so the browser and the system decide how it feels, the same as on any page. Each frame hands the app the distance it went. Nothing here eases, multiplies or predicts it. Touch has its own glide in `fling.js`.
+
+Ctrl or Cmd with the wheel, and a pinch on a trackpad, zoom a canvas. The three mouse buttons reach the app, so right click and middle click work as in the Mac app and the browser's own menu stays away. Letters are sent as text only while something is being written; elsewhere they are shortcuts. Space held on a canvas is a key with a release.
+
+Every page is a step in the browser's history, so Back, the side buttons of a mouse and Android's gesture work. On Android, Back first closes a sheet or window (`CloseWatcher`).
+
+Files in memory get the time they were saved at. Lists sort by it and notice changes by it.
 
 ## Phone and keyboard
 

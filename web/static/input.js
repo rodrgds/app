@@ -1,9 +1,13 @@
 import {EV, ROLE} from "./abi.js";
 import {fling, speed} from "./fling.js";
+import {scroller} from "./scroll.js";
 
 const keys = {Tab:9,Enter:13,Escape:27,Backspace:127,ArrowUp:63232,ArrowDown:63233,ArrowLeft:63234,ArrowRight:63235,Delete:63272,Home:63273,End:63275,PageUp:63276,PageDown:63277};
 const mods = e => (e.metaKey || e.ctrlKey ? 1:0)|(e.shiftKey?2:0)|(e.altKey?4:0);
 const precise = 0x00400000;
+const button = e => [0,2,1][e.button]<<16;
+// In the order of rgo_cursor in browser.blood.
+const shapes = ["default","pointer","text","ew-resize","ns-resize","grab","grabbing","move","crosshair","nwse-resize","nesw-resize"];
 
 // Returns what the app's animation frame calls to hand over the moves and scrolls since the last one.
 export function input(canvas,send,host,frame,ask,schedule) {
@@ -12,14 +16,17 @@ export function input(canvas,send,host,frame,ask,schedule) {
   const point = (e,kind) => send(kind,e.mods,e.x*16,e.y*16);
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
   const pointers = new Map();
-  let hover=null, wheel=null, coasting=null, pulled=0, composing=false, typed="";
+  let hover=null, zoom=null, held=false, mouse=null, shape="", coasting=null, pulled=0, composing=false, typed="";
   const clear=()=>{ typed=editor.value=""; };
   function commit(text) {
     if (text) { host.text=text; send(104); }
   }
-  function focus() {
+  function writing() {
     const f=frame();
-    if (host.typing || f.focusValue !== null || f.controls.some(c=>c.id===f.focus && c.role===ROLE.textField)) editor.focus({preventScroll:true});
+    return host.typing || f.focusValue !== null || f.controls.some(c=>c.id===f.focus && c.role===ROLE.textField);
+  }
+  function focus() {
+    if (writing()) editor.focus({preventScroll:true});
     else editor.blur();
   }
   function touch(e,state,kind) {
@@ -80,9 +87,20 @@ export function input(canvas,send,host,frame,ask,schedule) {
     }
     if (dx || dy) scroll(dx,dy,true);
   }
+  // The pointer's shape can change without a move: by a key, a scroll or a page that opened.
+  function aim() {
+    const next=shapes[mouse ? host.exports.rgo_cursor(host.handle,mouse.x,mouse.y) : 0];
+    if (next!==shape) canvas.style.cursor=shape=next;
+  }
+  function release_space() {
+    if (held) { held=false; send(18,0,32); aim(); }
+  }
   function gather(now) {
     if (hover) { const e=hover; hover=null; point(e,EV.move); }
-    if (wheel) { const w=wheel; wheel=null; send(EV.scroll,w.mods|precise,w.x,w.y); }
+    const [dx,dy]=wheel.take();
+    if (dx || dy) send(EV.scroll,precise,-dx*16,-dy*16);
+    if (zoom) { const z=zoom; zoom=null; send(EV.scroll,z.mods|precise,0,z.y); }
+    aim();
     for (const s of pointers.values()) follow(s);
     if (coasting) glide(now);
   }
@@ -95,7 +113,16 @@ export function input(canvas,send,host,frame,ask,schedule) {
     // Touching a page that still glides stops it, and does nothing else. The header isn't the page.
     const caught=coasting && coasting.v>30 && e.y>(host.insets?.[0] ?? 0)+44 ? coasting : null;
     coasting=null;
-    if (event.pointerType!=="touch") { gather(e.time); point(e,EV.down); return; }
+    if (event.pointerType!=="touch") {
+      // The browser and the app both know a mouse's own buttons for going back and forward.
+      if (event.button>2) return;
+      wheel.stop();
+      mouse=e;
+      gather(e.time);
+      send(EV.down,e.mods|button(event),e.x*16,e.y*16);
+      aim();
+      return;
+    }
     const s={x:e.x,y:e.y,caught,seen:[[e.time,event.clientX,event.clientY]],next:null};
     pointers.set(e.id,s);
     if (touch(e,s,1)) return;
@@ -107,7 +134,7 @@ export function input(canvas,send,host,frame,ask,schedule) {
     },460);
   };
   canvas.onpointermove = e=>{
-    if (e.pointerType!=="touch") { hover=read(e); schedule(); return; }
+    if (e.pointerType!=="touch") { hover=mouse=read(e); schedule(); return; }
     const s=pointers.get(e.pointerId);
     if (!s) return;
     s.next=read(e);
@@ -120,7 +147,9 @@ export function input(canvas,send,host,frame,ask,schedule) {
     const e=read(event);
     if (event.pointerType!=="touch") {
       gather(e.time);
-      if (cancel) send(EV.blur); else { point(e,EV.up); focus(); }
+      if (cancel) send(EV.blur);
+      else if (event.button<3) { send(EV.up,e.mods|button(event),e.x*16,e.y*16); focus(); }
+      aim();
       return;
     }
     const s=pointers.get(e.id);
@@ -158,12 +187,19 @@ export function input(canvas,send,host,frame,ask,schedule) {
   canvas.onpointerup=e=>finish(e,false);
   canvas.onpointercancel=e=>finish(e,true);
   canvas.onlostpointercapture=e=>{ if (pointers.has(e.pointerId)) finish(e,true); };
-  let mouse={};
+  canvas.onpointerleave=e=>{ if (e.pointerType!=="touch") { mouse=null; hover={x:-1,y:-1,mods:0}; schedule(); } };
+  // No scrolling by holding the wheel, no pasting with it, and no menu for saving the canvas.
+  canvas.onmousedown=e=>{ if (e.button===1) e.preventDefault(); };
+  canvas.onauxclick=e=>e.preventDefault();
+  canvas.oncontextmenu=e=>e.preventDefault();
+  const wheel=scroller(canvas.parentElement,schedule);
   canvas.addEventListener("wheel",event=>{
+    const e=read(event);
+    if (e.x!==mouse?.x || e.y!==mouse?.y) hover=mouse=e;
+    if (!event.ctrlKey && !event.metaKey) return;
+    // A pinch on a trackpad comes as a wheel with Ctrl. It zooms instead of scrolling.
     event.preventDefault();
-    const e=read(event), unit = event.deltaMode === 1 ? 384 : 16;
-    if (e.x!==mouse.x || e.y!==mouse.y) hover=mouse=e;
-    wheel={mods:e.mods,x:(wheel?.x || 0)-event.deltaX*unit,y:(wheel?.y || 0)-event.deltaY*unit};
+    zoom={mods:e.mods,y:(zoom?.y || 0)-event.deltaY*(event.deltaMode===1 ? 384 : 16)};
     schedule();
   },{passive:false});
   menu.onpointerdown=e=>e.preventDefault();
@@ -185,9 +221,18 @@ export function input(canvas,send,host,frame,ask,schedule) {
     if (!key) return;
     e.preventDefault();
     clear();
-    if (!cmd && !keys[e.key]) commit(e.key);
+    wheel.stop();
+    // Where nothing is being typed, Space is a key that can be held.
+    if (!cmd && e.key===" " && !writing()) {
+      if (!e.repeat) { held=true; send(EV.key,mods(e),32); aim(); }
+      return;
+    }
+    // Letters are text only where something is written. Elsewhere they are shortcuts.
+    if (!cmd && !keys[e.key] && writing()) commit(e.key);
     else send(EV.key,mods(e),key);
   });
+  addEventListener("keyup",e=>{ if (e.key===" ") release_space(); });
+  addEventListener("blur",release_space);
   addEventListener("paste",e=>{
     e.preventDefault(); clear();
     const file=Array.from(e.clipboardData.files).find(f=>f.type.startsWith("image/"));

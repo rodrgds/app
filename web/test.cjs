@@ -358,6 +358,57 @@ async function flick(br) {
   console.log("A flick glides like Android and a tap only stops it");
 }
 
+// A mouse on a wide screen: the wheel is the browser's own scroll, the middle button closes a tab, a
+// field shows where typing goes, and the browser's Back works.
+async function mouse(br) {
+  fs.writeFileSync(path.join(vault,"notes/Long.md"),Array.from({length:400},(_,i)=>"Row "+i+" end").join("\n"));
+  const ctx=await br.newContext({viewport:{width:1200,height:800}});
+  const page=await ctx.newPage(), errors=[];
+  page.on("pageerror",e=>errors.push(e.message));
+  await page.addInitScript(()=>{
+    const proto=CanvasRenderingContext2D.prototype, fill=proto.fillText, clear=proto.clearRect;
+    window.runs=[];
+    proto.fillText=function(text,x,y,...args){ window.runs.push({text,x,y}); return fill.call(this,text,x,y,...args); };
+    proto.clearRect=function(...args){ if (this.canvas.isConnected) window.runs=[]; return clear.apply(this,args); };
+  });
+  const at=text=>page.evaluate(text=>window.runs.find(r=>r.text===text) ?? null,text);
+  const shown=text=>until(()=>at(text));
+  const place=()=>page.evaluate(()=>decodeURIComponent(location.hash.slice(1)));
+  const cursor=()=>page.evaluate(()=>document.querySelector("canvas").style.cursor);
+  await page.goto(origin+"/#notes%2FLong.md");
+  await shown("Row 9 end");
+  await page.mouse.move(600,400);
+  const start=(await at("Row 9 end")).y;
+  for (let i=0;i<2;i++) { await page.mouse.wheel(0,50); await delay(30); }
+  await until(async()=>Math.abs((await at("Row 9 end")).y-start+100)<1);
+  // An eased scroll arrives in small steps, one for each frame, as on any page.
+  const steps=await page.evaluate(()=>new Promise(done=>{
+    const y=()=>window.runs.find(r=>r.text==="Row 20 end")?.y, seen=new Set();
+    document.querySelector("#scroll").scrollBy({top:200,behavior:"smooth"});
+    const end=performance.now()+900;
+    requestAnimationFrame(function look(){ seen.add(Math.round(y())); performance.now()<end ? requestAnimationFrame(look) : done(seen.size); });
+  }));
+  assert.ok(steps>6,"an eased scroll came in "+steps+" steps");
+  assert.equal(await cursor(),"text");
+  await page.goto(origin+"/#notes%2FTest.md");
+  await until(async()=>await place()==="notes/Test.md");
+  await page.goBack();
+  await until(async()=>await place()==="notes/Long.md");
+  await shown("Row 9 end");
+  // Two tabs, then the middle button on the second.
+  await page.keyboard.press("ControlOrMeta+Shift+p");
+  await page.keyboard.type("new tab");
+  await page.keyboard.press("Enter");
+  await shown("New tab");
+  const tab=await page.evaluate(()=>window.runs.find(r=>r.text==="New tab" && r.y<40));
+  await page.mouse.click(tab.x+10,tab.y,{button:"middle"});
+  await until(async()=>!await page.evaluate(()=>window.runs.some(r=>r.text==="New tab" && r.y<40)));
+  assert.equal(await place(),"notes/Long.md");
+  assert.deepEqual(errors,[]);
+  await ctx.close();
+  console.log("The wheel, eased scrolling, Back and the middle button work");
+}
+
 // Load only the data bridge. Pause specific responses without disturbing
 // Chromium's cache or the application's real rendering tests above.
 async function sync(br) {
@@ -544,7 +595,7 @@ async function run() {
   fs.writeFileSync(path.join(vault,".obsidian/private.md"),"private");
   fs.symlinkSync(dir,path.join(vault,"escape"));
   const log=fs.openSync(path.join(dir,"server.log"),"w");
-  const server=spawn("timeout",["120","build/web/server"],{env:{...process.env,RGO_VAULT:vault,RGO_ORIGIN:origin,RGO_PORT:String(port),RGO_BIND:"127.0.0.1",RGO_STATIC:assets,RGO_PREVIEW:""},detached:true,stdio:["ignore",log,log]});
+  const server=spawn("timeout",["120",process.env.RGO_TEST_SERVER || "build/web/server"],{env:{...process.env,RGO_VAULT:vault,RGO_ORIGIN:origin,RGO_PORT:String(port),RGO_BIND:"127.0.0.1",RGO_STATIC:assets,RGO_PREVIEW:""},detached:true,stdio:["ignore",log,log]});
   fs.closeSync(log);
   let br;
   try {
@@ -557,6 +608,7 @@ async function run() {
     await browser(br);
     await phone(br);
     await flick(br);
+    await mouse(br);
   } finally {
     await br?.close();
     if (server.exitCode===null) server.kill();

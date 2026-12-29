@@ -18,13 +18,14 @@
   <link rel="modulepreload" href="/files.js">
   <link rel="modulepreload" href="/input.js">
   <link rel="modulepreload" href="/fling.js">
+  <link rel="modulepreload" href="/scroll.js">
   <link rel="modulepreload" href="/abi.js">
   <link rel="modulepreload" href="/trap.js">
   <script defer src="/boot.js"></script>
   <script type="module" src="/app.js"></script>
 </head>
 <body>
-  <main><canvas aria-label="rgo-app" tabindex="0"></canvas></main>
+  <main><div id="scroll"><canvas aria-label="rgo-app" tabindex="0"></canvas></div></main>
   <textarea aria-label="Edit" autocorrect="on" autocapitalize="sentences" spellcheck="true"></textarea>
   <nav hidden aria-label="Selection">
     <button data-key="a">Select all</button><button data-key="x">Cut</button><button data-key="c">Copy</button><button data-key="v">Paste</button>

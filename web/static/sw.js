@@ -1,6 +1,6 @@
 // Let a new worker wait until all clients using the old ABI close.
 const generation = "rgo-shell-BUILD_ID";
-const shell = ["/", "/app.css", "/boot.js", "/app.js", "/input.js", "/fling.js", "/files.js", "/render.js", "/window.js",
+const shell = ["/", "/app.css", "/boot.js", "/app.js", "/input.js", "/fling.js", "/scroll.js", "/files.js", "/render.js", "/window.js",
   "/abi.js", "/trap.js", "/app.wasm", "/serif.ttf", "/manifest.webmanifest",
   "/icon.png", "/icon-192.png", "/maskable.png", "/apple-touch-icon.png"];
 async function fetchShell(path) {

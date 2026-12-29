@@ -119,8 +119,16 @@ async function decode(id,file,width) {
     if (!textures.has(id)) return;
     probe.src = url = URL.createObjectURL(blob);
     await new Promise((done,fail)=>{ probe.onload=done; probe.onerror=fail; });
-    const w = probe.naturalWidth, h = probe.naturalHeight, k = Math.min(1, width/w, 3000/h);
-    const image = await createImageBitmap(blob, k<1 ? {resizeWidth:Math.max(1,Math.round(w*k)),resizeHeight:Math.max(1,Math.round(h*k))} : {});
+    // A drawing has no size of its own, and browsers don't make a bitmap from one by themselves.
+    const drawing = blob.type.startsWith("image/svg");
+    const w = probe.naturalWidth, h = probe.naturalHeight, k = Math.min(drawing ? Infinity : 1, width/w, 3000/h);
+    let from = blob;
+    if (drawing) {
+      from = document.createElement("canvas");
+      from.width = Math.max(1,Math.round(w*k)); from.height = Math.max(1,Math.round(h*k));
+      from.getContext("2d").drawImage(probe,0,0,from.width,from.height);
+    }
+    const image = await createImageBitmap(from, k<1 && !drawing ? {resizeWidth:Math.max(1,Math.round(w*k)),resizeHeight:Math.max(1,Math.round(h*k))} : {});
     if (!textures.has(id)) { image.close(); return; }
     textures.set(id,image);
     host.exports.rgo_picture(host.handle,id,image.width,image.height);
@@ -136,22 +144,27 @@ function upload(_,raw,p,n,w,h) {
   image.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(host.memory.buffer,p,n),image.width,image.height),0,0);
   textures.set(id,image); return 1n;
 }
-function images(ctx,frame,overlay) {
+// What paints the pictures of a layer, by the band they are in. Nothing without pictures.
+function images(frame,overlay) {
   const data = new DataView(frame.images.buffer,frame.images.byteOffset);
+  let bands = null;
   for (let i=0;i<frame.imageCount;i++) {
     const p = i*64, image = textures.get(data.getUint32(p+56,true));
     const flags=data.getUint32(p+60,true);
     if (!image || !!(flags&4) !== overlay) continue;
-    const [x,y,w,h,cx,cy,cw,ch,u,v,r,b] = new Float32Array(data.buffer,data.byteOffset+p,12);
-    ctx.save();
-    if (flags&32) {
-      const slot=readClipSlot(frame.clips,frame.clipCount,flags>>>16);
-      clip(ctx,slot.rect,slot.radii);
-    } else clip(ctx,[cx,cy,cw,ch]);
-    ctx.globalAlpha=decodeHalf(data.getUint16(p+54,true));
-    ctx.drawImage(image,u*image.width,v*image.height,(r-u)*image.width,(b-v)*image.height,x,y,w,h);
-    ctx.restore();
+    ((bands ??= [])[flags>>>8&255] ??= []).push(ctx=>{
+      const [x,y,w,h,cx,cy,cw,ch,u,v,r,b] = new Float32Array(data.buffer,data.byteOffset+p,12);
+      ctx.save();
+      if (flags&32) {
+        const slot=readClipSlot(frame.clips,frame.clipCount,flags>>>16);
+        clip(ctx,slot.rect,slot.radii);
+      } else clip(ctx,[cx,cy,cw,ch]);
+      ctx.globalAlpha=decodeHalf(data.getUint16(p+54,true));
+      ctx.drawImage(image,u*image.width,v*image.height,(r-u)*image.width,(b-v)*image.height,x,y,w,h);
+      ctx.restore();
+    });
   }
+  return bands;
 }
 
 // One animation frame does at most one step and one paint. Moves and scrolls wait for it. Taps and
@@ -196,7 +209,7 @@ slices.port1.onmessage = () => {
 };
 function resize() {
   resized = false;
-  const main = canvas.parentElement, vv = visualViewport;
+  const main = document.querySelector("main"), vv = visualViewport;
   const css = getComputedStyle(main);
   const safe=["paddingTop","paddingRight","paddingBottom","paddingLeft"].map(key=>parseFloat(css[key]));
   host.insets=[...safe,Math.max(0,innerHeight-(vv?.height??innerHeight)),navigator.maxTouchPoints?1:0];
@@ -218,13 +231,38 @@ function save() {
   saving = 0;
   if (host.unsaved) send(111);
 }
-function status(p,n,dark,typing,more,blocked,unsaved) {
+// Every page is a step in the browser's history, so its Back, a mouse's side buttons and a swipe from
+// the edge of a phone go where they should. `trail` is what those steps are.
+const trail=[current()];
+let step=0, going=0;
+function visit(next) {
+  const url=next ? "/#"+encodeURIComponent(next) : "/";
+  if (page===undefined) { history.replaceState({step},"",next!==current() ? url : location.href); trail[step]=next; return; }
+  // The browser went there first, and the app followed.
+  if (trail[step]===next) return;
+  // Going back in the app is going back here too.
+  const by=trail[step-1]===next ? -1 : trail[step+1]===next ? 1 : 0;
+  if (by) { step+=by; going++; history.go(by); return; }
+  trail.length=++step;
+  trail.push(next);
+  history.pushState({step},"",url);
+}
+// On Android, Back closes what lies over the page before it leaves the page.
+let watcher;
+function cover(on) {
+  if (!on) { watcher?.destroy(); watcher=null; return; }
+  if (watcher || !window.CloseWatcher || !navigator.maxTouchPoints) return;
+  watcher=new CloseWatcher();
+  watcher.onclose=()=>{ watcher=null; send(112); };
+}
+function status(p,n,dark,typing,more,blocked,unsaved,covered) {
+  if (covered!==!!watcher) cover(covered);
   host.more = more; host.typing = typing; host.blocked = blocked; host.unsaved = unsaved;
   if (unsaved) saving ||= setTimeout(save,SAVE_MS);
   const next = read(p,n);
   if (page !== next) {
+    visit(next);
     page = next;
-    if (page !== current()) history.replaceState(null,"",page ? "/#"+encodeURIComponent(page) : "/");
   }
   const name = dark ? "dark" : "light";
   if (name !== themeName) {
@@ -274,9 +312,8 @@ function preview(vault) {
       if (!pane) {
         pane=document.createElement("iframe");
         pane.title="Site preview";
-        pane.sandbox="allow-scripts allow-popups";
-        pane.onload=()=>pane?.contentWindow.postMessage({rgo:"y",y},"*");
-        canvas.parentElement.append(pane);
+        pane.sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox";
+        document.querySelector("main").append(pane);
         host.drafted();
       }
       pane.hidden=!w;
@@ -294,6 +331,8 @@ function preview(vault) {
         if ((code===200 || code===422) && /^\/frame\/[a-f0-9]{48}$/.test(path)) {
           requested=new Set();
           pane.src=path;
+          // Only the first page plays its entrance. The next ones replace it while he types.
+          pane.onload=()=>{ if (pane) { pane.name="again"; pane.contentWindow.postMessage({rgo:"y",y},"*"); } };
         }
       } catch { host.at=""; }
       if (target === pane) { pending=null; send(108,0,code); look(); }
@@ -395,7 +434,13 @@ async function main() {
   const measured = () => { resized = true; schedule(); };
   addEventListener("resize",measured);
   visualViewport?.addEventListener("resize",measured);
-  addEventListener("popstate",navigate);
+  addEventListener("popstate",e=>{
+    // This one only follows the app.
+    if (going) { going--; return; }
+    if (!e.state) { trail.length=++step; trail.push(current()); history.replaceState({step},""); }
+    else step=e.state.step;
+    if (current()!==page || location.search) navigate();
+  });
   addEventListener("blur",save);
   addEventListener("pagehide",()=>send(100));
   document.addEventListener("visibilitychange",()=>{ if (document.hidden) send(100); });

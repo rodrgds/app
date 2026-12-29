@@ -1,6 +1,7 @@
 """Stage the Blood 0.0.26 web bindings, with a host import object and image plane."""
 import gzip
 import hashlib
+import os
 from pathlib import Path
 import re
 import shutil
@@ -8,7 +9,7 @@ import subprocess
 import sys
 
 here = Path(__file__).parent
-out = here.parent / "build/web/static"
+out = Path(os.environ.get("RGO_WEB_OUT", here.parent / "build/web")) / "static"
 js = Path(sys.argv[1]) / "pkg/ui/web/js"
 
 
@@ -67,12 +68,17 @@ render = render[:start] + """    unclip(ctx)
     ctx.textBaseline = 'middle'
     for (const overlay of [false, true]) {
       const runs = scanRuns(frame.runs, overlay)
-      composite2dLayer(ctx, overlay, runs, bucketRunsByBand(frame.runs, overlay, runs))
-      unclip(ctx)
-      targets.images(ctx, frame, overlay)
+      composite2dLayer(ctx, overlay, runs, bucketRunsByBand(frame.runs, overlay, runs), targets.images(frame, overlay))
     }
   }
 """ + render[end:]
+# Pictures have a place in the stack like everything else: over the shapes of their band, under its text.
+render = replace(render, "wantOverlay, runsInfo = null, runBuckets = null) => {", "wantOverlay, runsInfo = null, runBuckets = null, pictures = null) => {")
+render = replace(render, "if (!qTotal && !sTotal && !hasRuns) return", "if (!qTotal && !sTotal && !hasRuns && !pictures) return")
+render = replace(render, "if (!sTotal && !hasRuns) {", "if (!sTotal && !hasRuns && !pictures) {")
+render = replace(render, "if (!qTotal && !hasRuns) {", "if (!qTotal && !hasRuns && !pictures) {")
+render = replace(render, "hasRuns ? runsInfo.maxBand : 0)\n      for (let b", "hasRuns ? runsInfo.maxBand : 0, pictures ? pictures.length - 1 : 0)\n      for (let b")
+render = replace(render, "        const sn = bandCount(sCounts, sTotal, b)\n", "        if (pictures?.[b]) { unclip(target); for (const paint of pictures[b]) paint(target) }\n        const sn = bandCount(sCounts, sTotal, b)\n")
 # The WebGPU half is never reached.
 render = render[:render.index("// Identical shader, uniforms,")]
 
@@ -90,6 +96,11 @@ for name in re.findall(r"^(?:export )?function (\w+)\(", painter, re.M):
         new = function(painter, name)
         render = render[:old[0]] + painter[new[0]:new[1]] + render[old[1]:]
         painter = painter[:new[0]] + painter[new[1]:]
+# Upstream leaves the caret and selection of a field to a DOM input over it. Ours are on the canvas.
+render = replace(render, """  if (field && (flags & QUAD_FIELD_MARK) !== 0 && quadOverlay === !!field.overlay) {
+    return true
+  }
+""", "")
 render = replace(render, """  ink.setTransform(scale, 0, 0, scale, 0, 0)
   ink.textBaseline = 'middle'
   for (const r of list) paintRun(ink, r, scale)""", "  for (const r of list) paintRun(ink, r, scale)")
