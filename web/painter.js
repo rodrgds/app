@@ -64,6 +64,7 @@ function within(ctx, left, top, right, bottom, x, y, w, h, radii) {
 }
 
 const corners = [0, 0, 0, 0]
+const clear = ink => ink === 'transparent' ? ink : ink.replace(/[^,]*$/, '0)')
 
 function createQuadPainter(ctx, frame, data, fbClipCount, field, pointerFocus, scale) {
   const half = p => decodeHalf(data.getUint16(p, true))
@@ -102,8 +103,10 @@ function createQuadPainter(ctx, frame, data, fbClipCount, field, pointerFocus, s
     if (kind === QUAD_KIND.gradient) {
       const vertical = half(p + QUAD.shadow) > 0.5
       const g = vertical ? ctx.createLinearGradient(x, y, x, y + h) : ctx.createLinearGradient(x, y, x + w, y)
-      g.addColorStop(0, color(p + QUAD.fill))
-      g.addColorStop(1, color(p + QUAD.secondInk))
+      const from = color(p + QUAD.fill), to = color(p + QUAD.secondInk)
+      // Clear ink has no color, and Canvas would fade through black to it.
+      g.addColorStop(0, from === 'transparent' ? clear(to) : from)
+      g.addColorStop(1, to === 'transparent' ? clear(from) : to)
       ctx.fillStyle = g
       fillNow = ''
     } else fillWith(ctx, fill)
