@@ -91,3 +91,11 @@ test "dates and repeats leave unparsed time and title words intact" {
     let pt = quick_add("Ler todas as semanas à noite", today, []).task
     assert pt.title == "Ler à noite" && pt.repeat is .Some(r) && r.frequency == "weekly"
 }
+
+test "a project of several words is known after a # without quotes, the longest first" {
+    let projects: Vec<str> = ["Field", "Field trips"]
+    let q = quick_add("Café 🎉 #field trips next monday p2", "2026-12-29", projects)
+    assert q.task.title == "Café 🎉" && q.task.project == "Field trips" && q.task.due == "2027-01-04" && q.task.priority == "P2"
+    let one = quick_add("Pack #Field tripster", "2026-12-29", projects)
+    assert one.task.project == "Field" && one.task.title == "Pack tripster"
+}

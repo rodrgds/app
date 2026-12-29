@@ -162,12 +162,34 @@ priv fn schedule_at(mut result: QuickAdd, words: Vec<Word>, first: u64, today: s
     first
 }
 
+/// The longest project of several words whose name follows a # here.
+priv fn named_project(raw: str, at: u64, projects: Vec<str>) -> Option<str> {
+    if raw.byte(at) != '#' { return .None }
+    let best: Option<str> = .None
+    for name in projects {
+        let end = at + 1 + name.len()
+        if !name.contains(" ") || end > raw.len() || !raw.is_char_boundary(end) || !raw[at + 1..end].eq_fold(name) { continue }
+        if end < raw.len() && !std.text.is_whitespace(std.text.decode_char(raw, end).c) { continue }
+        if best is .Some(b) && b.len() >= name.len() { continue }
+        best = .Some(name.clone())
+    }
+    best
+}
+
 /// Keep the first title word, links, times and other unrecognized words.
 /// An explicit date takes precedence over a repeat's implicit start date.
 pub fn quick_add(raw: str, today: str, projects: Vec<str>) -> QuickAdd {
     let result = QuickAdd {}
     let words: Vec<Word> = []
+    let after: u64 = 0
     for word in words_of(raw) {
+        if word.start < after { continue }
+        if !word.link && named_project(raw, word.start, projects) is .Some(name) {
+            after = word.start + 1 + name.len()
+            result.task.project = name
+            result.ranges.push(Span { start: word.start, end: after, kind: "project" })
+            continue
+        }
         let kind = if word.link { "" } else { token(mut result.task, word.text, projects) }
         if kind != "" {
             result.ranges.push(Span { start: word.start, end: word.end, kind })
