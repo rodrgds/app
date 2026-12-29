@@ -1,4 +1,5 @@
-// Let a new worker wait until all clients using the old ABI close.
+// A new worker takes over at once. Pages keep the files they started with, and reload themselves
+// when nobody is in the middle of something (see `updates` in app.js).
 const generation = "rgo-shell-BUILD_ID";
 const shell = ["/", "/app.css", "/boot.js", "/app.js", "/input.js", "/fling.js", "/scroll.js", "/files.js", "/render.js", "/window.js",
   "/abi.js", "/trap.js", "/app.wasm", "/serif.ttf", "/manifest.webmanifest",
@@ -11,11 +12,11 @@ async function fetchShell(path) {
   }
   return response;
 }
-self.addEventListener("install", event => event.waitUntil(
+self.addEventListener("install", event => { self.skipWaiting(); event.waitUntil(
   caches.open(generation).then(cache => Promise.all(shell.map(async path=>
     cache.put(path,await fetchShell(path))
   )))
-));
+); });
 self.addEventListener("activate", event => event.waitUntil((async () => {
   for (const key of await caches.keys()) {
     if (key.startsWith("rgo-shell-") && key !== generation) await caches.delete(key);

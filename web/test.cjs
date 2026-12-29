@@ -422,6 +422,21 @@ async function mouse(br) {
   const kind=await at("Important");
   await page.mouse.click(kind.x+10,kind.y);
   await until(()=>fs.readFileSync(vault+"/notes/Boxes.md","utf8")==="- [ ] First\n- [!] Second\n");
+  // A right click in the text pastes there. A slash offers what a line can become.
+  const pick=async text=>{ await shown(text); const row=await at(text); await page.mouse.click(row.x+10,row.y); };
+  await page.evaluate(()=>navigator.clipboard.writeText("Pasted "));
+  const first=await at("First");
+  await page.mouse.click(first.x+1,first.y,{button:"right"});
+  await pick("Paste");
+  await until(()=>fs.readFileSync(vault+"/notes/Boxes.md","utf8").startsWith("- [ ] Pasted First\n"));
+  await page.keyboard.press("End");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("/h2");
+  await shown("Heading 2");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Plan");
+  await until(()=>fs.readFileSync(vault+"/notes/Boxes.md","utf8").includes("\n## Plan\n"));
   // A reload keeps the tabs, the place in the note and the way forward.
   await page.keyboard.press("ControlOrMeta+t");
   await page.goto(origin+"/#notes%2FTest.md");
@@ -433,6 +448,8 @@ async function mouse(br) {
   await page.goBack();
   await until(async()=>await place()!=="notes/Test.md");
   const tabs=()=>page.evaluate(()=>window.runs.filter(r=>r.y<40).map(r=>r.text).join("|"));
+  // The page that slid away is gone from the picture by then.
+  await delay(500);
   const before=await tabs();
   await page.reload();
   await page.waitForSelector("body[data-ready]");
@@ -442,6 +459,39 @@ async function mouse(br) {
   assert.deepEqual(errors,[]);
   await ctx.close();
   console.log("The wheel, eased scrolling, Back and the middle button work");
+}
+
+// A page that is open moves to a new version by itself, but not while someone is using it.
+async function update(br,serve) {
+  const next=path.join(dir,"next");
+  fs.cpSync(assets,next,{recursive:true});
+  const worker=path.join(next,"sw.js");
+  fs.writeFileSync(worker,fs.readFileSync(worker,"utf8").replace(/rgo-shell-\w+/,"rgo-shell-next"));
+  for (const end of [".gz",".br"]) fs.rmSync(worker+end,{force:true});
+  const ctx=await br.newContext({viewport:{width:1100,height:800}}), page=await ctx.newPage();
+  await page.goto(origin+"/#notes%2FTest.md");
+  await page.waitForFunction(()=>navigator.serviceWorker.controller!==null,null,{timeout:7000});
+  await page.evaluate(()=>{ window.old=true; });
+  await page.mouse.click(332,145);
+  await page.keyboard.type("Kept ");
+  await until(()=>contents().includes("Kept"));
+  await serve(next);
+  await page.evaluate(async()=>{
+    const changed=new Promise(done=>navigator.serviceWorker.addEventListener("controllerchange",done));
+    await (await navigator.serviceWorker.ready).update();
+    await changed;
+  });
+  await delay(1500);
+  assert.equal(await page.evaluate(()=>window.old),true,"reloaded while someone was typing");
+  await page.evaluate(()=>{
+    Object.defineProperty(document,"hidden",{get:()=>true});
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await page.waitForFunction(()=>!window.old && document.body.dataset.ready,null,{timeout:7000});
+  assert.deepEqual(await page.evaluate(async()=>(await caches.keys()).filter(k=>k.startsWith("rgo-shell-"))),["rgo-shell-next"]);
+  assert.equal(await page.evaluate(()=>decodeURIComponent(location.hash.slice(1))),"notes/Test.md");
+  await ctx.close();
+  console.log("An open page moved to a new version once it was hidden");
 }
 
 // Load only the data bridge. Pause specific responses without disturbing
@@ -629,12 +679,17 @@ async function run() {
   fs.mkdirSync(path.join(vault,".obsidian"));
   fs.writeFileSync(path.join(vault,".obsidian/private.md"),"private");
   fs.symlinkSync(dir,path.join(vault,"escape"));
-  const log=fs.openSync(path.join(dir,"server.log"),"w");
-  const server=spawn("timeout",["120",process.env.RGO_TEST_SERVER || "build/web/server"],{env:{...process.env,RGO_VAULT:vault,RGO_ORIGIN:origin,RGO_PORT:String(port),RGO_BIND:"127.0.0.1",RGO_STATIC:assets,RGO_PREVIEW:""},detached:true,stdio:["ignore",log,log]});
-  fs.closeSync(log);
+  let server;
+  const serve=async from=>{
+    if (server) { const gone=new Promise(done=>server.once("exit",done)); server.kill(); await gone; }
+    const log=fs.openSync(path.join(dir,"server.log"),"w");
+    server=spawn("timeout",["120",process.env.RGO_TEST_SERVER || "build/web/server"],{env:{...process.env,RGO_VAULT:vault,RGO_ORIGIN:origin,RGO_PORT:String(port),RGO_BIND:"127.0.0.1",RGO_STATIC:from,RGO_PREVIEW:""},detached:true,stdio:["ignore",log,log]});
+    fs.closeSync(log);
+    await until(async()=>{assert.equal(server.exitCode,null);return fetch(origin).then(r=>r.ok,()=>false);});
+  };
   let br;
   try {
-    await until(async()=>{assert.equal(server.exitCode,null);return fetch(origin).then(r=>r.ok,()=>false);});
+    await serve(assets);
     await api();
     br=await chromium.launch();
     await recovery(br);
@@ -644,9 +699,10 @@ async function run() {
     await phone(br);
     await flick(br);
     await mouse(br);
+    await update(br,serve);
   } finally {
     await br?.close();
-    if (server.exitCode===null) server.kill();
+    if (server?.exitCode===null) server.kill();
     fs.rmSync(dir,{recursive:true,force:true});
   }
 }
