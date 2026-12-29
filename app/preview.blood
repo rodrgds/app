@@ -73,7 +73,7 @@ pub fn State.preview_width(s: State) -> f32 {
 /// or a window of the app is open over it.
 pub fn State.preview_box(s: State) -> Option<ui.Rect> {
     let .Some(pv) = s.preview else { return .None }
-    if !pv.shown || s.finding() || s.naming is .Some || s.viewer is .Some { return .None }
+    if !pv.shown || s.finding() || (s.naming is .Some(n) && !n.here) || s.viewer is .Some { return .None }
     let w = s.preview_width() - 1.0
     .Some(ui.Rect { x: s.w - w, y: BAR, w, h: s.h - BAR })
 }

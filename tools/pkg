@@ -6,7 +6,7 @@
 # A syntax error anywhere in a Blood workspace blocks every package. This builds a throwaway
 # workspace in build/pkg/NAME from the working copy of lib/NAME (or app) plus the committed version of
 # every other package. BOX=mine builds in build/pkg/mine, so two people can build the same package at
-# once. WITH="vault side" also takes the working copy of those, `app` included. Edit the real files in lib/, never the generated ones.
+# once. STAGED=1 takes what is staged in git instead of what is committed. WITH="vault side" also takes the working copy of those, `app` included. Edit the real files in lib/, never the generated ones.
 set -eu
 name=$1
 verb=$2
@@ -23,7 +23,9 @@ if [ "$name" = app ]; then
     demos=$(git -C "$root" ls-files --cached --others --exclude-standard 'app/*_demo.blood')
     case ${1:-} in app.*_demo.main) mine="app/$(echo "$1" | cut -d. -f2).blood" ;; *) mine="" ;; esac
 fi
-git -C "$root" archive HEAD workspace.blood package.lock assets app lib | tar -x -C "$next"
+tree=HEAD
+if [ "${STAGED:-}" ]; then tree=$(git -C "$root" write-tree); fi
+git -C "$root" archive "$tree" workspace.blood package.lock assets app lib | tar -x -C "$next"
 rsync -a --delete "$root/$dir/" "$next/$dir/"
 for demo in $demos; do
     [ "$demo" = "$mine" ] || git -C "$root" show "HEAD:$demo" > "$next/$demo" 2>/dev/null || rm -f "$next/$demo"

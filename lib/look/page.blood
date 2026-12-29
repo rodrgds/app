@@ -1,0 +1,71 @@
+/// The grid every page shares: one column, one title line, one kind of page action, one scrollbar.
+namespace look
+
+pub const PAGE_MAX: f32 = 1080.0
+pub const PAGE_HEAD: f32 = 88.0
+pub const TITLE_PT: f32 = 34.0
+priv const TITLE_Y: f32 = 24.0
+priv const TITLE_H: f32 = 44.0
+
+/// Width of the content on a page this wide.
+pub fn page_room(width: f32) -> f32 {
+    std.num.max(80.0, std.num.min(width - (if width < 480.0 { 40.0 } else { 80.0 }), PAGE_MAX))
+}
+
+/// Left edge of the content, centered when the page is wider than it.
+pub fn page_left(width: f32) -> f32 { std.f32.floor((width - page_room(width)) / 2.0) }
+
+/// The title and what stands beside it, scrolled up by `off`. Put it in a stack over the page.
+/// `tools` starts right after the title, so a spacer sends the rest to the right edge.
+pub fn page_head<M>(mut v: ui.View<M>, p: Palette, title: str, width: f32, off: f32, tools: |mut ui.View<M>| -> ()) {
+    if off >= PAGE_HEAD { return }
+    let at = ui.ListAt { first: 0, end: 1, anchor: 0, top: -off, sticky: .None, count: 1 }
+    let left = page_left(width)
+    let list = v.open_list("head", ui.Box { h: .Fixed(PAGE_HEAD) }, at)
+    defer v.end(move list)
+    let bar = v.open_row("bar", ui.Box { h: .Fixed(TITLE_Y + TITLE_H), align: .Center, pad: ui.Insets { left, top: TITLE_Y, right: width - left - page_room(width) } })
+    defer v.end(move bar)
+    let st = v.style(ui.Style { color: .Some(p.text), font: ui.Font.sized(TITLE_PT, SERIF), text_trim: .Cap })
+    v.text("title", title, st)
+    v.describe_heading()
+    tools(mut v)
+}
+
+/// What a page offers to do, quiet beside its title. An empty `name` leaves the icon out.
+pub fn page_button<M>(mut v: ui.View<M>, key: str, p: Palette, name: str, label: str, move msg: M) {
+    let st = v.style(focus(p, ui.Style {
+        bg: .Some(p.bg), hover_bg: .Some(p.hover), pressed_bg: .Some(p.active)
+        border: .Some(p.edge), border_w: 1.0, radius: RADIUS
+    }))
+    let pad = ui.Insets { left: if name.is_empty() { 11.0 } else { 9.0 }, right: 11.0 }
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(30.0), gap: 6.0, align: .Center, pad, style: st }) { mut v =>
+        if !name.is_empty() { icon(mut v, "icon", name, 14.0, p.side_muted) }
+        let text = v.style(ui.Style { color: .Some(p.text), font: ui.Font.sized(13.0, ui.FACE_MEDIUM), text_trim: .Cap })
+        v.text("label", label, text)
+    }
+    v.on_click(move msg)
+    v.describe_click_label(label)
+}
+
+/// A thin thumb over the right edge, seen while the page scrolls or the pointer is on that edge.
+/// Put it last in a stack over the scrolled area. `to` gets the offset the thumb was dragged to.
+/// `still` keeps it in view, for a short list that would otherwise look complete.
+pub fn scrollbar<M>(mut v: ui.View<M>, p: Palette, off: f32, height: f32, total: f32, to: |f32| -> M, still: bool = false) {
+    if total <= height + 1.0 || height < 60.0 { return }
+    // The offset's spring trails it while it moves and rests on it after, so its lag fades the thumb.
+    let lag = std.f32.abs(v.spring("scroll", off, motion.SETTLE) - off)
+    let room = height - 8.0
+    let thumb = std.num.max(room * height / total, 32.0)
+    let y = 4.0 + (room - thumb) * std.num.clamp(off / (total - height), 0.0, 1.0)
+    let ink = v.style(ui.Style {
+        bg: .Some(ui.Color.over_srgb(p.bg, p.text, 0.32)), radius: 2.5
+        opacity: if still { 0.7 } else { std.num.clamp(lag / 8.0, 0.0, 1.0) }, hover_opacity: .Some(1.0), inherit_hover: true
+    })
+    let edge = v.open_row("scrollbar", ui.Box { h: .Fill, justify: .End })
+    defer v.end(move edge)
+    v.col("lane", ui.Box { w: .Fixed(11.0), h: .Fill, align: .Center, pad: ui.Insets { top: y } }) { mut v =>
+        v.rect("thumb", ui.Box { w: .Fixed(5.0), h: .Fixed(thumb), style: ink })
+    }
+    v.on_drag { ev => .Some(to(std.num.clamp(ev.ratio_y() * total - height / 2.0, 0.0, total - height))) }
+    v.decorative()
+}

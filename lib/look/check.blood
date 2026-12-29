@@ -1,0 +1,54 @@
+/// The one checkbox. Tasks have round ones, everything else square ones.
+namespace look
+
+pub const CHECK: f32 = 16.0
+pub const ROUND_CHECK: f32 = 18.0
+
+/// Paint the box itself in the open group, before its children. A checked one also needs `tick` over it.
+pub fn paint_check<M>(mut v: ui.View<M>, at: ui.Rect, checked: bool, round: bool, ink: ui.Color) {
+    let _ = v.paint_rect(ui.PaintRect {
+        at, fill: if checked { ink } else { ui.Color.clear() }, radius: if round { at.w * 0.5 } else { at.w * 0.25 }
+        border_w: if checked { 0.0 } else { 1.5 }, border_color: ink
+    })
+}
+
+/// The mark in a checked box that is `edge` wide. Takes all of the box, so both share one position.
+pub fn tick<M>(mut v: ui.View<M>, key: str, edge: f32, color: ui.Color) {
+    v.canvas_static(key, ui.Size { w: edge, h: edge }, |mut c| { draw_tick(mut c, 0.0, 0.0, edge, color) })
+}
+
+/// The same mark inside a canvas, for many at once.
+pub fn draw_tick(mut c: ui.canvas.Ctx, x: f32, y: f32, edge: f32, color: ui.Color) {
+    let st = ui.canvas.StrokeStyle { width: std.num.max(1.5, edge * 0.11), ink: color, caps: ui.CAP_ROUND }
+    let corner = ui.canvas.Pt.new(x + edge * 0.43, y + edge * 0.68)
+    c.line(ui.canvas.Pt.new(x + edge * 0.27, y + edge * 0.52), corner, st)
+    c.line(corner, ui.canvas.Pt.new(x + edge * 0.74, y + edge * 0.34), st)
+}
+
+/// A checkbox that only shows. Put what a click does on the row around it.
+pub fn check_box<M>(mut v: ui.View<M>, key: str, p: Palette, checked: bool, round: bool, ink: ui.Color) {
+    let edge = if round { ROUND_CHECK } else { CHECK }
+    v.row(key, ui.Box { w: .Fixed(edge), h: .Fixed(edge) }) { mut v =>
+        paint_check(mut v, ui.Rect { x: 0.0, y: 0.0, w: edge, h: edge }, checked, round, ink)
+        if checked { tick(mut v, "tick", edge, p.bg) }
+    }
+    v.decorative()
+}
+
+priv fn checkbox<M>(mut v: ui.View<M>, key: str, p: Palette, label: str, checked: bool, round: bool, ink: ui.Color, move msg: M) {
+    let hit = v.style(focus(p, ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ink.scale_alpha(0.16)), pressed_bg: .Some(ink.scale_alpha(0.24)), radius: if round { 12.0 } else { RADIUS } }))
+    v.row(key, ui.Box { w: .Fixed(24.0), h: .Fixed(24.0), align: .Center, justify: .Center, style: hit }) { mut v =>
+        check_box(mut v, "box", p, checked, round, ink)
+    }
+    v.on_click(move msg)
+    v.describe_label(label)
+    v.describe_switch(checked)
+}
+
+pub fn task_checkbox<M>(mut v: ui.View<M>, key: str, p: Palette, label: str, checked: bool, priority: str, move msg: M) {
+    checkbox(mut v, key, p, label, checked, true, priority_color(p, priority), move msg)
+}
+
+pub fn note_checkbox<M>(mut v: ui.View<M>, key: str, p: Palette, label: str, checked: bool, move msg: M) {
+    checkbox(mut v, key, p, label, checked, false, if checked { p.accent } else { p.muted }, move msg)
+}

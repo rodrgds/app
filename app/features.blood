@@ -97,13 +97,7 @@ pub fn run(mut s: State, cmd: Command) needs { std.sys.Fs, std.sys.Clock, ui.Win
         .Today => s.open_or_create("daily/${s.side.calendar.today}.md")
         .NewNote => s.create("inbox/Untitled", "")
         .NewCanvas => s.create("notes/Untitled.canvas", "{\"nodes\":[],\"edges\":[]}")
-        .Rename => {
-            let .Some(i) = s.current() else { return }
-            let field = ui.TextField {}
-            field.set(name_of(s.notes[i].path))
-            field.select_all()
-            s.naming = .Some(Naming { path: s.notes[i].path.clone(), field })
-        }
+        .Rename => s.start_naming()
         .NewTab => s.new_tab()
         .CloseTab => s.close_tab(s.at)
         .Back => s.travel(false)

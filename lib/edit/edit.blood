@@ -20,6 +20,8 @@ pub struct State {
     /// The title broken into rows, and what for.
     title_rows: Vec<str> = []
     title_of: str = ""
+    /// The app shows a field over the title.
+    pub titling: bool = false
     title_w: f32 = 0.0
     /// Height of the panel the app draws between title and text for the note's properties. The
     /// frontmatter is hidden and can't be typed in while this is set.
@@ -262,6 +264,19 @@ pub fn State.scroll_to_line(mut s: edit.State, line: u64) needs { look.Metrics }
 pub fn State.rewind(mut s: edit.State) {
     s.top = 0
     s.off = -head_h(s)
+}
+
+/// Leave the title to a field of the app, and show it.
+pub fn State.start_title(mut s: edit.State) needs { look.Metrics } {
+    s.titling = true
+    s.rewind()
+    s.settle(s.width, s.height)
+}
+
+/// Where the title is, unless it is scrolled away.
+pub fn State.title_box(s: edit.State) -> Option<ui.Rect> {
+    if s.top > 0 || s.off >= 0.0 || s.title.is_empty() { return .None }
+    .Some(rect(s.left, PAD_TOP - s.off - head_h(s), s.width, 48.0))
 }
 
 /// First editable byte of a line.

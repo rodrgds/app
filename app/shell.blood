@@ -20,6 +20,7 @@ pub enum Msg {
     WidenPreview
     /// Open the previewed page on the live site.
     OpenLive
+    OpenPath(str)
     /// A link from the site's edit buttons.
     Link(str)
     StepPicture(i64)
@@ -56,7 +57,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     v.stack("window", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
         page(s, p, mut v)
         find.draw(s.find, p, mut v) { move m => Msg.Find(move m) }
-        if s.naming is .Some(n) { rename_window(n, p, mut v) }
+        if s.naming is .Some(n) && !n.here { rename_window(n, p, mut v) }
         if s.viewer is .Some(o) { viewer(o, mut v) }
     }
     for c in commands() {
@@ -82,46 +83,15 @@ fn page(s: State, p: look.Palette, mut v: ui.View<Msg>) {
                         v.stack("note", ui.Box { w: .Fill, h: .Fill, style: clip }) { mut v =>
                             edit.draw(s.notes[i].e, p, mut v) { move m => Msg.Edit(move m) }
                             head(s, s.notes[i], p, mut v)
+                            if s.naming is .Some(n) && n.here && s.notes[i].e.title_box() is .Some(r) { title_field(n, r, p, mut v) }
                         }
                     }
                 }
                 .View(id) => place(s, id, p, mut v)
-                .Empty => blank("", "", p, mut v)
+                .Empty => start(s, p, mut v)
             }
         }
         if s.preview is .Some(pv) { preview(s, pv, p, mut v) }
-    }
-}
-
-fn tabs(s: State, p: look.Palette, mut v: ui.View<Msg>) {
-    // Room for the window buttons when the sidebar isn't under them.
-    let left: f32 = if s.side.collapsed { side.BUTTONS } else { 8.0 }
-    let line = v.style(ui.Style { bg: .Some(p.bg) })
-    v.row("tabs", ui.Box { h: .Fixed(BAR), gap: 4.0, align: .Center, pad: ui.Insets { left, right: 8.0 }, style: line }) { mut v =>
-        if s.side.collapsed { look.icon_button(mut v, "open", p, "panel-left", "Show sidebar", .Run(.ToggleSidebar)) }
-        let n = s.tabs.len().to_f32()
-        let w = std.num.clamp((s.page_width() - left - 80.0) / n - 4.0, 60.0, 200.0)
-        for i in 0..s.tabs.len() {
-            let on = i == s.at
-            let st = v.style(ui.Style {
-                radius: look.RADIUS
-                bg: .Some(if on { p.active } else { ui.Color.clear() })
-                hover_bg: .Some(if on { p.active } else { p.hover })
-                clip_children: true
-            })
-            v.row_ix(i, ui.Box { w: .Fixed(w), h: .Fixed(28.0), gap: 4.0, pad: ui.Insets { left: 10.0, right: 4.0 }, align: .Center, style: st }) { mut v =>
-                v.on_click(.PickTab(i))
-                let ink = v.style(ui.Style { color: .Some(if on { p.text } else { p.muted }), font: ui.Font.sized(13.0, ui.FACE_REGULAR), text_trim: .Cap })
-                v.text_box("label", title(s.tabs[i].page), .Fill, .Fixed(28.0), ink)
-                let x = v.style(ui.Style { radius: 4.0, hover_bg: .Some(p.line), opacity: if on { 1.0 } else { 0.0 }, hover_opacity: .Some(1.0), inherit_hover: true })
-                v.row("close", ui.Box { w: .Fixed(20.0), h: .Fixed(20.0), align: .Center, justify: .Center, style: x }) { mut v =>
-                    look.icon(mut v, "x", "x", 12.0, p.muted)
-                }
-                v.on_click(.CloseTab(i))
-                v.describe_label("Close tab")
-            }
-        }
-        look.icon_button(mut v, "new", p, "plus", "New tab", .Run(.NewTab))
     }
 }
 
@@ -145,15 +115,6 @@ fn conflict(p: look.Palette, mut v: ui.View<Msg>) {
     }
 }
 
-fn rename_window(n: Naming, p: look.Palette, mut v: ui.View<Msg>) {
-    look.modal(mut v, "rename", p, 440.0, .Dismiss) { mut v =>
-        v.col("body", ui.Box { pad: ui.Insets.all(14.0) }) { mut v =>
-            v.text_field("name", "Name", n.field, ui.FieldSpec { h: .Fixed(38.0), style: v.style(look.input_style(p)) }) { move change => Msg.Naming(move change) }
-            v.on_key(.Enter, ui.Mods {}, .Rename)
-        }
-    }
-}
-
 fn blank(heading: str, hint: str, p: look.Palette, mut v: ui.View<Msg>) {
     v.col("blank", ui.Box { w: .Fill, h: .Fill, gap: 10.0, align: .Center, justify: .Center }) { mut v =>
         if !heading.is_empty() {
@@ -170,10 +131,13 @@ fn blank(heading: str, hint: str, p: look.Palette, mut v: ui.View<Msg>) {
 pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
     needs { std.sys.Fs, std.sys.Clock, std.sys.Process, ui.WindowHost, Chooser } {
     let searching = s.finding()
+    // Doing something else keeps the name typed so far.
+    if s.naming is .Some(n) && n.here && (msg is .Edit(.Down { .. }) || msg is .PickTab(_) || msg is .Side(_) || msg is .Run(_)) { handle(mut s, .Rename, mut cmds) }
     let naming = s.naming is .Some
     handle(mut s, move msg, mut cmds)
-    if s.naming is .Some {
-        if !naming { cmds.focus(ui.key("window").child("rename").child("frame").child("card").child("body").child("name")) }
+    if s.naming is .Some(n) {
+        if !naming && n.here { cmds.focus(ui.key("window").child("root").child("main").child("note").child("title").child("name")) }
+        else if !naming { cmds.focus(ui.key("window").child("rename").child("frame").child("card").child("body").child("name")) }
     } else if s.finding() {
         if !searching { cmds.focus(find.field_id(ui.key("window"))) }
     } else if s.refocus || searching || naming {
@@ -242,7 +206,7 @@ fn handle(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
             s.naming = .Some(move n)
         }
         .Rename => {
-            let .Some(n) = std.mem.replace(mut s.naming, .None) else { return }
+            let .Some(n) = s.stop_naming() else { return }
             let name = n.field.value.trim()
             if !name.is_empty() && name != name_of(n.path) { rename(mut s, n.path, name) }
         }
@@ -267,6 +231,7 @@ fn handle(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
         }
         .WidenPreview => s.widen_preview()
         .OpenLive => if s.preview is .Some(pv) && pv.at != "" { browse(mut s, "${site.SITE_URL}${pv.at}") }
+        .OpenPath(path) => s.show(page_for(path), false)
         .Link(url) => s.open_link(url, mut cmds)
         .StepPicture(by) => s.step_picture(by)
         .CloseViewer => { s.close_viewer(); s.refocus = true }
@@ -287,7 +252,7 @@ fn handle(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
             if !s.watching { s.refresh() }
         }
         .Keep(mine) => s.settle_conflict(mine)
-        .Dismiss => { s.notice = ""; s.naming = .None }
+        .Dismiss => { s.notice = ""; let _ = s.stop_naming() }
         .Quit => {
             s.flush_tasks()
             // A second quit leaves even if something could not be saved.

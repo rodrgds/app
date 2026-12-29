@@ -53,7 +53,12 @@ fn Note.reload(mut n: Note, text: str) {
     n.saved = n.rev()
 }
 
-pub struct Naming { pub path: str, pub field: ui.TextField }
+pub struct Naming {
+    pub path: str
+    pub field: ui.TextField
+    /// Typed over the note's title rather than in a window.
+    pub here: bool = false
+}
 
 pub struct Planner { pub store: tasks.Store, pub board: board.State }
 
@@ -329,6 +334,7 @@ pub fn State.show_line(mut s: State, path: str, line: u64, new_tab: bool) needs 
 fn State.arrive(mut s: State) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
     let path = match s.tabs[s.at].page { .Note(p) => p.clone(), .View(p) => p.clone(), .Empty => "" }
     s.side.active = path.clone()
+    let _ = s.stop_naming()
     if s.find.mode is .Suggest { find.dismiss(mut s.find) }
     if path.starts_with("daily/") && (try std.time.parse_date(name_of(path))) is .Ok(d) {
         s.side.calendar.selected = .Some(d)

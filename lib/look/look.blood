@@ -21,6 +21,8 @@ pub struct Palette {
     pub hover: ui.Color
     pub active: ui.Color
     pub line: ui.Color
+    /// Around cards and buttons, and behind what is picked on a raised surface.
+    pub edge: ui.Color
     pub text: ui.Color
     pub muted: ui.Color
     pub faint: ui.Color
@@ -34,6 +36,8 @@ pub struct Palette {
     pub cyan: ui.Color
     pub blue: ui.Color
     pub purple: ui.Color
+    /// On a phone, where the modal on screen is.
+    pub sheet: Sheet = Sheet {}
 }
 
 pub fn dark() -> look.Palette {
@@ -44,6 +48,7 @@ pub fn dark() -> look.Palette {
         hover: ui.Color.from_rgb(0x1C1B1A, 1.0)
         active: ui.Color.from_rgb(0x282726, 1.0)
         line: ui.Color.from_rgb(0x262523, 1.0)
+        edge: ui.Color.from_rgb(0x343331, 1.0)
         text: ui.Color.from_rgb(0xCECDC3, 1.0)
         muted: ui.Color.from_rgb(0x878580, 1.0)
         faint: ui.Color.from_rgb(0x575653, 1.0)
@@ -69,6 +74,7 @@ pub fn light() -> look.Palette {
         hover: ui.Color.from_rgb(0xF2F0E5, 1.0)
         active: ui.Color.from_rgb(0xE6E4D9, 1.0)
         line: ui.Color.from_rgb(0xE8E6DC, 1.0)
+        edge: ui.Color.from_rgb(0xDAD8CE, 1.0)
         text: ui.Color.from_rgb(0x100F0F, 1.0)
         muted: ui.Color.from_rgb(0x6F6E69, 1.0)
         faint: ui.Color.from_rgb(0xB7B5AC, 1.0)

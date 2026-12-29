@@ -256,7 +256,7 @@ pub fn draw<M: std.Clone + std.Storable>(s: edit.State, p: look.Palette, mut v: 
     let box = v.style(ui.Style { clip_children: true })
     v.stack("editor", ui.Box { w: .Fill, h: .Fill, style: box }) { mut v =>
         let y = -s.off
-        if s.top == 0 && !s.title.is_empty() {
+        if s.top == 0 && !s.title.is_empty() && !s.titling {
             let top = y - head_h(s) + PAD_TOP
             for k in 0..s.title_rows.len() { write(mut v, s.title_rows[k], s.left, top + TITLE_ROW * k.to_f32(), s.width, 48.0, p.text, s.text_pt * 2.0, look.SERIF) }
         }

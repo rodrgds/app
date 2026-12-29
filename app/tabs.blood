@@ -1,0 +1,144 @@
+/// The tab bar, the empty tab, and giving a note another name.
+namespace app
+
+const TAB_H: f32 = 28.0
+
+fn tabs(s: State, p: look.Palette, mut v: ui.View<Msg>) {
+    // Room for the window buttons when the sidebar isn't under them.
+    let left: f32 = if s.side.collapsed { side.BUTTONS } else { 8.0 }
+    let bg = v.style(ui.Style { bg: .Some(p.bg) })
+    let count = s.tabs.len()
+    v.col("tabs", ui.Box { h: .Fixed(BAR), style: bg }) { mut v =>
+        v.row("row", ui.Box { h: .Fixed(BAR - 1.0), align: .Center, pad: ui.Insets { left, right: 8.0 } }) { mut v =>
+            if s.side.collapsed { look.icon_button(mut v, "open", p, "panel-left", "Show sidebar", .Run(.ToggleSidebar)) }
+            let w = std.num.clamp((s.page_width() - left - 80.0) / count.to_f32() - 5.0, 56.0, 200.0)
+            for i in 0..count {
+                // A line stands between two tabs that have no background of their own.
+                if i > 0 { gap(i, i != s.at && i != s.at + 1, p, mut v) }
+                tab(s, i, w, p, mut v)
+            }
+            v.rect("space", ui.Box { w: .Fixed(4.0), h: .Fixed(1.0) })
+            v.decorative()
+            look.icon_button(mut v, "new", p, "plus", "New tab", .Run(.NewTab))
+        }
+        look.divider(mut v, "line", p)
+    }
+}
+
+fn gap(i: u64, line: bool, p: look.Palette, mut v: ui.View<Msg>) {
+    let st = v.style(ui.Style { bg: .Some(if line { p.active } else { ui.Color.clear() }) })
+    v.row("gap$i", ui.Box { w: .Fixed(5.0), h: .Fixed(14.0), justify: .Center }) { mut v => v.rect("line", ui.Box { w: .Fixed(1.0), h: .Fill, style: st }) }
+    v.decorative()
+}
+
+fn tab(s: State, i: u64, w: f32, p: look.Palette, mut v: ui.View<Msg>) {
+    let on = i == s.at
+    // The only tab says where you are; there is nothing to pick or close.
+    let sole = s.tabs.len() == 1
+    let st = v.style(ui.Style {
+        radius: look.RADIUS
+        bg: .Some(if on && !sole { p.active } else { ui.Color.clear() })
+        hover_bg: .Some(if sole { ui.Color.clear() } else if on { p.active } else { p.hover })
+        clip_children: true
+    })
+    v.row_ix(i, ui.Box { w: .Fixed(if sole { std.num.max(w, 320.0) } else { w }), h: .Fixed(TAB_H), gap: 4.0, pad: ui.Insets { left: 10.0, right: 4.0 }, align: .Center, style: st }) { mut v =>
+        v.on_click(.PickTab(i))
+        let ink = v.style(ui.Style { color: .Some(if on && !sole { p.text } else { p.muted }), font: ui.Font.sized(13.0, ui.FACE_REGULAR), text_trim: .Cap })
+        v.text_box("label", title(s.tabs[i].page), .Fill, .Fixed(TAB_H), ink)
+        if !sole {
+            let x = v.style(ui.Style { radius: 4.0, hover_bg: .Some(p.line), opacity: if on { 1.0 } else { 0.0 }, hover_opacity: .Some(1.0), inherit_hover: true })
+            v.row("close", ui.Box { w: .Fixed(20.0), h: .Fixed(20.0), align: .Center, justify: .Center, style: x }) { mut v =>
+                look.icon(mut v, "x", "x", 12.0, p.muted)
+            }
+            v.on_click(.CloseTab(i))
+            v.describe_label("Close tab")
+        }
+    }
+}
+
+const START_W: f32 = 400.0
+const START_NOTES: u64 = 6
+
+/// Where most tabs go next: the notes used last, then the newest ones.
+fn State.latest(s: State) -> Vec<str> {
+    let out: Vec<str> = []
+    for path in s.recent { if out.len() < START_NOTES && vault.lookup(s.index, path) is .Some { out.push(path.clone()) } }
+    while out.len() < START_NOTES {
+        let best: Option<u64> = .None
+        for i in 0..s.index.entries.len() {
+            let e: view vault.Entry = s.index.entries[i]
+            if e.ext != "md" || e.path.starts_with("daily/") { continue }
+            if best is .Some(b) && s.index.entries[b].mtime_ms >= e.mtime_ms { continue }
+            if (out.any { path => path == e.path }) { continue }
+            best = .Some(i)
+        }
+        let .Some(b) = best else { break }
+        out.push(s.index.entries[b].path.clone())
+    }
+    out
+}
+
+/// An empty tab offers what one opens a tab for.
+fn start(s: State, p: look.Palette, mut v: ui.View<Msg>) {
+    v.col("start", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, pad: ui.Insets.xy(24.0, 0.0) }) { mut v =>
+        v.col("list", ui.Box { max_w: START_W, gap: 2.0 }) { mut v =>
+            for c in commands() {
+                let name = match c.cmd { .Switch => "search", .NewNote => "pen-line", .Today => "calendar", .Search => "file-text", _ => "" }
+                if !name.is_empty() { start_row(mut v, "do$name", name, c.name, keys(c), p, .Run(c.cmd)) }
+            }
+            v.rect("space", ui.Box { h: .Fixed(18.0) })
+            v.decorative()
+            look.section_label(mut v, "recent", p, "Recent")
+            for path in s.latest() { start_row(mut v, path, "", name_of(path), std.path.parent(path) ?? "", p, .OpenPath(path.clone())) }
+        }
+    }
+}
+
+fn start_row(mut v: ui.View<Msg>, key: str, icon: str, label: str, more: str, p: look.Palette, move msg: Msg) {
+    let st = v.style(ui.Style { radius: look.RADIUS, hover_bg: .Some(p.hover) })
+    v.row(key, ui.Box { h: .Fixed(34.0), gap: 10.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: st }) { mut v =>
+        if !icon.is_empty() { look.icon(mut v, "icon", icon, look.ICON_PT, p.muted) }
+        let ink = v.style(ui.Style { color: .Some(p.text), font: ui.Font.sized(look.UI_PT, ui.FACE_REGULAR), text_trim: .Cap })
+        v.text_box("label", label, .Fill, .Fixed(34.0), ink)
+        look.shortcut(mut v, "more", p, more)
+    }
+    v.on_click(move msg)
+    v.describe_label(label)
+}
+
+/// The title of a note becomes a field in place. Other files are named in a small window.
+fn State.start_naming(mut s: State) needs { ui.WindowHost } {
+    let .Some(i) = s.current() else { return }
+    let field = ui.TextField {}
+    field.set(name_of(s.notes[i].path))
+    field.select_all()
+    let here = s.notes[i].board is .None && !s.notes[i].e.title.is_empty()
+    if here {
+        provide { look.Metrics.Host(s.host) } { s.notes[i].e.start_title() }
+    }
+    s.naming = .Some(Naming { path: s.notes[i].path.clone(), field, here })
+}
+
+fn State.stop_naming(mut s: State) -> Option<Naming> {
+    for i in 0..s.notes.len() { s.notes[i].e.titling = false }
+    std.mem.replace(mut s.naming, .None)
+}
+
+/// The field over a note's title.
+fn title_field(n: Naming, at: ui.Rect, p: look.Palette, mut v: ui.View<Msg>) {
+    v.col("title", ui.Box { w: .Fixed(at.x + at.w + 8.0), h: .Fixed(at.y + at.h), pad: ui.Insets { left: at.x, top: at.y } }) { mut v =>
+        let st = v.style(ui.Style { color: .Some(p.text), font: ui.Font.sized(look.TEXT_PT * 2.0, look.SERIF) })
+        v.text_field("name", "Name", n.field, ui.FieldSpec { h: .Fixed(at.h), style: st }) { move change => Msg.Naming(move change) }
+        v.on_key(.Enter, ui.Mods {}, .Rename)
+        v.on_key(.Escape, ui.Mods {}, .Dismiss)
+    }
+}
+
+fn rename_window(n: Naming, p: look.Palette, mut v: ui.View<Msg>) {
+    look.modal(mut v, "rename", p, 440.0, .Dismiss) { mut v =>
+        v.col("body", ui.Box { pad: ui.Insets.all(14.0) }) { mut v =>
+            v.text_field("name", "Name", n.field, ui.FieldSpec { h: .Fixed(38.0), style: v.style(look.input_style(p)) }) { move change => Msg.Naming(move change) }
+            v.on_key(.Enter, ui.Mods {}, .Rename)
+        }
+    }
+}

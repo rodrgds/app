@@ -43,10 +43,13 @@ priv fn stroke(mut c: ui.canvas.Ctx, ops: [Op], s: f32, st: ui.canvas.StrokeStyl
     }
 }
 
+/// Lines thinner than this break up on the small sizes.
+priv const THINNEST: f32 = 1.35
+
 /// Draw a Lucide icon by name. Unknown names draw "file-text".
 pub fn icon<Msg>(mut v: ui.View<Msg>, key: str, name: str, size: f32, color: ui.Color) {
     let scale = size / 24.0
     v.canvas_static(key, ui.Size { w: size, h: size }, |mut c| {
-        lucide(mut c, name, scale, ui.canvas.StrokeStyle { width: 2.0 * scale, ink: color, caps: ui.CAP_ROUND })
+        lucide(mut c, name, scale, ui.canvas.StrokeStyle { width: std.num.max(2.0 * scale, THINNEST), ink: color, caps: ui.CAP_ROUND })
     })
 }
