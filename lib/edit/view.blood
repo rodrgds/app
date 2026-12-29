@@ -224,15 +224,18 @@ fn State.mark_of(s: edit.State, i: u64, p: look.Palette) -> Option<(str, ui.Rect
     }
 }
 
-/// Where in the note the screen is. Heights are only known near the screen, so lines are counted.
-fn State.scroll_thumb(s: edit.State, end: u64) -> Option<ui.Rect> {
-    let all = (s.doc.lines.len() - s.body).to_f32()
-    let into = if s.off > 0.0 { s.off / std.num.max(s.doc.lines[s.top].laid.h, 1.0) } else { 0.0 }
-    let before = s.top.saturating_sub(s.body).to_f32() + into
-    let shown = std.num.min(end.saturating_sub(std.num.max(s.top, s.body)).to_f32(), all)
-    if all < 1.0 || (before == 0.0 && shown >= all) { return .None }
-    let h = std.num.max(s.height * shown / all, 36.0)
-    let y = (s.height - h - 8.0) * std.num.clamp(before / std.num.max(all - 1.0, 1.0), 0.0, 1.0) + 4.0
+/// Use measured distances inside the pane and estimate only unseen lines.
+/// This also gives a single tall image a thumb that reaches both ends.
+fn State.scroll_thumb(s: edit.State, end: u64, bottom: f32) -> Option<ui.Rect> {
+    if s.height <= 44.0 || (s.at_top() && end == s.doc.lines.len() && bottom <= s.height) { return .None }
+    let row = s.text_pt * look.LINE_HEIGHT
+    let before = head_h(s) + s.off + s.top.saturating_sub(s.body).to_f32() * row
+    let after = std.num.max(bottom + (s.doc.lines.len() - end).to_f32() * row - s.height * 0.5, 0.0)
+    let range = before + after
+    if range <= 0.0 { return .None }
+    let track = s.height - 8.0
+    let h = std.num.max(track * s.height / (s.height + range), 36.0)
+    let y = (track - h) * (before / range) + 4.0
     .Some(rect(s.left * 2.0 + s.width - 9.0, y, 5.0, h))
 }
 
@@ -288,7 +291,7 @@ pub fn draw<M: std.Clone + std.Storable>(s: edit.State, p: look.Palette, mut v: 
             y += s.doc.lines[i].laid.h
             i += 1
         }
-        if s.scroll_thumb(i) is .Some(t) { fill(mut v, t.x, t.y, t.w, t.h, p.active, 2.5) }
+        if s.scroll_thumb(i, y) is .Some(t) { fill(mut v, t.x, t.y, t.w, t.h, p.active, 2.5) }
         if !s.titling && s.caret_box() is .Some(c) {
             if !s.composing.is_empty() {
                 fill(mut v, c.x, c.y, s.composing.len().to_f32() * 9.0, c.h, p.bg, 0.0)

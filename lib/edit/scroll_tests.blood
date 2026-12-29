@@ -1,0 +1,46 @@
+namespace edit
+
+test "scrolling past the end keeps the last text, table or folded diagram visible" {
+    provide { look.Metrics.Fixed } {
+        for tail in ["last\n", "| A | B |\n| - | - |\n| one | two |\n", "```mermaid\nflowchart TD\n  a --> b\n  b --> c\n```\n"] {
+            let text = "line\n".repeat(75)
+            text.push(tail)
+            let s = edit.State.open(text, "Long")
+            s.rewind()
+            s.settle(480.0, 420.0)
+            let out: Vec<edit.Action> = []
+            edit.on(mut s, .Wheel { dy: -100000.0 }, mut out)
+            let end = s.doc.end().line
+            let y = s.line_y(end)
+            assert y > 150.0 && y <= 240.0 && s.top < end
+            assert s.hit(16.0, y - 10.0).line >= 75
+            let .Some(thumb) = s.scroll_thumb(end + 1, y + s.doc.lines[end].laid.h) else { assert false; return }
+            assert (thumb.y + thumb.h - 416.0).abs() < 0.1
+            edit.on(mut s, .Wheel { dy: -200.0 }, mut out)
+            assert s.line_y(end) == y
+            edit.on(mut s, .Wheel { dy: 20.0 }, mut out)
+            assert s.line_y(end) == y + 20.0
+        }
+    }
+}
+
+test "scrolling clips inside a tall final picture and leaves a short note at the top" {
+    provide { look.Metrics.Fixed } {
+        let s = edit.State.open("![[portrait.jpg]]", "Picture")
+        s.images.push(edit.Image { target: "portrait.jpg", id: ui.ImageId { raw: 1 }, w: 360.0, h: 960.0 })
+        s.rewind()
+        s.settle(390.0, 500.0)
+        let out: Vec<edit.Action> = []
+        edit.on(mut s, .Wheel { dy: -100000.0 }, mut out)
+        let bottom = s.line_y(0) + 968.0
+        assert bottom > 225.0 && bottom <= 260.0
+        s = edit.State.open("---\nx: y\n---\nshort\n", "Notes")
+        s.set_head(.Some(65.0))
+        s.rewind()
+        s.settle(390.0, 500.0)
+        let y = s.line_y(3)
+        edit.on(mut s, .Wheel { dy: -100000.0 }, mut out)
+        assert s.at_top() && s.line_y(3) == y
+        assert s.scroll_thumb(5, s.line_y(4) + s.doc.lines[4].laid.h) is .None
+    }
+}

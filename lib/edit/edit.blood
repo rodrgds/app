@@ -174,44 +174,69 @@ pub fn State.settle(mut s: edit.State, width: f32, height: f32) needs { look.Met
     }
     s.top = std.num.min(s.top, s.doc.lines.len() - 1)
     s.lay(s.top)
-    while s.off < 0.0 && s.top > 0 {
-        s.top -= 1
-        s.lay(s.top)
-        s.off += s.doc.lines[s.top].laid.h
-    }
-    let lead = -head_h(s)
-    if s.top == 0 && s.off < lead { s.off = lead }
+    s.backfill()
     while s.top + 1 < s.doc.lines.len() && s.off >= s.doc.lines[s.top].laid.h {
         s.off -= s.doc.lines[s.top].laid.h
         s.top += 1
         s.lay(s.top)
     }
-    if s.top + 1 == s.doc.lines.len() { s.off = std.num.min(s.off, std.num.max(s.doc.lines[s.top].laid.h - 40.0, lead)) }
+    s.off = std.num.min(s.off, s.doc.lines[s.top].laid.h)
     let y = -s.off
     let i = s.top
     while i < s.doc.lines.len() && y - s.doc.lines[i].laid.lift < height {
         // The first line lays out every tile in its row.
         if i == s.top || s.doc.lines[i].laid.lift == 0.0 || s.doc.lines[i - 1].laid.gallery != s.doc.lines[i].laid.gallery { s.lay(i) }
         y += s.doc.lines[i].laid.h
-        if s.doc.lines[i].laid.in_column(s.width) {
-            if s.doc.lines[i].laid.tile is .Some && !s.doc.lines[i].laid.video && !s.doc.lines[i].laid.targets.is_empty() {
-                let target = s.doc.lines[i].laid.targets[0].clone()
-                s.want(target)
-            } else {
-                for k in 0..s.doc.lines[i].laid.targets.len() {
-                    let target = s.doc.lines[i].laid.targets[k].clone()
-                    if s.image(target) is .Some(im) && im.id.raw == 0 { s.want(target) }
-                }
-            }
-        }
         i += 1
     }
+    if i == s.doc.lines.len() && y < height && (s.top > 0 || s.off > -head_h(s)) { s.fit_end(y) }
+    for k in s.top..i { s.request_pictures(k) }
     let low = s.top.saturating_sub(200)
     let high = std.num.min(i + 200, s.doc.lines.len())
     for k in s.kept_from..std.num.min(low, s.doc.lines.len()) { s.doc.lines[k].laid = edit.Laid {} }
     for k in high..std.num.min(s.kept_to, s.doc.lines.len()) { s.doc.lines[k].laid = edit.Laid {} }
     s.kept_from = low
     s.kept_to = high
+}
+
+fn State.backfill(mut s: edit.State) needs { look.Metrics } {
+    while s.off < 0.0 && s.top > 0 {
+        s.top -= 1
+        s.lay(s.top)
+        s.off += s.doc.lines[s.top].laid.h
+    }
+    if s.top == 0 { s.off = std.num.max(s.off, -head_h(s)) }
+}
+
+/// At EOF, look back no more than one pane. Short notes stay put, longer
+/// ones keep half a pane of content even after a wheel or flick overshoot.
+fn State.fit_end(mut s: edit.State, bottom: f32) needs { look.Metrics } {
+    let first = s.top
+    let h = bottom + s.off
+    while first > 0 && h <= s.height {
+        first -= 1
+        s.lay(first)
+        h += s.doc.lines[first].laid.h
+    }
+    if first == 0 && h + head_h(s) <= s.height { s.rewind(); return }
+    if bottom < s.height * 0.5 {
+        s.off -= s.height * 0.5 - bottom
+        s.backfill()
+    }
+}
+
+fn State.request_pictures(mut s: edit.State, i: u64) {
+    if s.doc.lines[i].laid.in_column(s.width) {
+        if s.doc.lines[i].laid.tile is .Some && !s.doc.lines[i].laid.video && !s.doc.lines[i].laid.targets.is_empty() {
+            let target = s.doc.lines[i].laid.targets[0].clone()
+            s.want(target)
+        } else {
+            for k in 0..s.doc.lines[i].laid.targets.len() {
+                let target = s.doc.lines[i].laid.targets[k].clone()
+                if s.image(target) is .Some(im) && im.id.raw == 0 { s.want(target) }
+            }
+        }
+    }
 }
 
 fn head_h(s: edit.State) -> f32 { PAD_TOP + (if s.title.is_empty() { 0.0 } else { TITLE_H + TITLE_ROW * s.title_rows.len().saturating_sub(1).to_f32() }) + (s.head ?? 0.0) }

@@ -1,7 +1,7 @@
 namespace edit
 
 fn gallery_note() -> edit.State needs { look.Metrics } {
-    let s = edit.State.open("intro\n> [!gallery|row] Coast\n> ![[a.jpg]] one\n> ![[b.jpg|full]] two\n> ![[c.jpg]] three\n\nend", "")
+    let s = edit.State.open("intro\n> [!gallery|row] Coast\n> ![[a.jpg]] one\n> ![[b.jpg|full]] two\n> ![[c.jpg]] three\n\nmore\ntext\nto\nscroll\nend", "")
     for t in ["a.jpg", "b.jpg", "c.jpg"] {
         s.images.push(edit.Image { target: t.clone(), id: ui.ImageId { raw: 1 }, w: 300.0, h: 200.0 })
     }
