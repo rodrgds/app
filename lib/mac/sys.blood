@@ -10,6 +10,22 @@ const SITE: str = "https://rgo.pt/"
 
 @target(os: "macos")
 pub extern service Sys {
+    @objc_class("NSData") priv fn data_class() -> objc.ObjcClass
+    @objc("dataWithBytesNoCopy:length:freeWhenDone:") priv fn data(c: objc.ObjcClass, @ptr bytes: [u8], n: u64, free: bool) -> Option<Obj>
+    @objc_class("NSMutableDictionary") priv fn dict_class() -> objc.ObjcClass
+    @objc("dictionary") priv fn dictionary(c: objc.ObjcClass) -> Obj
+    @objc_class("NSNumber") priv fn number_class() -> objc.ObjcClass
+    @objc("numberWithBool:") priv fn boolean(c: objc.ObjcClass, value: bool) -> Obj
+    @objc("numberWithUnsignedInt:") priv fn number(c: objc.ObjcClass, value: u32) -> Obj
+    priv fn source(data: Obj, opts: Obj) -> Option<Obj> = "CGImageSourceCreateWithData"
+    priv fn thumbnail(source: Obj, index: u64, opts: Obj) -> Option<Obj> = "CGImageSourceCreateThumbnailAtIndex"
+    priv fn width(pic: Obj) -> u64 = "CGImageGetWidth"
+    priv fn height(pic: Obj) -> u64 = "CGImageGetHeight"
+    priv fn rgb() -> Option<Obj> = "CGColorSpaceCreateDeviceRGB"
+    priv fn bitmap(@ptr mut pixels: [u8], w: u64, h: u64, bits: u64, stride: u64, space: Obj, flags: u32) -> Option<Obj> = "CGBitmapContextCreate"
+    priv fn draw(context: Obj, move rect: objc.CgRect, pic: Obj) = "CGContextDrawImage"
+    priv fn release_cf(value: Obj) = "CFRelease"
+
     @objc_class("NSArray") priv fn array_class() -> objc.ObjcClass
     @objc_class("NSMutableSet") priv fn set_class() -> objc.ObjcClass
     @objc_class("NSEvent") priv fn event_class() -> objc.ObjcClass

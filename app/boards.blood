@@ -34,7 +34,7 @@ fn on_board(mut s: State, i: u64, move msg: canvas.Msg, mut cmds: ui.Cmds<Msg>)
 }
 
 /// Load the next picture, note preview or slice of text a board waits for. True when there was one.
-fn State.next_on_board(mut s: State, i: u64) -> bool needs { std.sys.Fs, ui.WindowHost } {
+fn State.next_on_board(mut s: State, i: u64) -> bool needs { std.sys.Fs, ui.WindowHost, Thumbnails } {
     let .Some(b) = std.mem.replace(mut s.notes[i].board, .None) else { return false }
     let from = s.notes[i].path.clone()
     let more = true

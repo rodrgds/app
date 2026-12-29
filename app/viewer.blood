@@ -5,33 +5,41 @@ pub struct Viewer {
     pub list: Vec<edit.Shown>
     pub at: u64
     pub from: str
+    pub pending: bool = true
     pub id: ui.ImageId = ui.ImageId { raw: 0 }
     pub size: ui.Size = ui.Size { w: 0.0, h: 0.0 }
 }
 
 const EDGE: f32 = 56.0
 
-fn State.view_picture(mut s: State, i: u64, target: str) needs { std.sys.Fs, ui.WindowHost } {
+fn State.view_picture(mut s: State, i: u64, target: str) {
     let list = s.notes[i].e.pictures()
     let at = (list.find_index { l => l.target == target }) ?? 0
     if list.is_empty() { return }
     s.viewer = .Some(Viewer { list: move list, at, from: s.notes[i].path.clone() })
-    s.step_picture(0)
 }
 
 /// Go to another picture. Only the one on screen is kept in memory.
-fn State.step_picture(mut s: State, by: i64) needs { std.sys.Fs, ui.WindowHost } {
-    let .Some(o) = std.mem.replace(mut s.viewer, .None) else { return }
-    let to = o.at.to_i64() + by
-    if to >= 0 && to < o.list.len().to_i64() {
-        release(s.host, [o.id])
-        o.at = to.to_u64()
-        let target = o.list[o.at].target.clone()
-        let path = vault.resolve(s.index, o.from, target) ?? target
-        let (id, size) = s.upload(path, ui.Size { w: s.w - EDGE * 2.0, h: s.h - EDGE * 2.0 }) ?? (ui.ImageId { raw: 0 }, ui.Size { w: 0.0, h: 0.0 })
-        o.id = id
-        o.size = size
+fn State.step_picture(mut s: State, by: i64) {
+    if std.mem.replace(mut s.viewer, .None) is .Some(o) {
+        let to = o.at.to_i64() + by
+        if to >= 0 && to < o.list.len().to_i64() {
+            o.at = to.to_u64()
+            o.pending = true
+        }
+        s.viewer = .Some(move o)
     }
+}
+
+fn State.load_viewer(mut s: State) needs { std.sys.Fs, ui.WindowHost, Thumbnails } {
+    let .Some(o) = std.mem.replace(mut s.viewer, .None) else { return }
+    release(s.host, [o.id])
+    let target = o.list[o.at].target.clone()
+    let path = vault.resolve(s.index, o.from, target) ?? target.clone()
+    let (id, size) = s.upload(path, ui.Size { w: s.w - EDGE * 2.0, h: s.h - EDGE * 2.0 }) ?? (ui.ImageId { raw: 0 }, ui.Size { w: 0.0, h: 0.0 })
+    o.id = id
+    o.size = size
+    o.pending = false
     s.viewer = .Some(move o)
 }
 

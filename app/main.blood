@@ -24,7 +24,7 @@ fn open(root: str) -> State needs { std.sys.Fs, std.sys.Clock } fails { vault.Er
 }
 
 pub fn main() -> u8 {
-    provide { ui.WindowHost, std.sys.Host, std.os.Libc, ui.desktop.Host.Live, Chooser.Native, mac.Sys, objc.MainQueueSys, objc.Runtime } {
+    provide { ui.WindowHost, std.sys.Host, std.os.Libc, ui.desktop.Host.Live, Chooser.Native, mac.Sys, objc.MainQueueSys, objc.Runtime, Thumbnails.Native } {
         let args = std.os.args()
         let dir = if args.is_empty() { home() } else { "" }
         let settings = setup(if dir.is_empty() { home() } else { dir.clone() })
@@ -175,4 +175,8 @@ pub fn main() -> u8 {
         if !dir.is_empty() { s.remember(dir) }
         0
     }
+}
+
+layer Thumbnails.Native: Thumbnails needs { mac.Sys, objc.Runtime } {
+    fn jpeg(bytes: [u8], edge: u32) -> Option<image.Image> { mac.thumbnail(bytes, edge) }
 }

@@ -1,7 +1,7 @@
 namespace app
 
 test "releasing a picture makes its slot available for the next upload" {
-    provide { std.sys.Host, ui.WindowHost } {
+    provide { std.sys.Host, ui.WindowHost, Thumbnails.Portable } {
         let w = ui.Window.open(64.0, 64.0, "pictures", .Dark, .Headless {})
         defer w.close()
         if !w.is_open() { return }

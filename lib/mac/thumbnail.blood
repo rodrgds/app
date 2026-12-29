@@ -1,0 +1,37 @@
+namespace mac
+
+/// Draw directly into the caller's RGBA buffer. Release the context before the borrow ends.
+priv fn render(pic: Obj, w: u64, h: u64, mut pixels: [u8]) -> bool needs { Sys } {
+    let .Some(space) = Sys.rgb() else { return false }
+    defer Sys.release_cf(space)
+    // kCGImageAlphaPremultipliedLast. Camera JPEGs are opaque.
+    let .Some(context) = Sys.bitmap(mut pixels, w, h, 8, w * 4, space, 1) else { return false }
+    defer Sys.release_cf(context)
+    Sys.draw(context, objc.CgRect.new(0.0, 0.0, w.to_f64(), h.to_f64()), pic)
+    true
+}
+
+/// Decode a JPEG at display resolution. The pool releases NSData's borrowed bytes
+/// before returning, after the source and thumbnail have both been released.
+pub fn thumbnail(bytes: [u8], edge: u32) -> Option<image.Image> needs { Sys, objc.Runtime } {
+    if !(std.os.target() is .MacOs) || edge == 0 || bytes.is_empty() { return .None }
+    pooled() {
+        let data = Sys.data(Sys.data_class(), bytes, bytes.len(), false)?
+        let opts = Sys.dictionary(Sys.dict_class())
+        let yes = Sys.boolean(Sys.number_class(), true)
+        Sys.put(opts, Sys.boolean(Sys.number_class(), false), string("kCGImageSourceShouldCache")?)
+        Sys.put(opts, yes, string("kCGImageSourceCreateThumbnailFromImageAlways")?)
+        Sys.put(opts, yes, string("kCGImageSourceCreateThumbnailWithTransform")?)
+        Sys.put(opts, Sys.number(Sys.number_class(), edge), string("kCGImageSourceThumbnailMaxPixelSize")?)
+        let source = Sys.source(data, opts)?
+        defer Sys.release_cf(source)
+        let pic = Sys.thumbnail(source, 0, opts)?
+        defer Sys.release_cf(pic)
+        let w = Sys.width(pic)
+        let h = Sys.height(pic)
+        if w == 0 || h == 0 || w > edge.to_u64() || h > edge.to_u64() || w * h > image.DEFAULT_MAX_PIXELS { return .None }
+        let pixels: Vec<u8> = Vec.filled(w * h * 4, 0)
+        if !render(pic, w, h, mut pixels) { return .None }
+        .Some(image.Image { w: w.to_u32(), h: h.to_u32(), pixels: move pixels })
+    }
+}

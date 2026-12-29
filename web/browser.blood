@@ -149,7 +149,7 @@ pub fn step_surface(handle: u64, now_ns: u64, kind: u32, mods: u32, a: i32, b: i
                     let _ = PageHost.queue(7, s.model.notes[i].path, s.model.notes[i].text())
                 }
             }
-            let more = s.model.next_picture()
+            let more = provide { Thumbnails.Portable } { s.model.next_picture() }
             if more { s.surface.win.invalidate() }
             let path = match s.model.tabs[s.model.at].page { .Note(p) | .View(p) => p.clone(), _ => "" }
             let typing = s.model.typing()

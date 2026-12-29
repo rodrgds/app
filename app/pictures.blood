@@ -2,9 +2,18 @@
 /// per frame, scaled to the size it is shown at, and handed to the window.
 namespace app
 
+pub service Thumbnails {
+    fn jpeg(bytes: [u8], edge: u32) -> Option<image.Image>
+}
+
+pub layer Thumbnails.Portable: Thumbnails {
+    fn jpeg(_bytes: [u8], _edge: u32) -> Option<image.Image> { .None }
+}
+
 /// Load the next picture the page is waiting for. True when there was one.
-pub fn State.next_picture(mut s: State) -> bool needs { std.sys.Fs, ui.WindowHost } {
+pub fn State.next_picture(mut s: State) -> bool needs { std.sys.Fs, ui.WindowHost, Thumbnails } {
     if s.host == 0 { return false }
+    if s.viewer is .Some(o) && o.pending { s.load_viewer(); return true }
     let id = s.place()
     if id == "notes" || id == "people" {
         if s.next_cards() { s.fit_place(); return true }
@@ -42,7 +51,7 @@ pub fn release(host: u64, ids: Vec<ui.ImageId>) needs { ui.WindowHost } {
 
 /// Decode a picture no larger than `room` needs and give it to the window. The size is in points:
 /// screenshots are saved at twice their size on this display.
-fn State.upload(mut s: State, path: str, room: ui.Size) -> Option<(ui.ImageId, ui.Size)> needs { std.sys.Fs, ui.WindowHost } {
+fn State.upload(mut s: State, path: str, room: ui.Size) -> Option<(ui.ImageId, ui.Size)> needs { std.sys.Fs, ui.WindowHost, Thumbnails } {
     let ext = std.text.lower(std.path.extension(path) ?? "")
     if ext == "svg" { return s.upload_svg(path, room) }
     if !(ext == "png" || ext == "jpg" || ext == "jpeg" || ext == "webp") { return .None }
@@ -71,10 +80,13 @@ fn State.upload_svg(mut s: State, path: str, room: ui.Size) -> Option<(ui.ImageI
 }
 
 /// Phone photos are many times larger than they are shown, and JPEG can skip that detail up front.
-fn decode(bytes: [u8], need: ui.Size) -> image.Image fails { image.Error } {
+fn decode(bytes: [u8], need: ui.Size) -> image.Image needs { Thumbnails } fails { image.Error } {
     let caps = image.Caps.default()
     let .Some(head) = image.probe(bytes, caps) else { fail image.Error.Unsupported }
     if !(head.format is .Jpeg) { return image.decode(bytes, caps)? }
+    let ratio = std.num.min(1.0, std.num.min(need.w / head.w.to_f32(), need.h / head.h.to_f32()))
+    let edge = std.num.max(1, (std.num.max(head.w, head.h).to_f32() * ratio).to_u32())
+    if Thumbnails.jpeg(bytes, edge) is .Some(pic) { return move pic }
     let scale: u32 = 1
     while scale < 8 && head.w.to_f32() * scale.to_f32() / 8.0 < need.w && head.h.to_f32() * scale.to_f32() / 8.0 < need.h { scale *= 2 }
     image.jpeg_decode_with(bytes, caps, image.JpegOptions { scale })?

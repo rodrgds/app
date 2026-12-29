@@ -242,7 +242,7 @@ fn State.bring(mut s: State, from: str, folder: str) -> Option<str> needs { std.
 }
 
 /// Load the next picture a site page shows. True when there was one.
-fn State.next_on_site(mut s: State) -> bool needs { std.sys.Fs, ui.WindowHost } {
+fn State.next_on_site(mut s: State) -> bool needs { std.sys.Fs, ui.WindowHost, Thumbnails } {
     let list = site.wanted(s.site)
     if list.is_empty() { return false }
     let want = list[0]
@@ -252,7 +252,7 @@ fn State.next_on_site(mut s: State) -> bool needs { std.sys.Fs, ui.WindowHost } 
 }
 
 /// Load the next picture among a note's properties. True when there was one.
-fn State.next_in_head(mut s: State, i: u64) -> bool needs { std.sys.Fs, ui.WindowHost } {
+fn State.next_in_head(mut s: State, i: u64) -> bool needs { std.sys.Fs, ui.WindowHost, Thumbnails } {
     if site.kind(s.notes[i].path) is .Some { return s.next_on_site() }
     let .Some(f) = std.mem.replace(mut s.notes[i].form, .None) else { return false }
     let list = form.wanted(f)

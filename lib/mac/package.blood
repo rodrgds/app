@@ -2,6 +2,9 @@ Package {
     name: "mac"
     ffi: Ffi {
         symbols: [
+            "NSData", "dataWithBytesNoCopy:length:freeWhenDone:", "NSMutableDictionary", "dictionary", "NSNumber", "numberWithBool:", "numberWithUnsignedInt:",
+            "CGImageSourceCreateWithData", "CGImageSourceCreateThumbnailAtIndex", "CGImageGetWidth", "CGImageGetHeight", "CFRelease",
+            "CGColorSpaceCreateDeviceRGB", "CGBitmapContextCreate", "CGContextDrawImage",
             "NSArray", "NSMutableSet", "NSEvent", "arrayWithObject:",
             "count", "objectAtIndex:", "addObject:", "allObjects", "removeAllObjects",
             "otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:", "postEvent:atStart:", "rgo_files_changed", "FSEventStreamCreate", "FSEventStreamSetDispatchQueue",
@@ -13,9 +16,10 @@ Package {
             "loadHTMLString:baseURL:", "URLWithString:", "NSURL", "title", "evaluateJavaScript:completionHandler:",
             "sharedAppleEventManager", "setEventHandler:andSelector:forEventClass:andEventID:", "paramDescriptorForKeyword:", "stringValue",
         ]
-        macos: Link { frameworks: ["CoreServices", "WebKit", "AppKit", "Foundation"] }
+        macos: Link { frameworks: ["ImageIO", "CoreGraphics", "CoreFoundation", "CoreServices", "WebKit", "AppKit", "Foundation"] }
     }
     deps: [
+        Dep { name: "image", source: .Blood }
         Dep { name: "objc", source: .Blood, allow_ffi: true }
     ]
 }

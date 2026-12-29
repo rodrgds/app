@@ -1,0 +1,19 @@
+namespace mac
+
+test "a camera thumbnail fits its longest edge and keeps the top row and RGBA order" {
+    if !(std.os.target() is .MacOs) { return }
+    provide { Sys, objc.Runtime } {
+        let pixels: Vec<u8> = []
+        for i in 0..8192 {
+            pixels.push(if i < 4096 { 255 } else { 0 })
+            pixels.push(0)
+            pixels.push(if i < 4096 { 0 } else { 255 })
+            pixels.push(255)
+        }
+        let bytes = image.jpeg_encode(image.Image { w: 128, h: 64, pixels: move pixels }, 90)?
+        let .Some(pic) = thumbnail(bytes.view_of(), 32) else { assert false; return }
+        assert pic.w == 32 && pic.h == 16
+        assert pic.pixels[0] > 230 && pic.pixels[2] < 25 && pic.pixels[3] == 255
+        assert pic.pixels[15 * 32 * 4 + 2] > 230
+    }
+}
