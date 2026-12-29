@@ -198,6 +198,7 @@ pub fn draw<M: std.Clone + std.Storable>(s: State, p: look.Palette, mut v: ui.Vi
                     }
                 }
             }
+            if s.editor is .Some(ed) && ed.panel { edit_panel(mut v, s, ed, p) }
         }
     }
 }

@@ -44,7 +44,7 @@ priv fn link_name(value: str) -> str {
     inner[..end].trim()
 }
 
-priv fn list_value(doc: yaml.Doc, id: yaml.NodeId, ty: Type) -> Option<str> {
+priv fn list_value(doc: yaml.Doc, id: yaml.NodeId, ty: form.Type) -> Option<str> {
     if !(doc.kind(id) is .Seq) { return .None }
     let items: Vec<str> = []
     let next = doc.first_child(id)
@@ -62,7 +62,7 @@ priv fn list_value(doc: yaml.Doc, id: yaml.NodeId, ty: Type) -> Option<str> {
     .Some(std.text.join(items, ", "))
 }
 
-priv fn read_field(mut form: Form, k: Kind, field: Field, doc: yaml.Doc, root: yaml.NodeId) {
+priv fn read_field(mut form: Form, k: Kind, field: form.Field, doc: yaml.Doc, root: yaml.NodeId) {
     let key = field.key
     let .Some(child) = doc.get(root, key) else {
         if field.required { problem(mut form, key, "Required") }

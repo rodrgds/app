@@ -89,7 +89,7 @@ test "A field edit touches only its value and rejects concurrent body changes" {
     let body = edit(mut s, "site/posts/blue.md", source)
     assert source[body..] == "Body\r\n"
     let out: Vec<Action> = []
-    on(mut s, .Edit(.Set("title", "New")), mut out)
+    on(mut s, .Edit(.Form(.Set("title", "New"))), mut out)
     let .Property(patch) = out[0] else { assert false; return }
     assert apply(patch, source)? == source.replace("'Old'", "\"New\"")
     assert (try apply(patch, "$source!")) is .Err(.Changed)
@@ -100,4 +100,31 @@ test "Every collection starts as a valid draft" {
         let .Some(d) = draft(New { place: place.clone(), title: "Day: one", day: "2026-03-15" }) else { assert false; return }
         assert check(d.path, d.text).is_empty()
     }
+}
+
+priv fn header_test(s: State, mut v: ui.View<Msg>) {
+    v.col("note", ui.Box.fill()) { mut v =>
+        header(s, 550.0, look.light(), mut v) { move msg => move msg }
+        v.spacer("body", .Fill, .Fill)
+    }
+}
+
+test "Confirmation is bound to the exact draft shown to the author" {
+    let source = "---\ntitle: First\nslug: first\npublishedAt: 2026-03-01\n---\nHello"
+    let path = "site/posts/first.md"
+    let s = new()
+    let _ = edit(mut s, path, source)
+    let out: Vec<Action> = []
+    let w = ui.Scene.open<Msg>(512, 550.0, 750.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, header_test)
+    let h = header_height(s, 550.0)
+    let .Some(box) = w.rect_of(ui.key("note").child("site-header").child("header")) else { assert false; return }
+    assert box.h == h
+    on(mut s, .Edit(.Ask(.Publish)), mut out)
+    assert out.is_empty() && header_height(s, 550.0) > h
+    let _ = edit(mut s, path, "$source!")
+    on(mut s, .Edit(.Confirm), mut out)
+    assert out.is_empty()
+    w.close()
 }

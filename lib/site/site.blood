@@ -52,6 +52,8 @@ pub struct Entry {
     pub order: f64 = 9007199254740991.0
     pub status: Status = .Draft
     pub problems: Vec<Problem> = []
+    pub section: str = ""
+    pub subsection: str = ""
     pub parent: str = ""
     pub primary: bool = false
     pub hidden: bool = false
@@ -67,6 +69,7 @@ pub struct Entry {
 pub struct State {
     /// Trusted URL configured in this vault. Never append draft content.
     pub preview_url: str = ""
+    priv auto_slug: Set<str> = Set.new()
     priv editor: Option<Editor> = .None
     pub today: str = ""
     pub place: str = "posts"
@@ -180,7 +183,9 @@ priv fn summarize(s: State, i: u64, spec: Schema, f: Form, text: str) -> Entry {
     e.rating = value(f, "rating")
     if e.kind == .Skills { e.group = "Skills" }
     if e.kind == .Use {
-        let sub = value(f, "subsection")
+        e.section = value(f, "section")
+        e.subsection = value(f, "subsection")
+        let sub = e.subsection
         e.parent = basename(link_name(value(f, "parent")))
         if sub != "" { e.group.push(" / $sub") }
         if e.group == "" && e.parent == "" { e.group = "Unsorted" }

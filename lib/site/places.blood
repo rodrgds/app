@@ -11,7 +11,7 @@ pub enum Action {
     Open(str)
     Property(Patch)
     Jump { path: str, line: u64 }
-    PickPicture { path: str, key: str }
+    PickPicture { path: str, key: str, source: form.Source }
     Publish(Request)
     OpenUrl(str)
     /// Return the current note to the in-place editor.
@@ -36,7 +36,7 @@ pub enum Msg {
     Scroll(f32)
 }
 
-priv fn panel(k: Kind) -> bool { k is .Fave | .Use | .Social }
+priv fn panel(k: Kind) -> bool { k is .Fave | .Use | .Social | .CV | .Skills }
 
 priv fn compare(a: Entry, b: Entry) -> std.Ordering {
     if a.kind == .Post {
@@ -247,6 +247,7 @@ pub fn on(mut s: State, move msg: Msg, mut out: Vec<Action>) {
             }
             if s.files.contains(d.path) { s.error = "That file already exists"; return }
             s.creating = false
+            let _ = s.auto_slug.insert(d.path.clone())
             out.push(.Create { path: d.path.clone(), text: d.text })
             visit(s, d.path, mut out)
         }

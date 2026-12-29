@@ -1,0 +1,118 @@
+namespace site
+
+priv fn op_name(op: Operation) -> str {
+    match op { .Publish => "Publish", .Update => "Update", .Unpublish => "Unpublish" }
+}
+
+priv fn reason(op: Operation) -> str {
+    match op {
+        .Publish => "Put this version on rgo.pt?"
+        .Update => "Replace the version on rgo.pt with this one?"
+        .Unpublish => "Remove this from rgo.pt and keep the draft?"
+    }
+}
+
+priv fn actions_height(ed: Editor, w: f32) -> f32 {
+    let h: f32 = if ed.confirm.is_some() || w < 360.0 { 72.0 } else { 46.0 }
+    if ed.error != "" { h += 24.0 }
+    h
+}
+
+priv fn header_size(ed: Editor, w: f32) -> f32 {
+    form.height(ed.fields, w) + actions_height(ed, w) + 1.0
+}
+
+pub fn header_height(s: State, width: f32) -> f32 {
+    if s.editor is .Some(ed) { return header_size(ed, width) }
+    0.0
+}
+
+priv fn state_line(mut v: ui.View<Msg>, e: Entry, p: look.Palette) {
+    v.text("state", status_name(e.status), v.style(font(tone(e.status, p), 13.0, ui.FACE_MEDIUM)))
+    if !e.problems.is_empty() {
+        let n = e.problems.len()
+        let label = if n == 1 { "1 problem" } else { "$n problems" }
+        v.text("problems", label, v.style(font(p.red, 13.0, ui.FACE_MEDIUM)))
+        v.on_click(.Edit(.Jump(e.problems[0].line)))
+    }
+}
+
+priv fn actions(mut v: ui.View<Msg>, ed: Editor, e: Entry, p: look.Palette, w: f32) {
+    if ed.error != "" { line(mut v, "error", ed.error, p.red, 13.0, 24.0) }
+    if ed.confirm is .Some(op) {
+        line(mut v, "question", reason(op), p.text, 15.0, 30.0, ui.FACE_MEDIUM)
+        v.row("confirm", ui.Box { h: .Fixed(42.0), align: .Center, justify: .End, gap: 6.0 }) { mut v =>
+            look.text_button(mut v, "cancel", p, "Cancel", .Plain, .Edit(.Cancel))
+            look.text_button(mut v, "accept", p, op_name(op), .Primary, .Edit(.Confirm))
+            v.key(.Escape, ui.Mods {}, .Edit(.Cancel))
+        }
+        return
+    }
+    if w < 360.0 {
+        v.row("line", ui.Box { h: .Fixed(26.0), gap: 8.0, align: .Center }) { mut v => state_line(mut v, e, p) }
+    }
+    v.row("publish", ui.Box { h: .Fixed(46.0), align: .Center, gap: 6.0 }) { mut v =>
+        if w >= 360.0 { state_line(mut v, e, p) }
+        v.spacer("gap", .Fill, .Fill)
+        if e.status == .Changed && w > 450.0 {
+            look.text_button(mut v, "remove", p, "Unpublish", .Plain, .Edit(.Ask(.Unpublish)))
+        } else if e.status == .Changed {
+            look.icon_button(mut v, "remove", p, "eye-off", "Unpublish", .Edit(.Ask(.Unpublish)))
+        }
+        look.text_button(mut v, "preview", p, "Preview", .Plain, .Edit(.Preview))
+        let op = primary(e)
+        look.text_button(mut v, "action", p, op_name(op), if op == .Unpublish || !can_publish(e) { .Plain } else { .Primary }, .Edit(.Ask(op)))
+    }
+}
+
+priv fn render_header(mut v: ui.View<Msg>, ed: Editor, e: Entry, w: f32, p: look.Palette) {
+    v.col("header", ui.Box { h: .Fixed(header_size(ed, w)) }) { mut v =>
+        form.draw(ed.fields, w, p, mut v) { move m => Msg.Edit(.Form(move m)) }
+        actions(mut v, ed, e, p, w)
+        look.divider(mut v, "rule", p)
+    }
+}
+
+/// Place this inside the same scrolling column as the body.
+pub fn header<M: std.Clone + std.Storable>(s: State, width: f32, p: look.Palette, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let .Some(ed) = s.editor else { return }
+    v.scope("site-header", |move msg: Msg| -> M { wrap(move msg) }) { mut v =>
+        render_header(mut v, ed, s.entries[ed.i], width, p)
+    }
+}
+
+priv fn edit_panel(mut v: ui.View<Msg>, s: State, ed: Editor, p: look.Palette) {
+    let e: view Entry = s.entries[ed.i]
+    let w = std.num.clamp(s.width - 80.0, 180.0, 500.0)
+    let room = std.num.max(120.0, s.height - std.num.min(128.0, s.height * 0.15) - 102.0 - actions_height(ed, w))
+    let h = std.num.min(form.height(ed.fields, w), room)
+    look.modal(mut v, "panel", p, w + 40.0, .Edit(.Close)) { mut v =>
+        v.col("inner", ui.Box { pad: ui.Insets.xy(20.0, 12.0), gap: 4.0 }) { mut v =>
+            v.row("controls", ui.Box { h: .Fixed(38.0), gap: 4.0, align: .Center }) { mut v =>
+                if e.kind is .Use | .Fave | .Social | .Skills {
+                    look.icon_button(mut v, "earlier", p, "arrow-up", "Move earlier", .Edit(.Shift(true)))
+                    look.icon_button(mut v, "later", p, "arrow-down", "Move later", .Edit(.Shift(false)))
+                }
+                v.spacer("fill", .Fill, .Fill)
+                look.text_button(mut v, "open", p, "Open note", .Plain, .Edit(.Note))
+                look.icon_button(mut v, "close", p, "x", "Close", .Edit(.Close))
+            }
+            v.scroll("properties", ui.Box { h: .Fixed(h) }) { mut v =>
+                form.draw(ed.fields, w, p, mut v) { move m => Msg.Edit(.Form(move m)) }
+            }
+            look.divider(mut v, "rule", p)
+            actions(mut v, ed, e, p, w)
+        }
+    }
+}
+
+/// Register an uploaded image in the overview and in the active picture well.
+pub fn image_ready(mut s: State, path: str, image: Image) {
+    if std.mem.replace(mut s.editor, .None) is .Some(ed) {
+        if s.entries[ed.i].picture == path {
+            ed.fields.thumbnails.insert(ed.fields.hero.clone(), form.Thumbnail { id: image.id, w: image.w, h: image.h })
+        }
+        s.editor = .Some(move ed)
+    }
+    s.images.insert(path.clone(), image)
+}

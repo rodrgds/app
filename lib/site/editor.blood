@@ -6,6 +6,7 @@ pub struct Patch {
     pub path: str
     pub key: str
     pub value: vault.Value
+    priv slug: str = ""
     priv expected: [u8; 32]
 }
 
@@ -19,36 +20,30 @@ pub struct Request {
     priv exists: bool
 }
 
+@derive(Copy)
 pub enum Error { Changed, BadHeader, Invalid, BadMedia, NotPicture, InvalidDate }
 
 pub fn apply(patch: Patch, text: str) -> str fails { Error } {
     if std.hash.blake3(text) != patch.expected { fail .Changed }
-    vault.set_property(text, patch.key, patch.value) ?? fail .BadHeader
+    let edited = vault.set_property(text, patch.key, patch.value) ?? fail .BadHeader
+    if patch.slug == "" { return edited }
+    vault.set_property(edited, "slug", .Text(patch.slug.clone())) ?? fail .BadHeader
 }
 
 priv struct Editor {
     i: u64
-    spec: Schema
-    form: Form
+    fields: form.State
     path: str
     digest: [u8; 32]
     panel: bool
-    more: bool = false
-    active: str = ""
-    input: ui.TextField = ui.TextField {}
     error: str = ""
     confirm: Option<Operation> = .None
 }
 
 pub enum Edit {
-    Begin(str, ui.Id)
-    Input(ui.FieldChange)
-    Save
-    Set(str, str)
+    Form(form.Msg)
     Cancel
     Close
-    More
-    Picture(str)
     Preview
     Note
     Jump(u64)
@@ -72,12 +67,12 @@ pub fn edit(mut s: State, path: str, text: str, in_panel: bool = false) -> u64 {
     let body = form.body
     let entry = summarize(s, i, spec, form, text)
     s.entries[i] = move entry
-    let ed = Editor { i, path: path.clone(), spec, form, digest: std.hash.blake3(text), panel: in_panel }
+    let fields = properties(s, i, text, move spec, move form)
+    let ed = Editor { i, path: path.clone(), fields, digest: std.hash.blake3(text), panel: in_panel }
     if std.mem.replace(mut s.editor, .None) is .Some(old) && old.path == path {
-        ed.more = old.more
+        ed.fields.more = old.fields.more
         if old.digest == ed.digest {
-            ed.active = old.active
-            ed.input = old.input
+            ed.fields = old.fields
             ed.confirm = old.confirm
             ed.error = old.error
         }
@@ -88,65 +83,6 @@ pub fn edit(mut s: State, path: str, text: str, in_panel: bool = false) -> u64 {
 }
 
 pub fn close(mut s: State) { s.editor = .None }
-
-priv fn current(ed: Editor, key: str) -> str {
-    if ed.form.values.get_view(key) is .Some(v) { return v.to_owned() }
-    ""
-}
-
-// Commas inside quoted items belong to the item. The formatter uses the
-// same escaping as vault.set_property for quotes, commas and newlines.
-priv fn parse_list(raw: str, links: bool) -> Option<vault.Value> {
-    let items: Vec<vault.Value> = []
-    let at: u64 = 0
-    while at < raw.len() {
-        let start = at
-        let quoted = false
-        while at < raw.len() {
-            let b = raw.byte(at)
-            if quoted && b == '\\' && at + 1 < raw.len() { at += 2; continue }
-            if b == '"' { quoted = !quoted }
-            if b == ',' && !quoted { break }
-            at += 1
-        }
-        let item = raw[start..at].trim()
-        at += 1
-        if item == "" { continue }
-        if item.starts_with("\"") { item = std.json.decode<str>(item) ?? return .None }
-        if links && !item.starts_with("[[") { item = "[[$item]]" }
-        items.push(.Text(move item))
-    }
-    .Some(.List(move items))
-}
-
-priv fn typed(field: Field, raw: str) -> Option<vault.Value> {
-    let text = raw.trim()
-    if text == "" && !field.required && !(field.ty is .List | .Links | .Episodes) { return .Some(.Null) }
-    match field.ty {
-        .Switch => .Some(.Bool(text == "true"))
-        .Number | .Rating | .Integer => {
-            let x = std.num.parse_f64(text) ?? return .None
-            if !std.f64.is_finite(x) { return .None }
-            .Some(.Num(x))
-        }
-        .List | .Links | .Episodes => parse_list(raw, field.ty == .Links)
-        .Picture | .Link => .Some(.Text(if text.starts_with("[[") { text } else { "[[$text]]" }))
-        .Day | .Month | .Slug | .Choice => .Some(.Text(move text))
-        _ => .Some(.Text(raw.clone()))
-    }
-}
-
-priv fn change(mut ed: Editor, key: str, raw: str, mut out: Vec<Action>) {
-    let index = ed.spec.fields.find_index { f => f.key == key } ?? return
-    let field: view Field = ed.spec.fields[index]
-    let .Some(v) = typed(field, raw) else {
-        ed.error = if field.ty is .List | .Episodes | .Links { "Check the quotes in this list" } else { "Enter a number" }
-        return
-    }
-    ed.active = ""
-    if raw == current(ed, key) { return }
-    out.push(.Property(Patch { path: ed.path.clone(), key: key.clone(), value: move v, expected: ed.digest }))
-}
 
 priv fn shift(mut ed: Editor, s: State, up: bool, mut out: Vec<Action>) {
     let at = s.order.find_index { i => i == ed.i } ?? return
@@ -166,7 +102,7 @@ priv fn shift(mut ed: Editor, s: State, up: bool, mut out: Vec<Action>) {
         if other == target { ed.error = "These items share an order. Set Order under More."; return }
         value = (target + other) / 2.0
     }
-    change(mut ed, "order", std.json.encode(value), mut out)
+    forward(mut ed, s, .Set("order", std.json.encode(value)), mut out)
 }
 
 priv fn can_publish(e: Entry) -> bool {
@@ -183,24 +119,8 @@ priv fn edit_event(mut s: State, move msg: Edit, mut out: Vec<Action>) {
     let entry: view Entry = s.entries[ed.i]
     ed.error = ""
     match move msg {
-        .Begin(key, id) => {
-            ed.input = ui.TextField {}
-            ed.input.set(current(ed, key))
-            ed.input.select_all()
-            ed.active = move key
-            ed.confirm = .None
-            out.push(.Focus(id))
-        }
-        .Input(change) => { let _ = ed.input.apply_change(change) }
-        .Save => {
-            let key = ed.active.clone()
-            let raw = ed.input.value.clone()
-            change(mut ed, key, raw, mut out)
-        }
-        .Set(key, raw) => change(mut ed, key, raw, mut out)
-        .Cancel => { ed.confirm = .None; ed.active = "" }
-        .More => ed.more = !ed.more
-        .Picture(key) => out.push(.PickPicture { path: ed.path.clone(), key: move key })
+        .Form(m) => forward(mut ed, s, move m, mut out)
+        .Cancel => ed.confirm = .None
         .Preview => {
             let url = s.preview_url
             if url.starts_with("https://") || url.starts_with("http://") { out.push(.OpenUrl(url.clone())) }
@@ -222,5 +142,59 @@ priv fn edit_event(mut s: State, move msg: Edit, mut out: Vec<Action>) {
             }
         }
     }
+    if out.get_view(out.len().saturating_sub(1)) is .Some(.Property(patch)) && patch.key == "slug" { let _ = s.auto_slug.remove(ed.path) }
     s.editor = .Some(move ed)
+}
+
+priv fn properties(s: State, i: u64, text: str, move spec: Schema, move data: Form) -> form.State {
+    let entry: view Entry = s.entries[i]
+    let fields = form.new(text, move spec.fields, move data.values)
+    fields.named = true
+    fields.today = s.today.clone()
+    if panel(entry.kind) { fields.hero = spec.picture }
+    for f in mut fields.fields {
+        for prob in entry.problems {
+            if prob.key == f.key { f.problem = prob.message.clone(); f.line = prob.line; break }
+        }
+        if f.key == "kind" { f.options = choices(entry.kind) }
+        if f.key == "section" || f.key == "subsection" || f.ty is .Link | .Links {
+            for other in s.entries {
+                if other.path == entry.path { continue }
+                if entry.kind == .Use && other.kind != .Use { continue }
+                if f.ty == .Links && !(other.kind is .CV | .Post) { continue }
+                let name = match f.key {
+                    "section" => other.section.clone()
+                    "subsection" => other.subsection.clone()
+                    _ => basename(other.path)
+                }
+                if name != "" && !f.options.contains(name) { f.options.push(move name) }
+            }
+        }
+    }
+    if s.images.get_view(entry.picture) is .Some(pic) {
+        fields.thumbnails.insert(fields.hero.clone(), form.Thumbnail { id: pic.id, w: pic.w, h: pic.h })
+    }
+    fields
+}
+
+priv fn forward(mut ed: Editor, s: State, move msg: form.Msg, mut out: Vec<Action>) {
+    let actions: Vec<form.Action> = []
+    form.on(mut ed.fields, move msg, mut actions)
+    ed.confirm = .None
+    for action in actions {
+        match action {
+            .Focus(id) => out.push(.Focus(id))
+            .Jump(line) => out.push(.Jump { path: ed.path.clone(), line })
+            .OpenUrl(url) => out.push(.OpenUrl(url.clone()))
+            .Image(key, source) => out.push(.PickPicture { path: ed.path.clone(), key: key.clone(), source: source.clone() })
+            .Change(patch) => {
+                let .Some(v) = patch.value else { continue }
+                let slug = ""
+                if patch.key == ed.fields.fields[0].key && s.auto_slug.contains(ed.path) && s.entries[ed.i].kind != .Page {
+                    if v is .Text(title) { slug = slugify(title) }
+                }
+                out.push(.Property(Patch { path: ed.path.clone(), key: patch.key.clone(), value: v.clone(), expected: ed.digest, slug }))
+            }
+        }
+    }
 }
