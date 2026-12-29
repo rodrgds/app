@@ -160,7 +160,7 @@ priv fn result(e: vault.Entry, doc: Document, terms: [Term]) -> Option<Row> {
         if found == term.exclude { return .None }
     }
     let row = Row {
-        path: e.path.clone(), title: move shown, detail: e.folder.clone(), modified: e.mtime_ms
+        path: e.path.clone(), title: shown.to_owned(), detail: e.folder.clone(), modified: e.mtime_ms
         score: title_hits, count, marks: highlights(title, terms, 0, title.text.len())
     }
     let i: u64 = 0

@@ -108,45 +108,56 @@ pub fn properties() -> Vec<str> { ["title", "name", "label"] }
 
 /// What a note is called in a list. Website entries have a slug for a file name, so theirs is the
 /// name they carry on the site.
-priv fn shown_name(e: vault.Entry) -> str {
+priv fn shown_name(e: vault.Entry) -> view str from { e } {
     if e.path.starts_with("site/") {
         for p in e.props {
             if !(p.name == "title" || p.name == "name" || p.name == "label") { continue }
-            if p.value is .Text(name) && !name.trim().is_empty() { return name.clone() }
+            if p.value is .Text(name) && !name.trim_view().is_empty() { return name }
         }
     }
-    e.name.clone()
+    e.name
 }
 
 priv fn note(mut m: fuzzy.Matcher, query: str, e: vault.Entry, recent: u64) -> Option<Row> {
     let shown = shown_name(e)
-    let row = Row { path: e.path.clone(), title: shown.clone(), detail: e.folder.clone(), modified: e.mtime_ms, recent }
-    if query.is_empty() { return .Some(move row) }
-    row.score = std.i64.MIN
-    if fuzzy_hit(mut m, query, shown) is .Some(hit) {
-        row.score = hit.score + 8
-        row.marks = hit.marks.clone()
-    }
-    if shown != e.name && fuzzy_hit(mut m, query, e.name) is .Some(hit) && hit.score > row.score {
-        row.score = hit.score
-        row.marks = hit.marks.clone()
-        row.title = e.name.clone()
-    }
-    for alias in e.aliases {
-        if fuzzy_hit(mut m, query, alias) is .Some(hit) && hit.score > row.score {
-            row.score = hit.score
-            row.marks = hit.marks.clone()
-            row.alias = alias.clone()
-            row.title = "$alias  ·  ${e.name}"
+    let best = Hit { score: 0 }
+    let use_name = false
+    let alias: Option<u64> = .None
+    let path_hit = false
+    if !query.is_empty() {
+        best.score = std.i64.MIN
+        if move fuzzy_hit(mut m, query, shown) is .Some(hit) {
+            best = move hit
+            best.score += 8
         }
+        if shown != e.name && move fuzzy_hit(mut m, query, e.name) is .Some(hit) && hit.score > best.score {
+            best = move hit
+            use_name = true
+        }
+        for i in 0..e.aliases.len() {
+            if move fuzzy_hit(mut m, query, e.aliases[i]) is .Some(hit) && hit.score > best.score {
+                best = move hit
+                alias = .Some(i)
+            }
+        }
+        if move fuzzy_hit(mut m, query, e.path) is .Some(hit) && hit.score - 16 > best.score {
+            best = move hit
+            best.score -= 16
+            path_hit = true
+        }
+        if best.score == std.i64.MIN { return .None }
     }
-    if fuzzy_hit(mut m, query, e.path) is .Some(hit) && hit.score - 16 > row.score {
-        row.score = hit.score - 16
-        row.alias = ""
-        row.title = e.name.clone()
-        row.marks.clear()
+    let title = if path_hit || use_name { e.name.clone() } else { shown.to_owned() }
+    let row = Row { path: e.path.clone(), title: move title, detail: e.folder.clone(), modified: e.mtime_ms, recent, score: best.score }
+    if !path_hit {
+        if alias is .Some(i) {
+            row.alias = e.aliases[i].clone()
+            row.title = "${row.alias}  ·  ${e.name}"
+        }
+        row.marks = move best.marks
+    } else {
         let split = if e.folder.is_empty() { 0 } else { e.folder.len() + 1 }
-        for span in hit.marks {
+        for span in best.marks {
             if span.start < e.folder.len() {
                 row.detail_marks.push(Span { start: span.start, end: std.num.min(span.end, e.folder.len()) })
             }
@@ -156,7 +167,6 @@ priv fn note(mut m: fuzzy.Matcher, query: str, e: vault.Entry, recent: u64) -> O
             }
         }
     }
-    if row.score == std.i64.MIN { return .None }
     .Some(move row)
 }
 
