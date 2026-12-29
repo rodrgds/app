@@ -217,9 +217,13 @@ pub fn put(mut s: State, index: vault.Index, card: Preview, text: str) {
     let picture = ""
     let state = mark.State.Start
     let out = mark.Line {}
+    // The text of a diagram says little on a card.
+    let diagram = false
     for raw in text.lines() {
         if lines.len() == LINES { break }
         state = mark.line(raw, state, mut out)
+        if out.block is .Fence { diagram = out.kind == "mermaid" }
+        if out.block is .Code && diagram { continue }
         for t in out.targets {
             if picture.is_empty() && is_picture(t) { picture = vault.resolve(index, path, t) ?? "" }
         }

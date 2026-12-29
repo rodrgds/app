@@ -126,6 +126,16 @@ test "the filter still finds text in a preview far below the screen" {
     }
 }
 
+test "a card leaves out the text of a diagram, not of other code" {
+    let index = sample()
+    let s = new(.Notes)
+    refresh(mut s, index)
+    let card = wants(s)[0]
+    put(mut s, index, card, "Before\n```mermaid\nflowchart LR\nA --> B\n```\n```sh\nls\n```\nAfter\n")
+    let i = s.cards.find_index { c => !c.stale } ?? { assert false; return }
+    assert s.cards[i].lines.map { l => l.text.clone() } == ["Before", "ls", "After"]
+}
+
 test "a canvas has a card among the notes, which asks for no text" {
     let index = sample()
     index.entries.push(vault.Entry { name: "Plan", ext: "canvas", ..entry("notes/Plan.canvas", 7) })
