@@ -186,3 +186,27 @@ test "deleting a parent leaves another family's subtask metadata untouched" {
         assert subtasks(load(root, "2027-01-03")?, "b")[0].order == 87
     }
 }
+
+test "adding goals creates a quarter and appends without reformatting its notes" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("tinta-new-goals")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let root = temp.path()
+        let day = "2027-01-03"
+        let file = "$root/quarters/2027-Q1.md"
+        let add = Change.AddGoal { quarter: "2027-Q1", text: "Ler [[Livro]]" }
+        apply(root, day, add)?
+        assert std.sys.Fs.read_text(file)? == "- [ ] Ler [[Livro]]\n"
+        let original = "\u{feff}---\r\ncustom: 42\r\n...\r\n- [ ] Existing\r\n\r\n"
+        std.sys.write_text(file, original)?
+        let previous = load(root, day)?
+        apply(root, day, add)?
+        assert std.sys.Fs.read_text(file)? == "$original- [ ] Ler [[Livro]]\r\n"
+        assert (try apply(root, day, .ToggleGoal(previous.goals[0].clone()))) is .Err(.Changed(_))
+        std.sys.write_text(file, "# Plans\r\nNo final newline")?
+        apply(root, day, add)?
+        assert (try apply(root, day, .AddGoal { quarter: "2027-Q5", text: "No" })) is .Err(.Invalid(_))
+        assert (try apply(root, day, .AddGoal { quarter: "2027-Q1", text: "Two\nlines" })) is .Err(.Invalid(_))
+        assert std.sys.Fs.read_text(file)? == "# Plans\r\nNo final newline\r\n- [ ] Ler [[Livro]]"
+    }
+}

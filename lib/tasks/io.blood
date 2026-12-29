@@ -75,3 +75,16 @@ priv fn toggle_goal(root: str, g: Goal) needs { std.sys.Fs } fails { Error } {
     let mark = if g.done { " " } else { "x" }
     replace_file(root, path, "${doc.text[..at]}$mark${doc.text[at+1..]}", doc.version)?
 }
+
+priv fn add_goal(root: str, quarter: str, text: str) needs { std.sys.Fs } fails { Error } {
+    if !valid_quarter(quarter) { fail .Invalid("quarter") }
+    if text.trim_view().is_empty() || text.contains("\r") || text.contains("\n") { fail .Invalid("goal") }
+    let path = "quarters/$quarter.md"
+    let line = "- [ ] $text"
+    let .Some(doc) = read_document(root, path)? else {
+        return write_file(root, path, .None, "$line\n")?
+    }
+    let eol = if doc.text.contains("\r\n") { "\r\n" } else { "\n" }
+    let suffix = if doc.text.is_empty() || doc.text.ends_with("\n") { "$line$eol" } else { "$eol$line" }
+    replace_file(root, path, "${doc.text}$suffix", doc.version)?
+}

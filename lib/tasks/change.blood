@@ -25,6 +25,7 @@ pub enum Change {
     /// ID, include subtasks. Otherwise promote direct children.
     Delete(str, bool)
     ToggleGoal(Goal)
+    AddGoal { quarter: str, text: str }
 }
 
 priv fn position(s: Store, id: str) -> u64 fails { Error } {
@@ -170,10 +171,8 @@ pub fn save(root: str, today: str) needs { std.sys.Fs } fails { Error } {
 
 /// Reload before every command. Patches affect only the requested fields.
 pub fn apply(root: str, today: str, change: Change) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
-    if change is .ToggleGoal(g) {
-        toggle_goal(root, g)?
-        return
-    }
+    if change is .ToggleGoal(g) { return toggle_goal(root, g)? }
+    if change is .AddGoal { quarter, text } { return add_goal(root, quarter, text)? }
     let s = snapshot(root, today)?
     match change {
         .Create(t) => add(mut s, t, today)?
@@ -191,7 +190,7 @@ pub fn apply(root: str, today: str, change: Change) needs { std.sys.Fs, std.sys.
         .Move(id, due, ordered, before) => move_day(mut s.store, id, due, ordered, before)?
         .ReorderSubtask(id, target, after) => reorder_child(mut s.store, id, target, after)?
         .Delete(id, children) => remove_task(mut s.store, id, children)?
-        .ToggleGoal(_) => return
+        .ToggleGoal(_) | .AddGoal { .. } => return
     }
     flush(root, mut s)?
 }
