@@ -13,6 +13,9 @@ priv struct EventContext {
 
 pub linear struct Changes { priv stream: Obj, priv paths: Obj, priv root: str }
 
+// A directory event may stand for edits to any of its descendants, including open notes.
+const RESCAN: u32 = std.sys.PAL_WATCH_DARWIN_LOST | 0x20000
+
 /// FileEvents, WatchRoot and UseCFTypes (an NSArray of NSString paths).
 const SETTINGS: u32 = 0x10 | 0x04 | 0x01
 
@@ -21,7 +24,7 @@ pub fn files_changed(_stream: Obj, set: Obj, n: u64, paths: Obj, flags: std.ffi.
     provide { Sys, std.Unsafe } {
         for i in 0..n {
             // FSEvents supplies one flag word per path. Never keep either callback buffer.
-            if (flags.read_at(i) & std.sys.PAL_WATCH_DARWIN_LOST) != 0 || Sys.count(set) >= 1024 {
+            if (flags.read_at(i) & RESCAN) != 0 || Sys.count(set) >= 1024 {
                 if string("") is .Some(all) { Sys.insert(set, all) }
                 break
             }

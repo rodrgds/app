@@ -104,6 +104,11 @@ pub fn main() -> u8 {
                     // A moved root or lost events can invalidate the stream as well as the index.
                     if move std.mem.replace(mut stream, mac.Changes.open(root)) is .Some(old) { old.close() }
                     s.watching = stream is .Some
+                } else if frames == 1 {
+                    // Catch up once after the main queue starts delivering events, including
+                    // edits coalesced with the initial listing. A rescan above already does this.
+                    s.refresh()
+                    r.invalidate_all()
                 }
                 if !paths.is_empty() { s.sync(paths); r.invalidate_all() }
             }

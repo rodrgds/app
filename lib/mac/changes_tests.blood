@@ -15,15 +15,22 @@ test "the main queue receives a replaced note without polling the vault" {
         let .Some(c) = Changes.open(t.path()) else { assert false; return }
         defer c.close()
         assert c.drain().is_empty()
-        std.sys.write_text(path, "changed")?
         let .Some(mode) = string("kCFRunLoopDefaultMode") else { assert false; return }
-        let start = std.sys.Clock.now()
-        let seen = false
-        while std.sys.Clock.now() - start < 2000000000 {
-            let _ = RunLoop.run(mode, 0.1, true)
-            let paths = c.drain()
-            if paths.contains("Café.md") { seen = true; break }
+        for text in ["changed", "again"] {
+            std.sys.write_text(path, text)?
+            let start = std.sys.Clock.now()
+            let seen = false
+            while std.sys.Clock.now() - start < 2000000000 {
+                let _ = RunLoop.run(mode, 0.1, true)
+                let paths = c.drain()
+                // Creation of the temporary root can share the first batch. In that case
+                // the app rescans. The subsequent edit must arrive as an exact file path.
+                if paths.contains("Café.md") || (text == "changed" && paths.contains("")) {
+                    seen = true
+                    break
+                }
+            }
+            assert seen
         }
-        assert seen
     }
 }
