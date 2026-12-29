@@ -85,9 +85,22 @@ export async function files() {
   if (!snapshot) { snapshot = await bundle(); await cache(snapshot); }
   let view = replay(snapshot.rows, queue);
   const changes = Array.from(view.values()).reverse();
-  let active, emit, pending, flushing, retry, conflict, failed = false, revision=0;
+  let active, emit, pending, flushing, retry, conflict, refused, failed = false, revision=0;
+  const recovery=document.querySelector("aside");
+  recovery.querySelector("a").onclick=e=>{
+    const url=URL.createObjectURL(new Blob([JSON.stringify(queue)],{type:"application/json"}));
+    e.currentTarget.href=url;
+    setTimeout(()=>URL.revokeObjectURL(url),30000);
+  };
+  recovery.querySelector("button").onclick=()=>{
+    refused=null;
+    status();
+    flush();
+  };
   function status() {
-    notice.textContent = failed ? "Storage full. Keep this window open." :
+    recovery.hidden=!refused;
+    notice.textContent = refused ? "Can’t save "+refused+". Local changes are waiting." :
+      failed ? "Storage full. Keep this window open." :
       conflict ? "Another copy changed. Open the note to resolve." :
       !navigator.onLine || retry ? (queue.length ? "Offline · saved on this device" : "Offline") :
       queue.length ? "Saving…" : "";
@@ -139,7 +152,7 @@ export async function files() {
     }
   }
   async function flush() {
-    if (flushing || conflict || failed || !queue.length) return;
+    if (flushing || conflict || refused || !queue.length) return;
     flushing = true;
     try {
       while (queue.length) {
@@ -156,11 +169,13 @@ export async function files() {
           } else if (op.op==="upload" && remote && await uploaded(op)) {
             version=remote.version;
           } else {
+            if (op.op!=="create" && op.op!=="write") { refused=op.path; return; }
             conflict = {op, remote};
             changes.push(remote || {path:op.path, removed:true});
             emit(101); status(); return;
           }
         } else {
+          if (response.status>=400 && response.status<500) { refused=op.path; return; }
           if (!response.ok) throw Error("Save refused");
           version = await response.text();
         }
@@ -182,8 +197,16 @@ export async function files() {
     finally { flushing = false; status(); }
   }
   function enqueue(code, name, data) {
+    if (code===7) {
+      // The note remains editable while the conflict bar is open.
+      if (name!==conflict?.op.path) return false;
+      const last=queue.findLast(op=>op.path===name);
+      if (last) last.text=data;
+      return persist();
+    }
     if (code === 5 || code === 6) {
       if (!conflict || name !== conflict.op.path) return true;
+      if (code===5) { conflict.keeping=true; return true; }
       for (let i=queue.length-1;i>=0;i--) if (queue[i].path === name) queue.splice(i,1);
       if (conflict.remote) view.set(name,conflict.remote);
       else view.delete(name);
@@ -191,7 +214,8 @@ export async function files() {
     }
     if (!name.startsWith("v/")) return false;
     const path = name.slice(2);
-    const previous = view.get(path);
+    const keeping=conflict?.keeping && path===conflict.op.path;
+    const previous = keeping ? conflict.remote : view.get(path);
     let op;
     if (code === 3) {
       const to = data.slice(2);
@@ -199,6 +223,18 @@ export async function files() {
     } else if (code === 4) op = change("upload",path,data);
     else op = change(code === 1 ? "write" : "create",path,data);
     op.version = previous?.version || "";
+    if (keeping) {
+      // Replace the stale journal entry only after the app successfully
+      // prepared its write against the version returned by the server.
+      const saved=queue.slice();
+      for (let i=queue.length-1;i>=0;i--) if (queue[i].path===path) queue.splice(i,1);
+      queue.unshift(op);
+      if (!persist()) { queue.splice(0,queue.length,...saved); return false; }
+      conflict=null;
+      view.set(path,local(path,data,op.version));
+      setTimeout(flush);
+      return true;
+    }
     const tail = queue.at(-1);
     const combine=op.op==="write" && tail && tail!==queue[0] && tail.path===path && tail.op==="write";
     const original=tail?.text;

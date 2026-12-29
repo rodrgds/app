@@ -100,9 +100,11 @@ async function browser(br) {
   await ctx.setOffline(false);
   await rendered("Keep mine");
   assert.equal(contents(),"Other writer\n");
+  await page.keyboard.type("Extra");
+  await until(()=>page.evaluate(()=>localStorage.getItem("rgo-outbox-v1").includes("Extra")));
   const pos=await page.evaluate(()=>window.runs.find(r=>r.text==="Keep mine"));
   await page.mouse.click(pos.x+10,pos.y-4);
-  await until(()=>contents().includes("Local"));
+  await until(()=>contents().includes("Local") && contents().includes("Extra"));
   assert.deepEqual(errors,[]);
   console.log("Stale save raised the app conflict bar and Keep mine saved the local edit");
   await page.mouse.click(332,145);

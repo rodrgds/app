@@ -142,7 +142,12 @@ pub fn step_surface(handle: u64, now_ns: u64, kind: u32, mods: u32, a: i32, b: i
             if moving { s.surface.win.invalidate() }
             let collapsed = s.model.side.collapsed
             let h = s.surface.step_with(mut s.model, now_ns, if kind >= 100 { ui.engine.EV_TICK } else { kind }, mods, a, b, draw, { mut m, move msg, move cmds => update_browser(mut m, move msg, move cmds) })
-            if rev != s.model.edits || kind == 100 { let _ = s.model.save_all() }
+            if rev != s.model.edits || kind == 100 {
+                let _ = s.model.save_all()
+                if s.model.current() is .Some(i) && s.model.notes[i].conflict {
+                    let _ = PageHost.queue(7, s.model.notes[i].path, s.model.notes[i].text())
+                }
+            }
             let more = s.model.next_picture()
             if more { s.surface.win.invalidate() }
             let path = match s.model.tabs[s.model.at].page { .Note(p) | .View(p) => p.clone(), _ => "" }
