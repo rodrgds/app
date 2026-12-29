@@ -133,6 +133,30 @@ async function browser(br) {
   await ctx.close();
 }
 
+async function phone(br) {
+  const name=path.join(vault,"notes/Phone.md");
+  fs.writeFileSync(name,"Mobile text\n");
+  const ctx=await br.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:2});
+  const page=await ctx.newPage();
+  await page.addInitScript(()=>{
+    const proto=CanvasRenderingContext2D.prototype, fill=proto.fillText;
+    proto.fillText=function(text,x,y,...args){
+      if (text.includes("Mobile text")) window.bodyLine=[x,y];
+      return fill.call(this,text,x,y,...args);
+    };
+  });
+  await page.goto(origin+"/#notes%2FPhone.md");
+  const line=await page.waitForFunction(()=>window.bodyLine,null,{timeout:5000});
+  const [x,y]=await line.jsonValue();
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),390);
+  await page.touchscreen.tap(x+30,y-4);
+  assert.equal(await page.evaluate(()=>document.activeElement.tagName),"TEXTAREA");
+  await page.keyboard.insertText("Olá");
+  await until(()=>fs.readFileSync(name,"utf8").includes("Olá"));
+  await ctx.close();
+  console.log("Phone tap focused the keyboard and saved Unicode input");
+}
+
 async function run() {
   fs.mkdirSync(path.dirname(file),{recursive:true});
   fs.writeFileSync(file,"Example note\n");
@@ -148,6 +172,7 @@ async function run() {
     await api();
     br=await chromium.launch();
     await browser(br);
+    await phone(br);
   } finally {
     await br?.close();
     if (server.exitCode===null) server.kill();
