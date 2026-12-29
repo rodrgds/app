@@ -16,7 +16,8 @@ pub enum Action {
     /// Give a note another file name, without folder or extension.
     Rename { path: str, name: str }
     /// Move files to the trash.
-    Trash(Vec<str>)
+    /// With its published copy, if it has one.
+    Trash(str)
     Property(Patch)
     /// Answer with `offer`: values used for this property anywhere.
     Want { key: str, what: form.Want }

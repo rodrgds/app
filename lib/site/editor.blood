@@ -9,6 +9,8 @@ pub struct Patch {
     /// The change is to one item of a list.
     pub item: Option<form.Item> = .None
     priv slug: str = ""
+    /// Take the property out of the note.
+    priv gone: bool = false
     priv expected: vault.Version
 }
 
@@ -27,6 +29,7 @@ pub enum Error { Changed, BadHeader, Invalid, BadMedia, NotPicture, InvalidDate 
 
 pub fn apply(patch: Patch, text: str) -> str fails { Error } {
     if vault.Version.of(text) != patch.expected { fail .Changed }
+    if patch.gone { return vault.remove_property(text, patch.key) ?? fail .BadHeader }
     let edited = if patch.item is .Some(item) { form.edit_list(text, patch.key, item) ?? fail .BadHeader } else { form.put(text, patch.key, patch.value) ?? fail .BadHeader }
     if patch.slug == "" { return edited }
     vault.set_property(edited, "slug", .Text(patch.slug.clone())) ?? fail .BadHeader
@@ -116,13 +119,27 @@ priv fn shift(mut ed: Editor, s: State, up: bool, mut out: Vec<Action>) {
     let to = if up { at - 1 } else { at + 1 }
     let target = s.entries[peers[to]].order
     let value = if up { target - 1.0 } else { target + 1.0 }
-    if (up && to > 0) || (!up && to + 1 < peers.len()) {
-        let next = if up { to - 1 } else { to + 1 }
-        let other = s.entries[peers[next]].order
-        if other == target { ed.error = "These items share an order. Set Order under More."; return }
-        value = (target + other) / 2.0
+    let end = if up { to == 0 } else { to + 1 >= peers.len() }
+    let other = if end { value } else { s.entries[peers[if up { to - 1 } else { to + 1 }]].order }
+    if !end { value = (target + other) / 2.0 }
+    let between = if up { value < target && (end || value > other) } else { value > target && (end || value < other) }
+    if between && target < UNORDERED && other < UNORDERED { forward(mut ed, s, .Set("order", std.json.encode(value)), mut out); return }
+    // No room between them, or some have no order yet. Number the list as it should be, up to the last that moved.
+    let moving = peers[at]
+    peers[at] = peers[to]
+    peers[to] = moving
+    let last: Option<f64> = .None
+    for k in 0..peers.len() {
+        let e: view Entry = s.entries[peers[k]]
+        // The rest have no order either and stay after these.
+        if k > std.num.max(at, to) && e.order >= UNORDERED { break }
+        let fits = if last is .Some(before) { e.order > before } else { true }
+        if fits && e.order < UNORDERED { last = .Some(e.order); continue }
+        let next = if last is .Some(before) { std.f64.floor(before) + 1.0 } else { 1.0 }
+        let .Some(digest) = e.digest else { ed.error = "Still reading the others. Try again."; out.clear(); return }
+        out.push(.Property(Patch { path: e.path.clone(), key: "order", value: .Num(next), expected: digest }))
+        last = .Some(next)
     }
-    forward(mut ed, s, .Set("order", std.json.encode(value)), mut out)
 }
 
 priv fn can_publish(e: Entry) -> bool {
@@ -157,11 +174,7 @@ priv fn edit_event(mut s: State, move msg: Edit, mut out: Vec<Action>) {
         }
         .Confirm => {
             if ed.removing {
-                // What the site shows goes first, so nothing stays published without its note.
-                let paths: Vec<str> = []
-                if entry.exists && snapshot_path(ed.path) is .Some(snap) { paths.push(move snap) }
-                paths.push(ed.path.clone())
-                out.push(.Trash(move paths))
+                out.push(.Trash(ed.path.clone()))
                 ed.removing = false
             }
             if ed.confirm is .Some(operation) {
@@ -306,11 +319,15 @@ priv fn carry_out(mut ed: Editor, s: State, actions: Vec<form.Action>, mut out: 
                 let value = v.clone()
                 if patch.key == "slug" && v is .Text(typed) && !valid_slug(typed) && slugify(typed) != "" { value = .Text(slugify(typed)) }
                 let slug = ""
-                let follows = s.auto_slug.contains(ed.path)
-                if !ed.fields.fields.is_empty() && patch.key == ed.fields.fields[0].key && s.entries[ed.i].kind != .Page && (follows || form.value(ed.fields, "slug") == "") {
+                let page = s.entries[ed.i].kind == .Page
+                // What is published keeps its address.
+                let follows = s.auto_slug.contains(ed.path) && !s.entries[ed.i].exists
+                if !ed.fields.fields.is_empty() && patch.key == ed.fields.fields[0].key && (follows || !page && form.value(ed.fields, "slug") == "") {
                     if v is .Text(title) && title != "" { slug = free_slug(s, ed.path, slugify(title)) }
                 }
-                out.push(.Property(Patch { path: ed.path.clone(), key: patch.key.clone(), value, item: patch.item.clone(), expected: ed.digest, slug: slug.clone() }))
+                // A property the site doesn't know is only there for its value.
+                let gone = v is .Null && patch.key != "published" && ed.fields.fields.any { f => f.key == patch.key } && !(schema(s.entries[ed.i].kind).fields.any { f => f.key == patch.key })
+                out.push(.Property(Patch { path: ed.path.clone(), key: patch.key.clone(), value, item: patch.item.clone(), expected: ed.digest, slug: if page { "" } else { slug.clone() }, gone }))
                 if follows && slug != "" && slug != basename(ed.path) { out.push(.Rename { path: ed.path.clone(), name: slug }) }
             }
         }

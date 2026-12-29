@@ -131,8 +131,8 @@ fn context_menu(s: State, m: Menu, p: look.Palette, mut v: ui.View<Msg>) {
     }
 }
 
-/// What went to the trash last, for a moment.
-pub struct Undo { path: str, text: str, until: u64 }
+/// What went to the trash last, for a moment: a note, and before it its published copy.
+pub struct Undo { files: Vec<(str, str)>, until: u64 }
 const UNDO_NS: u64 = 8_000_000_000
 
 /// The time the window's timers go by.
@@ -140,19 +140,29 @@ fn tick() -> u64 needs { std.sys.Clock, ui.WindowHost } { if std.os.target() is 
 
 fn trash(mut s: State, path: str) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
     if !s.save_all() { s.notice = "Some edits aren't saved yet"; return }
-    let text = s.text_of(path)
-    vault.trash(s.root, path) catch { e => { s.notice = why(e); return } }
-    s.forget(path)
-    s.sync([path.clone()])
-    s.undo = if text is .Some(t) { .Some(Undo { path: path.clone(), text: t.clone(), until: tick() + UNDO_NS }) } else { .None }
+    // What the site shows goes first, so nothing stays published without its note.
+    let paths: Vec<str> = [path.clone()]
+    if site.snapshot_path(path) is .Some(copy) && vault.lookup(s.index, copy) is .Some { paths = [move copy, path.clone()] }
+    let gone: Vec<(str, str)> = []
+    let readable = true
+    for p in paths {
+        let text = s.text_of(p)
+        vault.trash(s.root, p) catch { e => { s.notice = why(e); return } }
+        s.forget(p)
+        s.sync([p.clone()])
+        if text is .Some(t) { gone.push((p.clone(), t)) } else { readable = false }
+    }
+    s.undo = if readable { .Some(Undo { files: move gone, until: tick() + UNDO_NS }) } else { .None }
     s.arrive()
 }
 
 /// Its copy stays in the trash.
 fn State.bring_back(mut s: State) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
     let .Some(u) = std.mem.replace(mut s.undo, .None) else { return }
-    let _ = vault.create(s.root, u.path, u.text) catch { e => { s.notice = why(e); return } }
-    s.sync([u.path.clone()])
+    for (path, text) in u.files {
+        let _ = vault.create(s.root, path, text) catch { e => { s.notice = why(e); return } }
+        s.sync([path.clone()])
+    }
     s.fit()
 }
 
@@ -172,7 +182,7 @@ fn undo_toast(u: Undo, p: look.Palette, mut v: ui.View<Msg>) {
             shadow_blur: 16.0, shadow_dy: 4.0, shadow_alpha: if p.dark { 0.36 } else { 0.12 }
         })
         v.row("toast", ui.Box { w: .Hug, h: .Fixed(42.0), align: .Center, gap: 10.0, pad: ui.Insets { left: 14.0, right: 5.0 }, style: st }) { mut v =>
-            v.text("what", "Moved “${name_of(u.path)}” to the trash", v.style(ui.Style { color: .Some(p.text), font: ui.Font.sized(13.5, ui.FACE_REGULAR) }))
+            v.text("what", "Moved “${name_of(u.files[u.files.len() - 1].0)}” to the trash", v.style(ui.Style { color: .Some(p.text), font: ui.Font.sized(13.5, ui.FACE_REGULAR) }))
             look.text_button(mut v, "undo", look.on_raised(p), "Undo", .Plain, .Restore)
         }
     }

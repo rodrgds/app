@@ -103,7 +103,7 @@ test "An entry left untouched is offered again instead of making another" {
     assert out[1] is .Create { path: "site/faves/untitled-2.md", .. }
 }
 
-test "Deleting a published entry takes its published copy along, after asking" {
+test "Deleting an entry asks first" {
     let s = State {}
     let path = "site/uses/lamp.md"
     let _ = catalog(mut s, [file(path), file("site/uses/lamp.published.json")])
@@ -112,8 +112,70 @@ test "Deleting a published entry takes its published copy along, after asking" {
     on(mut s, .Edit(.Delete), mut out)
     assert out.is_empty()
     on(mut s, .Edit(.Confirm), mut out)
-    let .Trash(paths) = out[0] else { assert false; return }
-    assert paths == ["site/uses/lamp.published.json", "site/uses/lamp.md"]
+    assert out.len() == 1 && out[0] is .Trash("site/uses/lamp.md")
+}
+
+test "Moving entries without an order numbers them, and later moves go between" {
+    let s = new()
+    let names: Vec<str> = ["a", "b", "c", "d"]
+    let texts: Map<str, str> = Map.new()
+    let _ = catalog(mut s, names.map { n => file("site/uses/$n.md") })
+    for n in names { let t = "---\nslug: $n\nname: $n\nsection: Desk\n---\n"; texts.insert("site/uses/$n.md", t.clone()); put(mut s, "site/uses/$n.md", t) }
+    // c goes up, c goes down again, then a goes all the way down.
+    let moves = [("c", true, "acbd"), ("c", false, "abcd"), ("a", false, "bacd"), ("a", false, "bcad"), ("a", false, "bcda"), ("a", false, "bcda")]
+    for (name, up, want) in moves {
+        let path = "site/uses/$name.md"
+        let _ = edit(mut s, path, texts.get(path) ?? "")
+        let out: Vec<Action> = []
+        on(mut s, .Edit(.Shift(up)), mut out)
+        for a in out {
+            let .Property(patch) = a else { assert false; return }
+            let next = apply(patch, texts.get(patch.path) ?? "")?
+            put(mut s, patch.path, next)
+            texts.insert(patch.path.clone(), next)
+        }
+        let list: Vec<u64> = [0, 1, 2, 3]
+        list.sort_by { a, b => compare(s.entries[a], s.entries[b]) }
+        let got = ""
+        for i in list { got.push(s.entries[i].title) }
+        assert got == want
+    }
+    for t in texts.values_view() { assert !t.contains("9007") && !t.contains("e+") }
+}
+
+test "A new page's file follows its title, until it is published" {
+    let s = new()
+    let path = "site/pages/untitled.md"
+    let text = "---\ntitle:\n---\n\n"
+    let _ = s.auto_slug.insert(path.clone())
+    let _ = edit(mut s, path, text)
+    let out: Vec<Action> = []
+    on(mut s, .Edit(.Form(.Set("title", "Fresh Page"))), mut out)
+    let .Property(patch) = out[0] else { assert false; return }
+    assert apply(patch, text)? == "---\ntitle: Fresh Page\n---\n\n"
+    assert out[1] is .Rename { path: "site/pages/untitled.md", name: "fresh-page" }
+    let live = new()
+    let _ = live.auto_slug.insert(path.clone())
+    let _ = catalog(mut live, [file(path), file("site/pages/untitled.published.json")])
+    let _ = edit(mut live, path, text)
+    out.clear()
+    on(mut live, .Edit(.Form(.Set("title", "Fresh Page"))), mut out)
+    assert out.len() == 1
+}
+
+test "Clearing a property the site doesn't know takes it out of the note" {
+    let s = new()
+    let path = "site/posts/a.md"
+    let text = "---\nslug: a\ntitle: A\ndescription: Why\nmood: calm\n---\n"
+    let _ = edit(mut s, path, text)
+    let out: Vec<Action> = []
+    on(mut s, .Edit(.Form(.Set("mood", ""))), mut out)
+    let .Property(mood) = out[0] else { assert false; return }
+    assert apply(mood, text)? == text.replace("mood: calm\n", "")
+    out.clear()
+    on(mut s, .Edit(.Form(.Set("description", ""))), mut out)
+    let .Property(why) = out[0] else { assert false; return }
+    assert apply(why, text)?.contains("description: null")
 }
 
 test "The list comes back filtered and scrolled as it was left" {

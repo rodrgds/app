@@ -108,3 +108,31 @@ test "a note with nothing under its properties takes one property after another"
         assert vault.read(s.root, note)?.text == "---\nstatus: done\n---"
     }
 }
+
+test "a published entry goes to the trash and comes back with its published copy, and publishing can't be half undone" {
+    provide { std.sys.Host, ui.WindowHost, Chooser.Nothing } {
+        let t = std.r#test.TempDir.with_prefix("live")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let s = fixture(t.path())?
+        let path = "site/posts/one.md"
+        let copy = "site/posts/one.published.json"
+        let _ = vault.create(s.root, path, "---\nslug: one\ntitle: One\npublishedAt: 2026-03-16\n---\nBody")?
+        s.refresh()
+        let cmds = ui.Cmds.new<Msg>()
+        s.show(.Note(path.clone()), false)
+        s.on_site(.Edit(.Ask(.Publish)), mut cmds)
+        s.on_site(.Edit(.Confirm), mut cmds)
+        let live = vault.read(s.root, path)?.text
+        let side = vault.read(s.root, copy)?.text
+        assert live.contains("published:")
+        assert s.notes[s.current() ?? 0].e.doc.travel(true) is .None
+        trash(mut s, path)
+        assert (try vault.read(s.root, path)).is_err() && (try vault.read(s.root, copy)).is_err()
+        s.bring_back()
+        assert vault.read(s.root, path)?.text == live && vault.read(s.root, copy)?.text == side
+        // The name on the site is its address: it isn't changed like a note's.
+        s.show(.Note(path.clone()), false)
+        run(mut s, .Rename)
+        assert s.naming is .None && s.notice != ""
+    }
+}

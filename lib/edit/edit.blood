@@ -449,6 +449,9 @@ pub fn State.accept(mut s: edit.State, from: edit.Pos, text: str) {
     s.doc.seal()
 }
 
+/// What was done so far can't be undone any more.
+pub fn State.forget_undo(mut s: edit.State) { s.doc.forget_all() }
+
 /// Take a new version from disk. The caret and scroll stay where they were.
 pub fn State.reload(mut s: edit.State, text: str) {
     // Only what differs is replaced, so undo stays small and the caret's surroundings stay put.

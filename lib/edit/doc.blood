@@ -232,6 +232,13 @@ fn Doc.forget(mut d: edit.Doc) {
     for x in d.undo { d.undo_bytes += x.removed.len() + x.inserted.len() }
 }
 
+fn Doc.forget_all(mut d: edit.Doc) {
+    d.undo = []
+    d.redo = []
+    d.undo_bytes = 0
+    d.seal()
+}
+
 /// Start a new undo group.
 pub fn Doc.seal(mut d: edit.Doc) { d.group += 1 }
 

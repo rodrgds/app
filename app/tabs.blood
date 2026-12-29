@@ -161,6 +161,7 @@ fn start_row(mut v: ui.View<Msg>, key: str, icon: str, label: str, more: str, p:
 /// The title of a note becomes a field in place. Other files are named in a small window.
 fn State.start_naming(mut s: State) needs { ui.WindowHost } {
     let .Some(i) = s.current() else { return }
+    if !renames(s.notes[i].path) { s.notice = "The name of this file is its address on the site"; return }
     let field = ui.TextField {}
     field.set(name_of(s.notes[i].path))
     field.select_all()

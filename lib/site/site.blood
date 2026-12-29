@@ -2,6 +2,8 @@ namespace site
 
 pub const VERSION: u8 = 0
 pub const MEDIA: str = "site/assets/media.json"
+/// Entries without an order of their own come last.
+priv const UNORDERED: f64 = 9007199254740991.0
 priv const SUFFIX: str = ".published.json"
 
 @derive(Copy, Eq)
@@ -59,7 +61,7 @@ pub struct Entry {
     pub url: str = ""
     /// A canvas. It has no properties to check and isn't published from here.
     pub board: bool = false
-    pub order: f64 = 9007199254740991.0
+    pub order: f64 = UNORDERED
     pub status: Status = .Draft
     pub problems: Vec<Problem> = []
     pub section: str = ""
@@ -181,7 +183,7 @@ priv fn summarize(s: State, i: u64, spec: Schema, f: Form, text: str) -> Entry {
     let e = Entry { path: prev.path.clone(), kind: prev.kind, exists: prev.exists, snapshot: prev.snapshot,
         title: if name == "" { basename(prev.path) } else { move name }, detail: value(f, spec.detail),
         date: value(f, spec.date), group: value(f, spec.group), url: value(f, "url"), loaded: true, digest: .Some(vault.Version.of(text)),
-        problems: f.problems.clone(), order: std.num.parse_f64(value(f, "order")) ?? 9007199254740991.0 }
+        problems: f.problems.clone(), order: std.num.parse_f64(value(f, "order")) ?? UNORDERED }
     if prev.snapshot is .Some(snapshot) {
         e.status = if snapshot.post == vault.Version.of(text) { .Published } else { .Changed }
     } else if prev.exists {

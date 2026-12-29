@@ -289,9 +289,13 @@ fn State.do_site(mut s: State, a: site.Action, mut cmds: ui.Cmds<Msg>) -> bool
         .Open { path, new_tab } => s.show(.Note(path.clone()), new_tab)
         .Menu { path, at } => s.menu = .Some(Menu { of: .Note(path.clone()), at })
         .Start(path) => s.start_entry(path, mut cmds)
-        .Rename { path, name } => if vault.lookup(s.index, path) is .Some { rename(mut s, path, name) }
-        .Trash(paths) => {
-            for path in paths { if vault.lookup(s.index, path) is .Some { trash(mut s, path) } }
+        .Rename { path, name } => if vault.lookup(s.index, path) is .Some {
+            // Undo can't take the file's name back, so it leaves the name in the note too.
+            if s.find_note(path) is .Some(i) { s.notes[i].e.forget_undo() }
+            rename(mut s, path, name)
+        }
+        .Trash(path) => {
+            if vault.lookup(s.index, path) is .Some { trash(mut s, path) }
             // Back to where the entry was opened from.
             if s.tabs[s.at].page is .Empty && !s.tabs[s.at].back.is_empty() { s.travel(false); s.tabs[s.at].forward.clear() }
         }
@@ -328,6 +332,8 @@ fn State.do_site(mut s: State, a: site.Action, mut cmds: ui.Cmds<Msg>) -> bool
             let steps: Vec<site.Action> = []
             site.publication(request, s.text_of(request.path) ?? return false, now, local, mut steps) catch { _ => { s.notice = "This note changed. Try again."; s.reopen(request.path); return false } }
             for step in steps { if !s.do_site(step, mut cmds) { return false } }
+            // The published copy can't be undone from the text, so its mark in the note can't either.
+            if s.find_note(request.path) is .Some(i) { s.notes[i].e.forget_undo() }
             s.reopen(request.path)
         }
         .PickPicture { path, key, source } => {
