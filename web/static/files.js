@@ -141,14 +141,15 @@ async function database() {
       };
       return ()=>ok;
     }),
-    // Even when another writer changed the cursor, save our confirmed bytes
-    // locally before removing the journal. Never revive a newer deletion.
-    acknowledge:(op,meta,before,after)=>transaction("readwrite",store=>{
+    // A reply may update the snapshot the request started from, or the
+    // exact predecessor certified by the server. An absent path alone is
+    // ambiguous: another tab may have already seen it created and deleted.
+    acknowledge:(op,meta,base,before,after)=>transaction("readwrite",store=>{
       const cursor=store.get(""), source=store.get(op.path);
       const target=op.op==="rename" ? store.get(op.to) : null;
       (target || source).onsuccess=()=>{
         const exact=before && before===cursor.result && after;
-        if (!exact && ((source.result?.version || "")!==op.version || target?.result)) return;
+        if (!exact && (cursor.result!==base || (source.result?.version || "")!==op.version || target?.result)) return;
         if (op.op==="rename" || op.op==="trash") store.delete(op.path);
         if (op.op!=="trash") {
           const text=op.op==="rename" ? source.result?.text : op.op==="upload" ? "" : op.text;
@@ -320,7 +321,8 @@ export async function files() {
     flushing = true;
     try {
       while (queue.length) {
-        const op = queue[0], response = await post("file", JSON.stringify(op));
+        const op = queue[0], base=cursor;
+        const response = await post("file", JSON.stringify(op));
         let version = "";
         if (response.status === 409) {
           const next = await fetchRows(op.to ? [op.path,op.to] : [op.path]);
@@ -352,7 +354,7 @@ export async function files() {
           time:Number(response.headers.get("X-Time") ?? Date.now()),
           stamp:response.headers.get("X-Stamp") || ""
         };
-        await cache.acknowledge(op,meta,before,after);
+        await cache.acknowledge(op,meta,base,before,after);
         if (before===cursor && after) cursor=after;
         queue.shift();
         if (op.op === "upload") uploads.delete(op.path);

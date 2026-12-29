@@ -269,6 +269,18 @@ async function sync(br) {
     },seed);
     return p;
   };
+  const storedKeys=tab=>tab.evaluate(async()=>{
+    const db=await new Promise(resolve=>{
+      const r=indexedDB.open("rgo");
+      r.onsuccess=()=>resolve(r.result);
+    });
+    const keys=await new Promise(resolve=>{
+      const r=db.transaction("vault").objectStore("vault").getAllKeys();
+      r.onsuccess=()=>resolve(r.result);
+    });
+    db.close();
+    return keys;
+  });
   const path1="notes/Sync.md", path2="notes/Peer.md";
   const first=await change("create",path1,"Old");
   fs.writeFileSync(path.join(vault,path2),"Original");
@@ -322,6 +334,24 @@ async function sync(br) {
   await until(()=>p.evaluate(()=>aborted===1 && document.hidden));
   await p.evaluate(()=>hide(false));
   await sees(p,path2,"While hidden");
+  // A delayed create response must not restore a file that a peer has
+  // already deleted from a newer shared snapshot.
+  const late="notes/Late.md";
+  await p.evaluate(()=>{
+    window.hold="file";
+    bridge.enqueue(2,"v/notes/Late.md","Late");
+  });
+  await until(()=>p.evaluate(()=>!!window.release));
+  await sees(q,late,"Late");
+  fs.unlinkSync(path.join(vault,late));
+  fs.writeFileSync(path.join(vault,path2),"After delete");
+  await sees(q,late,undefined);
+  await sees(q,path2,"After delete");
+  await p.evaluate(()=>{hide(true);release();});
+  await until(clean);
+  assert.ok(!(await storedKeys(p)).includes(late),"A late acknowledgement restored a deleted file");
+  await p.evaluate(()=>hide(false));
+  await sees(p,path2,"After delete");
   await p.evaluate(()=>bridge.enqueue(3,"v/notes/Sync.md","v/notes/Moved.md"));
   await sees(q,path1,undefined);
   await sees(q,"notes/Moved.md","Background");
@@ -344,18 +374,7 @@ async function sync(br) {
   await sees(q,path1,undefined);
   await q.close();
   await p.reload();
-  const saved=await p.evaluate(async()=>{
-    const db=await new Promise(resolve=>{
-      const r=indexedDB.open("rgo");
-      r.onsuccess=()=>resolve(r.result);
-    });
-    const keys=await new Promise(resolve=>{
-      const r=db.transaction("vault").objectStore("vault").getAllKeys();
-      r.onsuccess=()=>resolve(r.result);
-    });
-    db.close();
-    return keys;
-  });
+  const saved=await storedKeys(p);
   assert.ok(saved.includes("notes/Test.md") && !saved.includes("latest") && !saved.includes(path1) && !saved.includes(path2));
   await ctx.close();
   console.log("Journal migration, incremental updates, two tabs, concurrent writers, cursor mismatch and offline deletes passed");
