@@ -33,4 +33,8 @@ codesign --force --sign - "$root/build/rgo-app.app"
 if [ "${1:-}" = install ]; then
     mkdir -p ~/Applications
     rsync -a --delete "$root/build/rgo-app.app" ~/Applications/
+    # rgo-app:// links must open the installed copy, not the one in build.
+    register=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+    "$register" -u "$root/build/rgo-app.app" || true
+    "$register" -f ~/Applications/rgo-app.app
 fi
