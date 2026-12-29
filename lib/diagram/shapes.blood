@@ -2,6 +2,7 @@ namespace diagram
 
 fn Graph.measure_nodes(mut g: Graph) needs { look.Metrics } fails { Bad } {
     if g.group != 0 { fail bad(g.nodes[g.group].line, "Close this group with end") }
+    g.attach_notes()?
     for i in 1..g.nodes.len() {
         let kind = g.nodes[i].shape
         if g.nodes[i].title.len() > 512 { fail bad(g.nodes[i].line, "This label is too long") }
@@ -45,6 +46,7 @@ fn Drawing.node(mut d: Drawing, n: Node, b: ui.Rect) {
     let text = b
     match n.shape {
         .Group => {
+            if n.title.is_empty() { return }
             d.plate(b, if fill is .Panel { .Clear } else { fill }, .Edge, 1.2, 9.0, true)
             // Links to a child can cross the header. Knock out just the
             // title, keeping the rest of the line visible inside the group.

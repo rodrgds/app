@@ -26,6 +26,9 @@ struct Edge {
     size: ui.Size = ui.Size { w: 0.0, h: 0.0 }
 }
 
+@derive(Copy)
+struct Aside { anchor: u64, note: u64, left: bool }
+
 struct Graph {
     nodes: Vec<Node> = [Node { title: "", parent: 0, line: 1, shape: .Group }]
     ids: Map<str, u64> = Map.new()
@@ -33,6 +36,7 @@ struct Graph {
     dir: Dir = .Down
     group: u64 = 0
     label_budget: u64 = 32768
+    asides: Vec<Aside> = []
 }
 
 fn direction(s: str, no: u64) -> Dir fails { Bad } {
@@ -83,6 +87,37 @@ fn Graph.open(mut g: Graph, name: str, title: str, no: u64) fails { Bad } {
 fn Graph.close(mut g: Graph, no: u64) fails { Bad } {
     if g.group == 0 { fail bad(no, "There is no group to close") }
     g.group = g.nodes[g.group].parent
+}
+
+fn Graph.note(mut g: Graph, anchor: u64, left: bool, text: str, no: u64) fails { Bad } {
+    if text.is_empty() || text.len() > 512 { fail bad(no, "Give the note a short label") }
+    let i = g.nodes.len()
+    if i > 512 { fail bad(no, "Too many nodes") }
+    g.nodes.push(Node { parent: g.group, line: no, shape: .Note, title: text.clone() })
+    if anchor != 0 { g.asides.push(Aside { anchor, note: i, left }) }
+}
+
+// Attach after parsing so an annotation never changes the open group stack.
+// A hidden row keeps notes next to their owner within its existing rank.
+fn Graph.attach_notes(mut g: Graph) fails { Bad } {
+    if g.asides.is_empty() { return }
+    let rows: Map<u64,u64> = Map.new()
+    for a in g.asides {
+        let no = g.nodes[a.note].line
+        let row = rows.get(a.anchor) ?? 0
+        if row == 0 {
+            row = g.nodes.len()
+            if row > 512 { fail bad(no,"Too many annotations") }
+            let parent = g.nodes[a.anchor].parent
+            rows.insert(a.anchor,row)
+            g.nodes.push(Node { parent, line: no, shape: .Group, title: "", dir: .Some(.Right) })
+            g.nodes[a.anchor].parent = row
+        }
+        g.nodes[a.note].parent = row
+        let start = if a.left { a.note } else { a.anchor }
+        let end = if a.left { a.anchor } else { a.note }
+        g.link(Edge { a: start, b: end, line: no, dash: true, to: .None })?
+    }
 }
 
 fn Graph.link(mut g: Graph, move e: Edge) fails { Bad } {

@@ -48,10 +48,7 @@ priv fn Graph.state_note(mut g: Graph, src: Source, mut k: u64, body: str, no: u
         if k >= src.lines.len() { fail bad(no, "Close this note with end note") }
         k += 1
     }
-    let b = g.node("@note$k",no)?
-    g.nodes[b].shape = .Note
-    g.nodes[b].title = move t
-    g.link(Edge { a, b, line: no, to: .None, dash: true })?
+    g.note(a,offset == 8,t,no)?
 }
 
 fn states(src: Source, width: f32) -> Drawing needs { look.Metrics } fails { Bad } {

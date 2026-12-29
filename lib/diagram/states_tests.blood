@@ -17,7 +17,8 @@ test "state descriptions, branches and linked notes do not erase the transition 
         let d = read("stateDiagram-v2\nstate \"First draft\" as A\nstate test <<choice>>\nA --> test: check\ntest --> B: ok\nB : Ready\nnote right of B\nReview soon\nend note", 700.0)
         assert d.error.is_empty()
         assert word_box(d,"First draft").y < word_box(d,"check").y
-        assert word_box(d,"Ready").y < word_box(d,"Review soon").y
+        assert word_box(d,"Ready").right() < word_box(d,"Review soon").x
+        assert word_box(d,"Ready").y == word_box(d,"Review soon").y
         assert read("stateDiagram-v2\nstate A {\nA --> A", 700.0).error.starts_with("Line 2:")
     }
 }

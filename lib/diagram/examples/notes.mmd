@@ -1,0 +1,10 @@
+stateDiagram-v2
+    [*] --> Draft
+    Draft --> Review: submit
+    note left of Draft: Local edits
+    note right of Review
+        Check names
+        and dates
+    end note
+    Review --> Approved: sign off
+    Approved --> [*]

@@ -12,3 +12,12 @@ test "class members are grouped by kind even when added after a relationship" {
         assert !read("classDiagram\nclass Book {\n+title", 700.0).error.is_empty()
     }
 }
+
+test "a class note stays with the class and preserves its other relationships" {
+    provide { look.Metrics.Fixed } {
+        let d = read("classDiagram\nItem <|-- Book\nnote for Book \"Available online\"\nBook : +open()", 700.0)
+        assert d.error.is_empty()
+        assert word_box(d,"Book").right() < word_box(d,"Available online").x
+        assert word_box(d,"Item").y < word_box(d,"Book").y
+    }
+}

@@ -157,6 +157,13 @@ fn classes(src: Source, width: f32) -> Drawing needs { look.Metrics } fails { Ba
         else if cmd == "namespace" && rest.ends_with("{") {
             let name = rest[..rest.len()-1].trim()
             g.open(name,name,no)?
+        } else if cmd == "note" {
+            if rest.starts_with("for ") {
+                let body = rest[4..].trim()
+                let id = first(body)
+                let anchor = g.record(id,no)?
+                g.note(anchor,false,label(body[id.len()..]),no)?
+            } else { g.note(0,false,label(rest),no)? }
         } else if cmd == "class" {
             let brace = rest.find("{") ?? rest.len()
             let id = g.record(rest[..brace].trim(),no)?
