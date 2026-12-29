@@ -1,3 +1,9 @@
+/// What the app asks about the page from outside.
 namespace grid
 
 pub fn at_top(s: State) -> bool { s.off <= 0.0 }
+
+/// How far the page is scrolled.
+pub fn offset(s: State) -> f32 { s.off }
+
+pub fn filtering(s: State) -> bool { s.filtering }

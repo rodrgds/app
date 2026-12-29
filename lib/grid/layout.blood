@@ -2,21 +2,33 @@
 namespace grid
 
 const GAP: f32 = 14.0
+/// On a phone the cards get the width: little room around and between them.
+const SNUG_GAP: f32 = 8.0
+const SNUG_SIDE: f32 = 10.0
 const PAD: f32 = 15.0
 /// Space under the last card.
 const FOOT: f32 = 40.0
 const LABEL: f32 = 30.0
 const TITLE_PT: f32 = 17.0
 const TITLE_ROW: f32 = 23.0
-const BODY_PT: f32 = 13.5
-const BODY_ROW: f32 = 19.0
+const BODY_PT: f32 = 14.0
+const BODY_ROW: f32 = 20.0
 const ROWS: u64 = 11
 /// Fewer when there is a picture, which is at most this part of the width in height.
 const ROWS_UNDER_PICTURE: u64 = 6
 const COVER: f32 = 0.6
+/// The part of its width a card leaves free over a drawing, and the least it shows of one.
+const CLEAR: f32 = 0.42
+const LEAST: f32 = 0.7
 /// A name under a portrait takes up to two of these.
 const NAME_PT: f32 = 16.0
 const NAME_ROW: f32 = 20.0
+
+/// The name of a card's drawing among the pictures. Cards of one color share it.
+fn State.art(s: State, c: Card) -> str { if c.scene.is_empty() { "" } else { "scene:${c.scene}:${c.color}:${s.dark}" } }
+
+fn State.side(s: State) -> f32 { if s.lid > 0.0 { SNUG_SIDE } else { look.page_left(s.width) } }
+fn State.head(s: State) -> f32 { if s.lid > 0.0 { s.lid } else { look.PAGE_HEAD } }
 
 fn State.image(s: State, path: str) -> Option<view Image> from { s } {
     for im in s.images { if im.path == path { return .Some(im) } }
@@ -84,25 +96,30 @@ fn State.lay_card(mut s: State, i: u64) needs { look.Metrics } {
     s.cards[i].picture_h = std.f32.round(high)
     // The last line's own leading and the gap after it are part of the margin.
     s.cards[i].h = y + PAD - 5.0
+    if !s.cards[i].scene.is_empty() { s.cards[i].h = std.f32.round(std.num.max(s.cards[i].h + w * CLEAR, high + w * LEAST)) }
 }
 
-/// Fit the cards to the page. Does nothing when neither the page nor the cards changed.
-pub fn State.settle(mut s: State, width: f32, height: f32) needs { look.Metrics } {
+/// Fit the cards to the page. Does nothing when neither the page nor the cards changed. `lid` is how
+/// much of it a phone's header covers, which slides away over the cards.
+pub fn State.settle(mut s: State, width: f32, height: f32, lid: f32 = 0.0) needs { look.Metrics } {
     s.height = height
+    if s.lid != lid { s.lid = lid; s.dirty = true }
     if !s.dirty && s.width == width { scroll(mut s, s.off); return }
     s.dirty = false
     s.width = width
     let people = s.kind is .People
-    let room = look.page_room(width)
+    let snug = lid > 0.0
+    let between = if snug { SNUG_GAP } else { GAP }
+    let room = if snug { width - SNUG_SIDE * 2.0 } else { look.page_room(width) }
     let least: f32 = if people { 150.0 } else if room < 480.0 { 140.0 } else { 236.0 }
-    let count = std.num.clamp(((room + GAP) / (least + GAP)).to_u64(), 1, if people { 8 } else { 5 })
-    s.column = std.f32.floor((room - GAP * (count - 1).to_f32()) / count.to_f32())
+    let count = std.num.clamp(((room + between) / (least + between)).to_u64(), 1, if people { 8 } else { 5 })
+    s.column = std.f32.floor((room - between * (count - 1).to_f32()) / count.to_f32())
     if people { s.column = std.num.min(s.column, 210.0) }
     // What is left over goes between the columns, so the last one ends where the page does.
-    s.gap = if count == 1 { GAP } else { std.num.min((room - s.column * count.to_f32()) / (count - 1).to_f32(), GAP + 6.0) }
+    s.gap = if count == 1 { between } else { std.num.min((room - s.column * count.to_f32()) / (count - 1).to_f32(), between + 6.0) }
     s.columns = []
     let ends: Vec<f32> = []
-    for _ in 0..count { s.columns.push([]); ends.push(look.PAGE_HEAD) }
+    for _ in 0..count { s.columns.push([]); ends.push(s.head()) }
     let shown: Vec<u64> = []
     for i in 0..s.cards.len() { if s.cards[i].matches { shown.push(i) } }
     // A search has one order, without sections.
@@ -136,18 +153,18 @@ pub fn State.settle(mut s: State, width: f32, height: f32) needs { look.Metrics 
             } else if !s.cards[i].stale || s.cards[i].h == 0.0 { s.lay_card(i) }
         }
         s.cards[i].y = ends[c]
-        ends[c] += s.cards[i].h + GAP
+        ends[c] += s.cards[i].h + between
         s.columns[c].push(i)
     }
     s.total = 0.0
     for e in ends { s.total = std.num.max(s.total, e) }
-    s.total += FOOT - GAP
+    s.total += FOOT - between
     scroll(mut s, s.off)
 }
 
 /// The note on the card at a point of the page.
 pub fn State.note_at(s: State, x: f32, y: f32) -> Option<str> {
-    let left = look.page_left(s.width)
+    let left = s.side()
     for list in s.columns {
         if x >= left && x < left + s.column {
             for i in list { if y + s.off >= s.cards[i].y && y + s.off < s.cards[i].y + s.cards[i].h { return .Some(s.cards[i].path.clone()) } }
@@ -170,6 +187,7 @@ pub fn State.evict(mut s: State) -> Vec<ui.ImageId> {
             let c = s.cards[list[k]]
             if c.y > s.off + s.height * 1.5 { break }
             if !c.picture.is_empty() { let _ = keep.insert(c.picture.clone()) }
+            if !c.scene.is_empty() { let _ = keep.insert(s.art(c)) }
         }
     }
     let ids: Vec<ui.ImageId> = []
@@ -183,6 +201,9 @@ pub fn State.wanted(s: State) -> Option<Want> {
     for list in s.columns { for k in s.first_near(list)..list.len() {
         let c = s.cards[list[k]]
         if c.y > s.off + s.height * 1.5 { break }
+        if !c.scene.is_empty() && s.image(s.art(c)) is .None {
+            return .Some(Want { path: s.art(c), room: ui.Size { w: s.column, h: s.column * look.SCENE_RATIO }, art: look.scene(c.scene, c.color, s.dark) })
+        }
         if c.picture.is_empty() { continue }
         if s.image(c.picture) is .None {
             return .Some(Want { path: c.picture.clone(), room: ui.Size { w: s.column, h: s.column * (if s.kind is .People { 1.5 } else { 1.15 }) } })

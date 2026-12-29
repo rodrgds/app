@@ -31,24 +31,24 @@ fn small_button(mut v: ui.View<Msg>, key: str, icon: str, label: str, ink: ui.Co
     v.describe_click_label(label)
 }
 
-fn swatch(mut v: ui.View<Msg>, i: u64, name: str, path: str, chosen: bool, p: look.Palette) {
-    let color = tint(name, p)
-    let st = v.style(ui.Style {
-        bg: .Some(color ?? p.bg), radius: 9.0
-        border: .Some(if chosen { p.text } else { p.faint }), border_w: if chosen || color is .None { 1.5 } else { 0.0 }
-        hover_border: .Some(p.text), pressed_border: .Some(p.text)
-    })
-    v.col_ix(i, ui.Box { w: .Fixed(18.0), h: .Fixed(18.0), style: st }) { _v => }
-    v.on_click(.Color(path.clone(), name.clone()))
-    v.describe_click_label(if name.is_empty() { "No color" } else { name })
-}
-
-/// The color of a card: its own on a light wash, or the page's.
-fn back_of(ink: Option<ui.Color>, p: look.Palette) -> ui.Color {
-    if ink is .Some(t) { ui.Color.over_srgb(p.bg, t, if p.dark { 0.13 } else { 0.15 }) } else { p.bg }
-}
-
+/// `p` is the palette of the card's own sheet.
 fn note(s: State, c: Card, p: look.Palette, mut v: ui.View<Msg>) {
+    if s.image(s.art(c)) is .Some(im) && !c.scene.is_empty() {
+        let h = s.column * look.SCENE_RATIO
+        v.col("scene", look.over(0.0, c.h - h, s.column, h)) { mut v => v.image("art", ui.Size { w: s.column, h }, im.id) }
+        // What is painted on the card itself would lie under the drawing.
+        v.stack("words", ui.Box { w: .Fixed(s.column), h: .Fixed(c.h) }) { mut v => words(s, c, p, mut v) }
+    } else { words(s, c, p, mut v) }
+    if c.picture_h > 0.0 {
+        let hold = v.style(ui.Style { bg: .Some(p.raised), clip_children: true })
+        v.col("picture", ui.Box { h: .Fixed(c.picture_h), justify: .Center, style: hold }) { mut v =>
+            if s.image(c.picture) is .Some(im) { v.image("image", ui.Size { w: s.column, h: im.h * s.column / im.w }, im.id) }
+        }
+    }
+}
+
+fn words(s: State, c: Card, p: look.Palette, mut v: ui.View<Msg>) {
+    let ink = p.bg.mix_srgb(p.text, 0.88)
     let ticks = false
     for i in 0..c.rows.len() {
         let r = c.rows[i]
@@ -67,40 +67,29 @@ fn note(s: State, c: Card, p: look.Palette, mut v: ui.View<Msg>) {
                 _ => {}
             }
         }
-        let color = if r.shape is .Done { p.muted } else if r.shape is .Heading { p.text } else if c.lines.is_empty() { p.muted } else { p.side_muted }
+        let color = if r.shape is .Done { p.muted } else if r.shape is .Heading { p.text } else if c.lines.is_empty() { p.muted } else { ink }
         write(mut v, r.text, x, r.y, s.column - x - PAD, BODY_ROW, color, BODY_PT, face_of(r.shape))
     }
-    if c.picture_h > 0.0 {
-        let hold = v.style(ui.Style { bg: .Some(p.raised), clip_children: true })
-        v.col("picture", ui.Box { h: .Fixed(c.picture_h), justify: .Center, style: hold }) { mut v =>
-            if s.image(c.picture) is .Some(im) { v.image("image", ui.Size { w: s.column, h: im.h * s.column / im.w }, im.id) }
-        }
-    }
     if ticks {
-        let ink = back_of(tint(c.color, p), p)
         v.canvas_static("ticks", ui.Size { w: s.column - 2.0, h: c.h - 2.0 }, |mut g| {
-            for r in c.rows { if r.first && r.shape is .Done { look.draw_tick(mut g, PAD, r.y + (BODY_ROW - TICK) / 2.0, TICK, ink) } }
+            for r in c.rows { if r.first && r.shape is .Done { look.draw_tick(mut g, PAD, r.y + (BODY_ROW - TICK) / 2.0, TICK, p.bg) } }
         })
     }
 }
 
 /// What can be done with a card, floating over its corner while the pointer is on it.
 fn tools(s: State, c: Card, p: look.Palette, mut v: ui.View<Msg>) {
-    let open = s.coloring == c.path
-    if !open && !v.hover_within(v.scope_id()) { return }
+    if p.sheet.on || !v.hover_within(v.scope_id()) { return }
     v.col("corner", ui.Box { h: .Fill, align: .End, justify: .End, pad: ui.Insets.all(6.0) }) { mut v =>
         let st = v.style(ui.Style { bg: .Some(p.raised), border: .Some(p.edge), border_w: 1.0, radius: look.RADIUS + 3.0 })
-        v.row("tools", ui.Box { w: .Hug, h: .Fixed(32.0), gap: if open { 6.0 } else { 1.0 }, align: .Center, pad: ui.Insets.xy(if open { 8.0 } else { 3.0 }, 0.0), style: st }) { mut v =>
-            if open {
-                swatch(mut v, 0, "", c.path, c.color.is_empty(), p)
-                for i in 0..COLORS.len() { swatch(mut v, i + 1, COLORS[i], c.path, c.color == COLORS[i], p) }
-            } else {
-                if !c.board {
-                    small_button(mut v, "pin", "pin", if c.pinned { "Unpin" } else { "Pin" }, if c.pinned { p.accent } else { p.side_muted }, p, .Pin(c.path.clone()))
-                    small_button(mut v, "colors", "palette", "Color", p.side_muted, p, .Colors(c.path.clone()))
-                }
-                small_button(mut v, "trash", "trash-2", "Move to trash", p.side_muted, p, .Trash(c.path.clone()))
+        v.row("tools", ui.Box { w: .Hug, h: .Fixed(32.0), gap: 1.0, align: .Center, pad: ui.Insets.xy(3.0, 0.0), style: st }) { mut v =>
+            if !c.board {
+                small_button(mut v, "pin", "pin", if c.pinned { "Unpin" } else { "Pin" }, if c.pinned { p.accent } else { p.side_muted }, p, .Pin(c.path.clone()))
+                small_button(mut v, "colors", "palette", "Color", p.side_muted, p, .Colors(c.path.clone(), look.Spot {}))
+                // Pressed with a pointer, the colors open right there.
+                v.on_input_masked(ui.InputMask.of(.Down)) { move ev => if ev.kind is .Down { button: .Left, .. } { .Send(.Colors(c.path.clone(), look.spot(ev))) } else { .Pass } }
             }
+            small_button(mut v, "trash", "trash-2", "Move to trash", p.side_muted, p, .Trash(c.path.clone()))
         }
         // A click that misses a button is not one on the card.
         v.on_input_masked(ui.InputMask.of(.Down)) { move _ev => .Take }
@@ -139,20 +128,21 @@ fn person(s: State, i: u64, c: Card, p: look.Palette, mut v: ui.View<Msg>) {
 fn card(s: State, i: u64, list: ui.Id, p: look.Palette, mut v: ui.View<Msg>) {
     let c = s.cards[i]
     let people = s.kind is .People
-    let ink = tint(c.color, p)
+    let own = if people { p } else { look.note_palette(p, c.color, c.scene) }
+    let plain = own.bg == p.bg
     let st = v.style(if people {
         look.focus(p, ui.Style { radius: 14.0 })
     } else {
         ui.Style {
-            bg: .Some(back_of(ink, p)), clip_children: true
-            border: .Some(if ink is .Some(t) { ui.Color.over_srgb(p.bg, t, 0.34) } else { p.edge })
-            hover_border: .Some(if ink is .Some(t) { ui.Color.over_srgb(p.bg, t, 0.60) } else { p.faint })
-            pressed_border: .Some(p.accent)
-            border_w: 1.0, radius: 10.0
+            bg: .Some(own.bg), clip_children: true
+            border: .Some(if plain { p.edge } else { own.bg })
+            hover_border: .Some(own.faint)
+            pressed_border: .Some(if plain { p.accent } else { own.text })
+            border_w: 1.0, radius: 12.0
         }
     })
     v.stack_ix(i, ui.Box { w: .Fixed(s.column), h: .Fixed(c.h), style: st }) { mut v =>
-        if people { person(s, i, c, p, mut v) } else { note(s, c, p, mut v); tools(s, c, p, mut v) }
+        if people { person(s, i, c, p, mut v) } else { note(s, c, own, mut v); tools(s, c, own, mut v) }
     }
     v.on_click(.Open(c.path.clone(), false))
     v.describe_click_label(c.title)
@@ -171,6 +161,30 @@ fn section(mut v: ui.View<Msg>, name: str, x: f32, y: f32, p: look.Palette) {
     write(mut v, name, x, y, 200.0, 18.0, p.muted, 12.5, ui.FACE_SEMIBOLD)
 }
 
+/// The filter as it is typed in, with a way out.
+fn field(s: State, p: look.Palette, size: f32, mut v: ui.View<Msg>) {
+    let empty = s.filter.value.is_empty()
+    let style = v.style(ui.Style { bg: .Some(p.raised), color: .Some(if empty { p.muted } else { p.text }), caret_ink: .Some(p.accent), font: ui.Font.sized(size, ui.FACE_REGULAR), pad: ui.Insets.xy(7.0, 0.0) })
+    v.text_field("query", if s.kind is .People { "Filter people" } else { "Filter notes" }, s.filter, ui.FieldSpec { h: .Fixed(size + 7.0), style }) { move change => .Type(move change) }
+    v.on_key(.Escape, ui.Mods {}, .CloseFilter)
+    v.on_key(.Enter, ui.Mods {}, .First)
+    look.icon_button(mut v, "clear", look.on_raised(p), "x", "Close filter", .CloseFilter)
+}
+
+/// The search of a phone's header, in place of the one on the page. It takes the room it is given.
+pub fn search<M: std.Clone + std.Storable>(s: State, p: look.Palette, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    v.scope("grid-search", |move msg: Msg| -> M { wrap(move msg) }) { mut v =>
+        let people = s.kind is .People
+        v.row("bar", ui.Box { w: .Fill, h: .Fixed(look.TOUCH), align: .Center }) { mut v =>
+            if s.filtering { field(s, p, 16.0, mut v); return }
+            v.text_box("say", if people { "Search people" } else { "Search notes" }, .Fill, .Fixed(look.TOUCH), v.style(ui.Style { color: .Some(p.side_muted), font: ui.Font.sized(16.0, ui.FACE_REGULAR), text_trim: .Cap, pad: ui.Insets.xy(7.0, 0.0) }))
+            v.on_click(.Filter(v.scope_id().child("query"), ""))
+            v.describe_label("Search")
+            if people { look.icon_button(mut v, "new", look.on_raised(p), "plus", "New person", .New) }
+        }
+    }
+}
+
 /// The filter is a field only while it is used. Typing on the page opens it.
 fn header(s: State, page: ui.Id, p: look.Palette, mut v: ui.View<Msg>) {
     let people = s.kind is .People
@@ -180,27 +194,24 @@ fn header(s: State, page: ui.Id, p: look.Palette, mut v: ui.View<Msg>) {
             let st = v.style(ui.Style { bg: .Some(p.raised), radius: look.RADIUS })
             v.row("filter", ui.Box { w: .Fixed(std.num.min(220.0, s.width * 0.4)), h: .Fixed(30.0), align: .Center, pad: ui.Insets { left: 9.0, right: 1.0 }, style: st }) { mut v =>
                 look.icon(mut v, "icon", "search", 14.0, p.muted)
-                let empty = s.filter.value.is_empty()
-                let style = v.style(ui.Style { bg: .Some(p.raised), color: .Some(if empty { p.muted } else { p.text }), caret_ink: .Some(p.accent), font: ui.Font.sized(13.5, ui.FACE_REGULAR), pad: ui.Insets.xy(7.0, 0.0) })
-                v.text_field("query", if people { "Filter people" } else { "Filter notes" }, s.filter, ui.FieldSpec { h: .Fixed(20.0), style }) { move change => .Type(move change) }
-                v.on_key(.Escape, ui.Mods {}, .CloseFilter)
-                v.on_key(.Enter, ui.Mods {}, .First)
-                look.icon_button(mut v, "clear", look.on_raised(p), "x", "Close filter", .CloseFilter)
+                field(s, p, 13.5, mut v)
             }
         } else if !s.cards.is_empty() {
-            look.icon_button(mut v, "find", p, "search", "Filter", .Filter(page, ""))
+            look.icon_button(mut v, "find", p, "search", "Filter", .Filter(query_id(page), ""))
         }
         v.spacer("gap", .Fixed(8.0), .Fixed(1.0))
         look.page_button(mut v, "new", p, "plus", if people { "New person" } else { "New note" }, .New)
     }
 }
 
+fn query_id(page: ui.Id) -> ui.Id { page.child("head").child("bar").child("filter").child("query") }
+
 fn keys(s: State, page: ui.Id, mut v: ui.View<Msg>) {
     if s.filtering { v.key(.Escape, ui.Mods {}, .CloseFilter) }
-    v.key(.Char { ch: '/' }, ui.Mods {}, .Filter(page, ""))
-    v.key(.Char { ch: '/' }, ui.Mods { shift: true }, .Filter(page, ""))
+    v.key(.Char { ch: '/' }, ui.Mods {}, .Filter(query_id(page), ""))
+    v.key(.Char { ch: '/' }, ui.Mods { shift: true }, .Filter(query_id(page), ""))
     if s.filtering { return }
-    for i in 0..LETTERS.len() { v.key(.Char { ch: LETTERS.byte(i).to_u32() }, ui.Mods {}, .Filter(page, LETTERS[i..i + 1])) }
+    for i in 0..LETTERS.len() { v.key(.Char { ch: LETTERS.byte(i).to_u32() }, ui.Mods {}, .Filter(query_id(page), LETTERS[i..i + 1])) }
 }
 
 const LETTERS: str = "abcdefghijklmnopqrstuvwxyz"
@@ -213,15 +224,17 @@ pub fn draw<M: std.Clone + std.Storable>(s: State, p: look.Palette, mut v: ui.Vi
         v.stack("page", ui.Box { w: .Fill, h: .Fill, style: clip }) { mut v =>
             let page = v.scope_id()
             let people = s.kind is .People
-            let left = look.page_left(s.width)
-            if !s.cards.is_empty() { keys(s, page, mut v) }
+            let left = s.side()
+            // In line with the rounded corners of the cards below.
+            let inset: f32 = if s.lid > 0.0 { 8.0 } else { 0.0 }
+            if !s.cards.is_empty() && s.lid == 0.0 { keys(s, page, mut v) }
             if s.split > 0.0 || (!people && s.filter.value.is_empty() && !s.cards.is_empty() && s.cards[0].pinned) {
-                section(mut v, "Pinned", left, look.PAGE_HEAD - s.off, p)
+                section(mut v, "Pinned", left + inset, s.head() - s.off, p)
             }
-            if s.split > 0.0 { section(mut v, "Recent", left, s.split - s.off, p) }
+            if s.split > 0.0 { section(mut v, "Recent", left + inset, s.split - s.off, p) }
             let none = if s.cards.is_empty() { if people { "Notes tagged person show up here." } else { "Nothing here yet." } }
                 else if s.columns.is_empty() || s.columns[0].is_empty() { "No matches" } else { "" }
-            if !none.is_empty() { write(mut v, none, left, look.PAGE_HEAD, 500.0, 24.0, p.muted, 15.0, ui.FACE_REGULAR) }
+            if !none.is_empty() { write(mut v, none, left, s.head(), 500.0, 24.0, p.muted, 15.0, ui.FACE_REGULAR) }
             v.row("columns", ui.Box { w: .Fill, h: .Fill, gap: s.gap, pad: ui.Insets { left } }) { mut v =>
                 let list = v.scope_id()
                 for c in 0..s.columns.len() {
@@ -245,7 +258,7 @@ pub fn draw<M: std.Clone + std.Storable>(s: State, p: look.Palette, mut v: ui.Vi
                     }
                 }
             }
-            header(s, page, p, mut v)
+            if s.lid == 0.0 { header(s, page, p, mut v) }
             look.scrollbar(mut v, p, s.off, s.height, s.total) { to => .Scroll(to) }
         }
         v.on_input_masked(ui.InputMask.of(.Wheel)) { move ev =>

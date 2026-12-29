@@ -9,13 +9,10 @@ namespace grid
 @derive(Copy, Eq)
 pub enum Kind { Notes, People }
 
-/// Colors a card can have, by the name kept in the note's `color` property.
-pub const COLORS: [str; 7] = ["red", "orange", "yellow", "green", "cyan", "blue", "purple"]
-
 pub struct Image { pub path: str, pub id: ui.ImageId, pub w: f32, pub h: f32 }
 
-/// A picture to load, by vault path, and the most room it can take in points.
-pub struct Want { pub path: str, pub room: ui.Size }
+/// A picture to load, by vault path, and the most room it can take in points. A drawing has its SVG.
+pub struct Want { pub path: str, pub room: ui.Size, pub art: str = "" }
 
 @derive(Copy, Eq)
 enum Shape { Text, Heading, Bullet, Number, Task, Done }
@@ -36,6 +33,8 @@ struct Card {
     /// Vault path of the picture on top.
     picture: str = ""
     color: str = ""
+    /// The drawing at its bottom, one of `look.SCENES`.
+    scene: str = ""
     pinned: bool = false
     /// A canvas has no frontmatter, so it can't be pinned or colored.
     board: bool = false
@@ -76,8 +75,9 @@ pub struct State {
     split: f32 = 0.0
     off: f32 = 0.0
     dirty: bool = true
-    /// The card whose colors are being picked.
-    coloring: str = ""
+    pub dark: bool = true
+    /// What the app's own header covers of the page, which then has none itself.
+    lid: f32 = 0.0
 }
 
 pub fn new(kind: Kind) -> State { State { kind } }
@@ -86,13 +86,12 @@ pub enum Msg {
     Open(str, bool)
     New
     Pin(str)
-    Colors(str)
-    Color(str, str)
+    Colors(str, look.Spot)
     Trash(str)
     Menu(str, look.Spot)
     Wheel(f32)
     Scroll(f32)
-    /// Open the filter with this typed into it. The id is the page's.
+    /// Open the filter with this typed into it. The id is the field's.
     Filter(ui.Id, str)
     Type(ui.FieldChange)
     /// Open the first card the filter found.
@@ -109,17 +108,27 @@ pub enum Action {
     Trash(str)
     /// Right click on a card, at a place in the window.
     Menu(str, look.Spot)
+    /// Choose the color of a card, at a place in the window.
+    Colors(str, look.Spot)
     Focus(ui.Id)
     /// The cards on the page changed: call `settle`.
     Fit
 }
 
 /// The only frontmatter needed while browsing a closed note.
-pub fn properties() -> Vec<str> { ["pinned", "color", "cover", "picture", "photo"] }
+pub fn properties() -> Vec<str> { ["pinned", "color", "background", "cover", "picture", "photo"] }
 
 fn prop(e: vault.Entry, name: str) -> Option<view vault.Value> from { e } {
     for p in e.props { if p.name == name { return .Some(p.value) } }
     .None
+}
+
+/// The color and the drawing a note asks for, or empty. Only notes with a card have them.
+pub fn dress(e: vault.Entry) -> (str, str) {
+    if e.ext != "md" || !(e.folder == "notes" || e.folder.starts_with("notes/") || e.folder == "inbox") { return ("", "") }
+    let color = if prop(e, "color") is .Some(.Text(t)) { t.clone() } else { "" }
+    let scene = if prop(e, "background") is .Some(.Text(t)) && look.is_scene(t) { t.clone() } else { "" }
+    (move color, move scene)
 }
 
 fn belongs(kind: Kind, e: vault.Entry) -> bool {
@@ -165,7 +174,11 @@ pub fn refresh(mut s: State, index: vault.Index) {
         let title = if e.name.starts_with("Untitled") { "" } else { e.name.clone() }
         if c.title != title { c.title = move title; c.laid = 0.0 }
         c.pinned = prop(e, "pinned") is .Some(.Bool(true))
-        c.color = if prop(e, "color") is .Some(.Text(t)) { t.clone() } else { "" }
+        let (color, scene) = dress(e)
+        // Its drawing changes how high a card is.
+        if c.scene.is_empty() != scene.is_empty() { c.laid = 0.0 }
+        c.color = move color
+        c.scene = move scene
         let cover = picture_of(index, e)
         if !cover.is_empty() && cover != c.picture { c.picture = move cover; c.laid = 0.0 }
         c.names = e.aliases.clone()
@@ -294,18 +307,14 @@ pub fn on(mut s: State, move msg: Msg, mut out: Vec<Action>) {
             let value: Option<vault.Value> = if s.cards[i].pinned { .None } else { .Some(.Bool(true)) }
             out.push(.Set { path: move path, name: "pinned", value: move value })
         }
-        .Colors(path) => s.coloring = if s.coloring == path { "" } else { path.clone() }
-        .Color(path, name) => {
-            s.coloring = ""
-            out.push(.Set { path: move path, name: "color", value: if name.is_empty() { .None } else { .Some(.Text(name.clone())) } })
-        }
+        .Colors(path, at) => out.push(.Colors(move path, at))
         .Wheel(dy) => scroll(mut s, s.off - dy)
         .Scroll(to) => scroll(mut s, to)
-        .Filter(page, typed) => {
+        .Filter(field, typed) => {
             s.filtering = true
             if !typed.is_empty() { s.filter = ui.TextField {}; let _ = s.filter.paste(typed) }
             changed(mut s, mut out)
-            out.push(.Focus(page.child("head").child("bar").child("filter").child("query")))
+            out.push(.Focus(field))
         }
         .Type(change) => { let _ = s.filter.apply_change(change); changed(mut s, mut out) }
         .First => {
