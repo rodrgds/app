@@ -4,19 +4,22 @@ linear struct Browser {
     model: State
     surface: webui.Surface<Msg>
     volume: std.sys.MemoryVolume
+    /// The edits that are saved, out of `State.edits`.
+    saved: u64 = 0
 }
 
 @export("open_surface")
 pub fn open_surface(width: f32, height: f32, reduced: bool) -> u64 {
     provide { PageHost, ui.WindowHost, std.sys.MemFs, WebClock } {
         std.sys.Fs.make_dir_all("v") catch { _ => return 0 }
-        let _ = receive() catch { _ => return 0 }
+        let files = receive() catch { _ => return 0 }
         let model = open("v") catch { _ => return 0 }
+        files.sort_by { a, b => std.text.cmp(a.path, b.path) }
+        let i: u64 = 0
         for e in mut model.index.entries {
-            e.mtime_ms = PageHost.info(e.path, 0)
-            e.size = PageHost.info(e.path, 1).to_u64()
+            while i < files.len() && std.text.cmp(files[i].path, e.path) is .Less { i += 1 }
+            if i < files.len() && files[i].path == e.path { e.mtime_ms = files[i].time; e.size = files[i].size }
         }
-        vault.parse_all(mut model.index) catch { _ => return 0 }
         model.reduced = reduced
         model.host = 1
         model.w = width
@@ -62,6 +65,8 @@ fn update_browser(mut m: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cm
     let previous = m.at
     let page = m.tabs[previous].page.clone()
     on(mut m, move msg, mut cmds)
+    // Typing waits a moment before it is saved. Leaving the page doesn't.
+    if m.at != previous || page != m.tabs[m.at].page { let _ = m.save_all() }
     if m.w < 680.0 && !m.side.collapsed && (m.at != previous || page != m.tabs[m.at].page) {
         m.side.collapsed = true
         m.fit()
@@ -86,20 +91,20 @@ fn redraw(mut s: Browser, kind: u32, a: i32, b: i32)
             s.model.show(.Note(blocked.clone()), true)
         }
         let paths = receive() catch { _ => { s.model.notice = "Couldn’t load the changed files"; return } }
-        for path in paths {
-            if PageHost.info(path, 2) != 0 {
-                if s.model.find_note(path) is .Some(i) {
+        let changed: Vec<str> = []
+        for got in paths {
+            if PageHost.info(got.path, 2) != 0 {
+                if s.model.find_note(got.path) is .Some(i) {
                     s.model.notes[i].saved = std.u64.MAX
                     s.model.notes[i].conflict = true
                 }
             }
+            changed.push(got.path.clone())
         }
-        s.model.sync(paths)
+        s.model.sync(changed)
         s.surface.win.invalidate()
     }
     if kind == 110 { s.model.dark = value(3) != "light"; s.surface.win.invalidate() }
-    if kind == 102 { s.model.show(page_for(value(2)), false); s.surface.win.invalidate() }
-    if kind == 103 { s.model.picture_size(a.to_u32(), b.to_u32()); s.surface.win.invalidate() }
     if s.model.find.pending { let _ = find.more(mut s.model.find, s.model.index); s.surface.win.invalidate() }
 }
 
@@ -119,7 +124,11 @@ pub fn step_surface(handle: u64, now_ns: u64, kind: u32, mods: u32, a: i32, b: i
             if s.model.refocus {
                 ui.dispatch_with(mut s.surface.win, mut s.model, .Settle, draw, { mut m, move msg, move cmds => update_browser(mut m, move msg, move cmds) })
             }
-            let rev = s.model.edits
+            if kind == 102 {
+                let _ = s.model.save_all()
+                s.model.show(page_for(value(2)), false)
+                s.surface.win.invalidate()
+            }
             if picked is .Some {
                 let action: Msg = match a {
                     1 => .Form(.Image(value(7), .Pick))
@@ -143,25 +152,53 @@ pub fn step_surface(handle: u64, now_ns: u64, kind: u32, mods: u32, a: i32, b: i
             let moving = animate(mut s.model, now_ns.to_f64() / 1000000.0)
             if moving { s.surface.win.invalidate() }
             if kind == 100 { s.model.flush_tasks() }
-            if rev != s.model.edits || kind == 100 {
+            // The page asks for this a moment after an edit, and at once when it is hidden or loses focus.
+            if kind == 100 || kind == 111 {
                 let _ = s.model.save_all()
+                s.saved = s.model.edits
                 if s.model.current() is .Some(i) && s.model.notes[i].conflict {
                     let _ = PageHost.queue(7, s.model.notes[i].path, s.model.notes[i].text())
                 }
             }
             let more = provide { Thumbnails.Portable } { s.model.next_picture() }
+            // A swipe back uncovers a page whose pictures were let go of. It asks for them again.
+            if !more && s.model.hand.back.x > 0.0 && s.model.hand.under is .Some(to) {
+                let at = s.model.at
+                let here = std.mem.replace(mut s.model.tabs[at].page, to.clone())
+                more = provide { Thumbnails.Portable } { s.model.next_picture() }
+                s.model.tabs[at].page = move here
+            }
             if more { s.surface.win.invalidate() }
             let path = match s.model.tabs[s.model.at].page { .Note(p) | .View(p) => p.clone(), _ => "" }
             let typing = s.model.typing()
             if s.model.preview_box() is .Some(box) {
                 PageHost.preview(true, box.x, box.y, box.w, box.h)
             } else { PageHost.preview(s.model.preview is .Some, 0.0, 0.0, 0.0, 0.0) }
-            PageHost.status(path, s.model.dark, typing, more || moving || s.model.find.pending, s.model.notes.any { n => n.conflict })
+            PageHost.status(path, s.model.dark, typing, more || moving || s.model.find.pending, s.model.notes.any { n => n.conflict }, s.saved != s.model.edits)
             webui.write_header(h, mut header)
         }
         if picked is .Some(path) { let _ = try std.sys.Fs.remove(path) }
         std.sys.VolumeSwap.swap(mut s.volume)
         result
+    }
+}
+
+/// Read a few more notes for the index, as the Mac does between its first frames. True when done.
+@export("rgo_read")
+pub fn read_more(handle: u64) -> bool {
+    let .Some(s) = std.hot.try_box_take<Browser>(handle) else { return true }
+    defer { std.hot.box_put<Browser>(handle, move s) }
+    provide { PageHost, ui.WindowHost, std.sys.MemFs, WebClock } {
+        std.sys.VolumeSwap.swap(mut s.volume)
+        let done = s.model.read_slice()
+        if done {
+            // Only the grids depend on newly indexed properties and tags.
+            if s.model.place() == "notes" || s.model.place() == "people" { s.model.load_place() }
+            s.model.fit()
+            s.surface.win.invalidate()
+        }
+        std.sys.VolumeSwap.swap(mut s.volume)
+        done
     }
 }
 

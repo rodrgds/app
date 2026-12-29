@@ -2,6 +2,7 @@ import {openWindow} from "./window.js";
 import {renderer, FACES, clip, readClipSlot, decodeHalf} from "./render.js";
 import {files, picture, post} from "./files.js";
 import {input} from "./input.js";
+import {EV} from "./abi.js";
 
 const canvas = document.querySelector("canvas");
 const theme = document.querySelector("meta[name=theme-color]");
@@ -9,7 +10,14 @@ const decoder = new TextDecoder("utf-8",{ignoreBOM:true}), encoder = new TextEnc
 const metrics = document.createElement("canvas").getContext("2d");
 const host = {clipboard:"", typing:false}, textures = new Map();
 const bytes = (p,n) => new Uint8Array(host.memory.buffer,p,n);
+const lines = new Map();
+document.fonts.addEventListener("loadingdone",()=>lines.clear());
 const read = (p,n) => decoder.decode(bytes(p,n));
+let metricsFont = "";
+function font(face,size) {
+  const next = (FACES[face] ?? FACES[0]).replace("{s}",size);
+  if (next !== metricsFont) metrics.font = metricsFont = next;
+}
 function write(p,n,text) {
   const data = text instanceof Uint8Array ? text : encoder.encode(text);
   if (n && data.length <= n) bytes(p,n).set(data);
@@ -51,33 +59,59 @@ async function choose(p,n,site,paste) {
   document.querySelector("output").textContent="Can’t read a picture. Choose a file instead.";
 }
 function measure(_,p,n,size,face,positions,count,out) {
-  metrics.font = (FACES[face] ?? FACES[0]).replace("{s}",size);
+  font(face,size);
   const x = new Float32Array(host.memory.buffer,out,count);
   const at = new BigUint64Array(host.memory.buffer,positions,count);
+  const text = read(p,n), plain = text.length === Number(n);
+  // Positions count bytes and strings count UTF-16 units, so walk both together.
+  let seen = 0, unit = 0;
+  function units(end) {
+    if (plain) return end;
+    if (end < seen) seen = unit = 0;
+    while (seen < end) {
+      const c = text.codePointAt(unit);
+      seen += c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4;
+      unit += c < 0x10000 ? 1 : 2;
+    }
+    return unit;
+  }
   // Shape whole prefixes so kerning and combining marks agree with fillText.
-  let start = 0, width = 0;
+  let start = 0, from = 0, width = 0;
   for (let i=0;i<count;i++) {
-    const end = Number(at[i]);
-    if (end < start) { start = 0; width = 0; }
-    x[i] = width + metrics.measureText(read(p+start,end-start)).width;
-    if (end - start > 100 && bytes(p,n)[end-1] === 32) { start = end; width = x[i]; }
+    const end = Number(at[i]), to = units(end);
+    if (end < start) { start = from = 0; width = 0; }
+    x[i] = width + metrics.measureText(text.slice(from,to)).width;
+    if (end - start > 100 && text.charCodeAt(to-1) === 32) { start = end; from = to; width = x[i]; }
   }
   return 1n;
 }
+// Decode two pictures at a time, straight to the size they are shown at. A phone photo takes 48 MB
+// at full size.
+const waiting = [];
+let decoding = 0;
 async function thumbnail(id,path,width) {
   textures.set(id,null);
+  waiting.push([id,picture(path).catch(()=>null),width]);
+  if (decoding === 2) return;
+  decoding++;
+  while (waiting.length) await decode(...waiting.shift());
+  decoding--;
+}
+async function decode(id,file,width) {
+  let url;
   try {
-    const blob = await picture(path);
-    let image = await createImageBitmap(blob);
-    if (image.width > width || image.height > 3000) {
-      const k = Math.min(width/image.width, 3000/image.height);
-      const small = await createImageBitmap(image,{resizeWidth:Math.max(1,Math.round(image.width*k)),resizeHeight:Math.max(1,Math.round(image.height*k))});
-      image.close(); image = small;
-    }
+    const blob = await file, probe = new Image();
+    if (!textures.has(id)) return;
+    probe.src = url = URL.createObjectURL(blob);
+    await new Promise((done,fail)=>{ probe.onload=done; probe.onerror=fail; });
+    const w = probe.naturalWidth, h = probe.naturalHeight, k = Math.min(1, width/w, 3000/h);
+    const image = await createImageBitmap(blob, k<1 ? {resizeWidth:Math.max(1,Math.round(w*k)),resizeHeight:Math.max(1,Math.round(h*k))} : {});
     if (!textures.has(id)) { image.close(); return; }
     textures.set(id,image);
-    send(103,0,id,image.width*65536 + image.height);
+    host.exports.rgo_picture(host.handle,id,image.width,image.height);
+    ask();
   } catch { textures.delete(id); }
+  finally { if (url) URL.revokeObjectURL(url); }
 }
 function upload(_,raw,p,n,w,h) {
   const id = Number(raw);
@@ -105,24 +139,48 @@ function images(ctx,frame,overlay) {
   }
 }
 
-let ui, draw, width, height, scale, frame, raf, timer, themeName, page;
+// One animation frame does at most one step and one paint. Moves and scrolls wait for it. Taps and
+// keys step at once, so the keyboard may open, and share its paint.
+let ui, draw, gather, width, height, scale, sizes, frame, raf, timer, themeName, page;
+let stepped = false, wanted = false, resized = false, ticking = false;
 function send(kind=1,mods=0,a=0,b=0) {
   frame = ui.step(performance.now(),kind,mods,Math.round(a),Math.round(b));
-  if (!raf) raf = requestAnimationFrame(paint);
+  stepped = true;
+  if (!ticking) schedule();
+  if (![1,107,EV.move,EV.scroll].includes(kind)) host.drafted?.();
   return frame;
 }
-function paint() {
+function schedule() { raf ||= requestAnimationFrame(tick); }
+function ask() { wanted = true; if (!ticking) schedule(); }
+function tick(now) {
   raf = 0;
-  draw(frame,width,height,scale,{images});
+  ticking = true;
+  try {
+    if (resized && resize()) send(2,0,width*16,height*16);
+    gather?.(now);
+    // Growing the memory also takes the last frame's shapes away.
+    if (wanted && !stepped || stepped && frame.memoryBytes !== host.memory.buffer.byteLength) send();
+    if (!stepped) return;
+    stepped = wanted = false;
+    draw(frame,width,height,scale,{images});
+  } finally { ticking = false; }
   if (!document.body.dataset.ready) {
     performance.mark("rgo-ready");
     document.body.dataset.ready = "1";
+    slices.port2.postMessage(0);
   }
   clearTimeout(timer);
-  if (host.more || frame.wakeup.kind === "now") send();
-  else if (frame.wakeup.kind === "at") timer = setTimeout(()=>send(), Math.max(0,frame.wakeup.deadline-performance.now()));
+  if (host.more || frame.wakeup.kind === "now") ask();
+  else if (frame.wakeup.kind === "at") timer = setTimeout(ask, Math.max(0,frame.wakeup.deadline-performance.now()));
 }
+// Links, tags and properties are read after the first paint, a few milliseconds at a time.
+const slices = new MessageChannel();
+slices.port1.onmessage = () => {
+  if (host.exports.rgo_read(host.handle)) { slices.port1.close(); ask(); }
+  else slices.port2.postMessage(0);
+};
 function resize() {
+  resized = false;
   const main = canvas.parentElement, vv = visualViewport;
   const css = getComputedStyle(main);
   const safe=["paddingTop","paddingRight","paddingBottom","paddingLeft"].map(key=>parseFloat(css[key]));
@@ -130,12 +188,24 @@ function resize() {
   width = main.clientWidth; height = innerHeight;
   height = Math.max(1,height);
   scale = Math.min(devicePixelRatio,2);
+  const next = [width,height,scale,...host.insets].join();
+  if (next === sizes) return false;
+  sizes = next;
   canvas.style.height = height + "px";
   canvas.width = Math.round(width*scale); canvas.height = Math.round(height*scale);
-  if (ui) send(2,0,width*16,height*16);
+  return true;
 }
-function status(p,n,dark,typing,more,blocked) {
-  host.more = more; host.typing = typing; host.blocked = blocked;
+// Typing saves the note a moment later, not on every key: at most this much is lost in a crash.
+const SAVE_MS = 250;
+let saving;
+function save() {
+  clearTimeout(saving);
+  saving = 0;
+  if (host.unsaved) send(111);
+}
+function status(p,n,dark,typing,more,blocked,unsaved) {
+  host.more = more; host.typing = typing; host.blocked = blocked; host.unsaved = unsaved;
+  if (unsaved) saving ||= setTimeout(save,SAVE_MS);
   const next = read(p,n);
   if (page !== next) {
     page = next;
@@ -152,7 +222,7 @@ function status(p,n,dark,typing,more,blocked) {
 // Every draft gets a short-lived URL at an opaque origin. The frame may
 // request only image IDs in the site's own media manifest.
 function preview(vault) {
-  let pane, timer, pending, y = 0;
+  let pane, timer, pending, left = 0, y = 0;
   let requested = new Set();
   addEventListener("message",async e=>{
     if (!pane || e.source !== pane.contentWindow || e.origin !== "null") return;
@@ -174,10 +244,16 @@ function preview(vault) {
       } catch { /* Missing pictures keep the site's placeholder. */ }
     }
   });
+  // A draft goes out once two looks in a row find the same text. Without changes nobody looks.
+  function look() {
+    if (!pane || pending || !left || timer) return;
+    timer=setTimeout(()=>{ timer=0; left--; send(107); look(); },150);
+  }
+  host.drafted=()=>{ if (pane) { left=2; look(); } };
   return {
     rgo_preview(active,x,top,w,h) {
       if (!active) {
-        if (pane) { pane.remove(); pane=null; clearInterval(timer); pending=null; y=0; }
+        if (pane) { pane.remove(); pane=null; clearTimeout(timer); timer=pending=null; left=0; y=0; }
         return;
       }
       if (!pane) {
@@ -186,7 +262,7 @@ function preview(vault) {
         pane.sandbox="allow-scripts allow-popups";
         pane.onload=()=>pane?.contentWindow.postMessage({rgo:"y",y},"*");
         canvas.parentElement.append(pane);
-        timer=setInterval(()=>{ if (!pending) send(107); },150);
+        host.drafted();
       }
       pane.hidden=!w;
       if (w) Object.assign(pane.style,{left:x+"px",top:top+"px",width:w+"px",height:h+"px"});
@@ -205,13 +281,46 @@ function preview(vault) {
           pane.src=path;
         }
       } catch { host.at=""; }
-      if (target === pane) { pending=null; send(108,0,code); }
+      if (target === pane) { pending=null; send(108,0,code); look(); }
     }
   };
 }
+// Compile while it downloads. The wrong content type or an old browser needs the whole file first.
+async function compile() {
+  const whole = async () => WebAssembly.compile(await (await fetch("/app.wasm")).arrayBuffer());
+  return WebAssembly.compileStreaming ? WebAssembly.compileStreaming(fetch("/app.wasm")).catch(whole) : whole();
+}
+// Fill a buffer with as many changed files as fit, so that opening a vault takes a few calls. Each is
+// a header of 32 bytes (removed, path size, text size, 0, time, size), its path and its text. The
+// result is the bytes used, 0 after the last file, or the size needed when even one doesn't fit.
+let row;
+function take(vault,p,n) {
+  const out = bytes(p,n), head = new DataView(host.memory.buffer,p,n);
+  let at = 0;
+  while (true) {
+    if (!row) {
+      const kind = vault.next();
+      if (!kind) return at;
+      const path = vault.field(0);
+      row = {removed:kind===2, path, text:kind===2 ? "" : vault.field(1) ?? "", time:vault.info(path,0), size:vault.info(path,1)};
+    }
+    const most = 32 + 3*(row.path.length + row.text.length);
+    if (at + 32 > n) return at || most;
+    const path = encoder.encodeInto(row.path,out.subarray(at+32));
+    const text = encoder.encodeInto(row.text,out.subarray(at+32+path.written));
+    if (path.read < row.path.length || text.read < row.text.length) return at || most;
+    head.setUint32(at,row.removed ? 1 : 0,true);
+    head.setUint32(at+4,path.written,true);
+    head.setUint32(at+8,text.written,true);
+    head.setBigInt64(at+16,row.time,true);
+    head.setBigInt64(at+24,row.size,true);
+    at += 32 + path.written + text.written;
+    row = null;
+  }
+}
 async function main() {
   const [wasm, vault, painter] = await Promise.all([
-    fetch("/app.wasm").then(r=>r.arrayBuffer()), files(), renderer(canvas),
+    compile(), files(), renderer(canvas),
     document.fonts.load("17px Geist")
   ]);
   draw = painter[1];
@@ -222,7 +331,7 @@ async function main() {
     rgo_wall:()=>BigInt(Date.now())*1000000n,
     rgo_offset:ns=>BigInt(-new Date(Number(ns/1000000n)).getTimezoneOffset()*60),
     rgo_now:()=>BigInt(Math.floor(performance.now()*1e6)),
-    rgo_next:vault.next,
+    rgo_take:(p,n)=>take(vault,p,n),
     rgo_info:(p,n,k)=>vault.info(read(p,n),k),
     rgo_field:(k,p,n)=>write(p,n,k>=5 && k<=7 ? host.picked?.[k-5] || "" : k===8 ? host.at : k===9 ? location.search : k===4 ? host.text : k===2 ? current() : k===3 ? color() : vault.field(k)),
     rgo_queue:(op,p,n,q,m)=>vault.enqueue(op,read(p,n),read(q,m)),
@@ -234,29 +343,39 @@ async function main() {
     blood_ui_image:upload,
     blood_ui_image_release:(_,id)=>{textures.get(Number(id))?.close?.(); textures.delete(Number(id)); return 1n;},
     blood_ui_adopt:handle=>handle,
-    blood_ui_measure_text:(_,p,n,size,face)=>{ metrics.font=(FACES[face] ?? FACES[0]).replace("{s}",size); return metrics.measureText(read(p,n)).width; },
+    blood_ui_measure_text:(_,p,n,size,face)=>{ font(face,size); return metrics.measureText(read(p,n)).width; },
     blood_ui_gpu_fence:()=>0n, blood_ui_present_frame:()=>0n, blood_ui_toggle_fullscreen:()=>0n,
     blood_ui_a11y_update:()=>0n, blood_ui_font_metrics:(_,size,face,out)=>{
-      metrics.font=(FACES[face] ?? FACES[0]).replace("{s}",size);
-      const m=metrics.measureText("H");
-      new Float32Array(host.memory.buffer,out,4).set([m.fontBoundingBoxAscent,m.fontBoundingBoxDescent,0,m.actualBoundingBoxAscent]);
+      font(face,size);
+      let m=lines.get(metricsFont);
+      if (!m) {
+        m=metrics.measureText("H");
+        m=[m.fontBoundingBoxAscent,m.fontBoundingBoxDescent,0,m.actualBoundingBoxAscent];
+        if (lines.size>200) lines.clear();
+        lines.set(metricsFont,m);
+      }
+      new Float32Array(host.memory.buffer,out,4).set(m);
       return 4n;
     }, blood_ui_set_ime_cursor:()=>0n, blood_ui_set_overlay_hits:()=>0n
   };
   host.importPhoto=importPhoto;
+  host.save=save;
   resize();
   ui = await openWindow(wasm,width,height,matchMedia("(prefers-reduced-motion: reduce)").matches,host);
+  vault.handed_over?.();
   const navigate = () => send(location.search && !location.hash ? 109 : 102);
   if (location.search && !location.hash) navigate();
   else send();
   vault.start(send);
-  input(canvas,send,host,()=>frame);
+  gather = input(canvas,send,host,()=>frame,ask,schedule);
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change",()=>{
     if (!localStorage.getItem("theme")) send(110);
   });
-  addEventListener("resize",resize);
-  visualViewport?.addEventListener("resize",resize);
+  const measured = () => { resized = true; schedule(); };
+  addEventListener("resize",measured);
+  visualViewport?.addEventListener("resize",measured);
   addEventListener("popstate",navigate);
+  addEventListener("blur",save);
   addEventListener("pagehide",()=>send(100));
   document.addEventListener("visibilitychange",()=>{ if (document.hidden) send(100); });
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js",{updateViaCache:"none"});

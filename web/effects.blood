@@ -8,12 +8,12 @@ shareable extern service PageHost {
     fn wall() -> i64 = "rgo_wall"
     fn offset(ns: i64) -> i64 = "rgo_offset"
     fn now() -> u64 = "rgo_now"
-    fn next() -> i32 = "rgo_next"
+    fn take(mut out: [u8]) -> u32 = "rgo_take"
     fn field(which: u32, mut out: [u8]) -> u32 = "rgo_field"
     fn info(path: [u8], which: u32) -> i64 = "rgo_info"
     fn queue(op: u32, path: [u8], data: [u8]) -> bool = "rgo_queue"
     fn link(url: [u8]) -> bool = "rgo_link"
-    fn status(path: [u8], dark: bool, typing: bool, more: bool, blocked: bool) = "rgo_status"
+    fn status(path: [u8], dark: bool, typing: bool, more: bool, blocked: bool, unsaved: bool) = "rgo_status"
 }
 
 layer WebClock: std.sys.Clock needs { PageHost } {
@@ -41,25 +41,48 @@ fn field(n: u32) -> Vec<u8> needs { PageHost } {
 
 fn value(n: u32) -> str needs { PageHost } { std.text.from_utf8(field(n)) ?? "" }
 
+/// A file the browser handed over, with the time and size it has on the server.
+struct Got {
+    path: str
+    time: i64
+    size: u64
+}
+
+const BATCH: u64 = 262144
+const HEAD: u64 = 32
+
 /// Install a full snapshot on first open, then only differences. Pictures
 /// occupy a directory entry until the browser requests a decoded thumbnail.
-fn receive() -> Vec<str> needs { PageHost, std.sys.Fs } fails { std.sys.IoError } {
-    let paths: Vec<str> = []
+/// Files come many at a time, laid out as `take` in app.js describes.
+fn receive() -> Vec<Got> needs { PageHost, std.sys.Fs } fails { std.sys.IoError } {
+    let all: Vec<Got> = []
+    let made = ""
+    let buf: Vec<u8> = []
+    buf.resize_u8(BATCH, 0)
     loop {
-        let kind = PageHost.next()
-        if kind == 0 { break }
-        let path = value(0)
-        if !vault.visible(path) { fail std.sys.io(.Invalid, "") }
-        let full = "v/$path"
-        if kind == 2 {
-            if std.sys.Fs.exists(full)? { std.sys.Fs.remove(full)? }
-        } else {
-            std.sys.Fs.make_dir_all(std.path.parent(full) ?? "v")?
-            std.sys.Fs.write(full, field(1))?
+        let used = PageHost.take(mut buf.view_of_mut()).to_u64()
+        if used == 0 { break }
+        if used > buf.len() { buf.resize_u8(used, 0); continue }
+        let at: u64 = 0
+        while at < used {
+            let text = at + HEAD + std.bytes.load_u32_le(buf.view_of(), at + 4).to_u64()
+            let end = text + std.bytes.load_u32_le(buf.view_of(), at + 8).to_u64()
+            let path = std.text.from_utf8_slice(buf.view_of()[at + HEAD..text]) catch { _ => fail std.sys.io(.Invalid, "") }
+            if !vault.visible(path) { fail std.sys.io(.Invalid, "") }
+            let full = "v/$path"
+            if std.bytes.load_u32_le(buf.view_of(), at) != 0 {
+                if std.sys.Fs.exists(full)? { std.sys.Fs.remove(full)? }
+            } else {
+                // Files come folder by folder.
+                let dir = std.path.parent(full) ?? "v"
+                if dir != made { std.sys.Fs.make_dir_all(dir)?; made = dir.clone() }
+                std.sys.Fs.write(full, buf.view_of()[text..end].to_vec())?
+            }
+            all.push(Got { path: move path, time: std.bytes.load_i64_le(buf.view_of(), at + 16), size: std.bytes.load_u64_le(buf.view_of(), at + 24) })
+            at = end
         }
-        paths.push(move path)
     }
-    paths
+    all
 }
 
 /// The app saves through vault.write, vault.create and vault.rename/trash.

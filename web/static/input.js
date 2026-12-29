@@ -4,12 +4,14 @@ const keys = {Tab:9,Enter:13,Escape:27,Backspace:127,ArrowUp:63232,ArrowDown:632
 const mods = e => (e.metaKey || e.ctrlKey ? 1:0)|(e.shiftKey?2:0)|(e.altKey?4:0);
 const precise = 0x00400000;
 
-export function input(canvas,send,host,frame) {
+// Returns what the app's animation frame calls to hand over the moves and scrolls since the last one.
+export function input(canvas,send,host,frame,ask,schedule) {
   const editor = document.querySelector("textarea"), menu=document.querySelector("nav");
-  const point = (e,kind) => send(kind,mods(e),e.offsetX*16,e.offsetY*16);
+  const read = e => ({x:e.offsetX,y:e.offsetY,mods:mods(e),time:e.timeStamp,id:e.pointerId});
+  const point = (e,kind) => send(kind,e.mods,e.x*16,e.y*16);
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
   const pointers = new Map();
-  let coasting, animating, stretch=0, composing=false, typed="";
+  let hover=null, wheel=null, coasting=null, stretch=0, composing=false, typed="";
   const clear=()=>{ typed=editor.value=""; };
   function commit(text) {
     if (text) { host.text=text; send(104); }
@@ -19,12 +21,11 @@ export function input(canvas,send,host,frame) {
     if (host.typing || f.focusValue !== null || f.controls.some(c=>c.id===f.focus && c.role===ROLE.textField)) editor.focus({preventScroll:true});
     else editor.blur();
   }
-  function animate() { animating=0; send(); }
   function touch(e,state,kind) {
-    if (host.exports.rgo_pointer(host.handle,e.pointerId,kind,e.offsetX,e.offsetY,kind===5?performance.now():e.timeStamp)) {
+    if (host.exports.rgo_pointer(host.handle,e.id,kind,e.x,e.y,kind===5?performance.now():e.time)) {
       if (state.holding) { send(EV.blur); state.holding=false; }
       state.used=true;
-      if (!animating) animating=requestAnimationFrame(animate);
+      ask();
     }
     return state.used;
   }
@@ -44,55 +45,68 @@ export function input(canvas,send,host,frame) {
     stretch=0;
     canvas.style.transform="";
   }
-  function coast({vx,vy}) {
-    let last=performance.now();
-    function glide(now) {
-      const dt=Math.max(1,Math.min(32,now-last));
-      last=now;
-      const drag=Math.exp(-dt/280);
-      vx*=drag; vy*=drag;
-      if (Math.hypot(vx,vy)>.035 && scroll(vx*dt,vy*dt,false)) coasting=requestAnimationFrame(glide);
-    }
-    coasting=requestAnimationFrame(glide);
+  function glide(now) {
+    const c=coasting, dt=Math.max(1,Math.min(32,now-c.last));
+    c.last=now;
+    const drag=Math.exp(-dt/280);
+    c.vx*=drag; c.vy*=drag;
+    if (Math.hypot(c.vx,c.vy)>.035 && scroll(c.vx*dt,c.vy*dt,false)) schedule();
+    else coasting=null;
   }
-  canvas.onpointerdown = e=>{
-    e.preventDefault();
-    canvas.setPointerCapture(e.pointerId);
+  function follow(s) {
+    const e=s.next;
+    s.next=null;
+    if (!e || touch(e,s,2)) return;
+    if (s.holding) { point(e,EV.move); return; }
+    const dx=e.x-s.x,dy=e.y-s.y;
+    if (!s.drag && Math.hypot(dx,dy)<6) return;
+    clearTimeout(s.timer);
+    if (!s.drag) { s.drag=true; point(e,EV.move); }
+    const dt=Math.max(5,e.time-s.at);
+    s.vx=.55*s.vx+.45*dx/dt; s.vy=.55*s.vy+.45*dy/dt;
+    s.x=e.x; s.y=e.y; s.at=e.time;
+    scroll(dx,dy,true);
+  }
+  function gather(now) {
+    if (hover) { const e=hover; hover=null; point(e,EV.move); }
+    if (wheel) { const w=wheel; wheel=null; send(EV.scroll,w.mods|precise,w.x,w.y); }
+    for (const s of pointers.values()) follow(s);
+    if (coasting) glide(now);
+  }
+  canvas.onpointerdown = event=>{
+    event.preventDefault();
+    canvas.setPointerCapture(event.pointerId);
     menu.hidden=true;
     clear();
-    cancelAnimationFrame(coasting);
-    if (e.pointerType!=="touch") { point(e,EV.down); return; }
-    const s={x:e.offsetX,y:e.offsetY,at:e.timeStamp,vx:0,vy:0};
-    pointers.set(e.pointerId,s);
+    coasting=null;
+    const e=read(event);
+    if (event.pointerType!=="touch") { gather(e.time); point(e,EV.down); return; }
+    const s={x:e.x,y:e.y,at:e.time,vx:0,vy:0,next:null};
+    pointers.set(e.id,s);
     if (touch(e,s,1)) return;
     s.timer=setTimeout(()=>{
+      follow(s);
       if (s.used || s.drag || pointers.size!==1) return;
       navigator.vibrate?.(8);
       if (!touch(e,s,5) && host.typing) { s.holding=true; point(e,EV.down); }
     },460);
   };
   canvas.onpointermove = e=>{
-    if (e.pointerType!=="touch") { point(e,EV.move); return; }
+    if (e.pointerType!=="touch") { hover=read(e); schedule(); return; }
     const s=pointers.get(e.pointerId);
-    if (!s || touch(e,s,2)) return;
-    if (s.holding) { point(e,EV.move); return; }
-    const dx=e.offsetX-s.x,dy=e.offsetY-s.y;
-    if (!s.drag && Math.hypot(dx,dy)<6) return;
-    clearTimeout(s.timer);
-    if (!s.drag) { s.drag=true; point(e,EV.move); }
-    const dt=Math.max(5,e.timeStamp-s.at);
-    s.vx=.55*s.vx+.45*dx/dt; s.vy=.55*s.vy+.45*dy/dt;
-    s.x=e.offsetX; s.y=e.offsetY; s.at=e.timeStamp;
-    scroll(dx,dy,true);
+    if (s) { s.next=read(e); schedule(); }
   };
-  function finish(e,cancel) {
-    if (e.pointerType!=="touch") {
+  function finish(event,cancel) {
+    const e=read(event);
+    if (event.pointerType!=="touch") {
+      gather(e.time);
       if (cancel) send(EV.blur); else { point(e,EV.up); focus(); }
       return;
     }
-    const s=pointers.get(e.pointerId);
+    const s=pointers.get(e.id);
     if (!s) return;
-    pointers.delete(e.pointerId);
+    follow(s);
+    pointers.delete(e.id);
     clearTimeout(s.timer);
     release();
     if (touch(e,s,cancel?4:3)) {
@@ -103,7 +117,7 @@ export function input(canvas,send,host,frame) {
     }
     if (cancel) { send(EV.blur); return; }
     if (s.drag) {
-      if (e.timeStamp-s.at<80 && !reduced.matches) coast(s);
+      if (e.time-s.at<80 && !reduced.matches) { coasting={vx:s.vx,vy:s.vy,last:performance.now()}; schedule(); }
       return;
     }
     if (!s.holding) point(e,EV.down);
@@ -111,16 +125,19 @@ export function input(canvas,send,host,frame) {
     focus();
     if (s.holding && host.typing) {
       menu.hidden=false;
-      menu.style.top=Math.max(8,e.clientY-62)+"px";
+      menu.style.top=Math.max(8,event.clientY-62)+"px";
     }
   }
   canvas.onpointerup=e=>finish(e,false);
   canvas.onpointercancel=e=>finish(e,true);
   canvas.onlostpointercapture=e=>{ if (pointers.has(e.pointerId)) finish(e,true); };
-  canvas.addEventListener("wheel",e=>{
-    e.preventDefault(); point(e,EV.move);
-    const unit = e.deltaMode === 1 ? 384 : 16;
-    send(EV.scroll,mods(e)|precise,-e.deltaX*unit,-e.deltaY*unit);
+  let mouse={};
+  canvas.addEventListener("wheel",event=>{
+    event.preventDefault();
+    const e=read(event), unit = event.deltaMode === 1 ? 384 : 16;
+    if (e.x!==mouse.x || e.y!==mouse.y) hover=mouse=e;
+    wheel={mods:e.mods,x:(wheel?.x || 0)-event.deltaX*unit,y:(wheel?.y || 0)-event.deltaY*unit};
+    schedule();
   },{passive:false});
   menu.onpointerdown=e=>e.preventDefault();
   menu.onclick=async e=>{
@@ -168,7 +185,9 @@ export function input(canvas,send,host,frame) {
     if (e.inputType==="deleteContentBackward" && !editor.value) { e.preventDefault(); send(EV.key,0,127); }
     if (e.inputType==="insertLineBreak" || e.inputType==="insertParagraph") { e.preventDefault(); clear(); send(EV.key,0,13); }
   };
+  editor.onblur=()=>host.save();
   editor.oncompositionstart=()=>{composing=true;};
   editor.oncompositionend=()=>{composing=false; changed();};
   editor.oninput=e=>{if (!e.isComposing && !composing) changed();};
+  return gather;
 }

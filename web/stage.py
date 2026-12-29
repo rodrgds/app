@@ -22,7 +22,8 @@ for name in ["abi.js", "trap.js"]:
     shutil.copyfile(js / name, out / name)
 
 window = replace((js / "window.js").read_text(), 'width, height, reduced) {', 'width, height, reduced, host) {')
-window = replace(window, 'WebAssembly.instantiate(bytes, {})', 'WebAssembly.instantiate(bytes, { env: host.env })')
+window = replace(window, 'const { module, instance: { exports: e } } = await WebAssembly.instantiate(bytes, {})',
+                 'const { exports: e } = await WebAssembly.instantiate(bytes, { env: host.env })')
 window = replace(window, "if (WebAssembly.Module.imports(module).length) throw Error('Unexpected imports')", 'host.memory = e.memory')
 # The app draws its own controls. Only the focused one matters, for the caret and the keyboard.
 window = replace(window, 'pull(planes.controls, wantCtrl)', 'focus ? pull(planes.controls, wantCtrl) : 0')

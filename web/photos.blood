@@ -11,9 +11,20 @@ fn State.upload(mut s: State, path: str, room: ui.Size) -> Option<(ui.ImageId, u
     .Some((ui.ImageId { raw: id }, ui.Size { w: 240.0, h: 150.0 }))
 }
 
-fn State.picture_size(mut s: State, id: u32, dimensions: u32) needs { ui.WindowHost, std.sys.Fs } {
-    let w = (dimensions >> 16).to_f32() / 2.0
-    let h = (dimensions & 65535).to_f32() / 2.0
+/// A picture is decoded. The next frame shows it at its real size.
+@export("rgo_picture")
+pub fn picture_ready(handle: u64, id: u32, width: u32, height: u32) {
+    let .Some(s) = std.hot.try_box_take<Browser>(handle) else { return }
+    defer { std.hot.box_put<Browser>(handle, move s) }
+    provide { PageHost, ui.WindowHost, std.sys.MemFs } {
+        std.sys.VolumeSwap.swap(mut s.volume)
+        s.model.picture_size(id, width.to_f32() / 2.0, height.to_f32() / 2.0)
+        std.sys.VolumeSwap.swap(mut s.volume)
+    }
+    s.surface.win.invalidate()
+}
+
+fn State.picture_size(mut s: State, id: u32, w: f32, h: f32) needs { ui.WindowHost, std.sys.Fs } {
     for im in mut s.grid.images {
         if im.id.raw == id { im.w = w; im.h = h; s.grid.dirty = true }
     }
