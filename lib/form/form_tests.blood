@@ -136,3 +136,15 @@ test "Enter on a choice that isn't among the options leaves it as it was" {
     on(mut s, .Save, mut out)
     assert !(out.any { a => a is .Change(_) })
 }
+
+test "The name of a new property is typed where the app's shortcut puts the keyboard" {
+    let s = infer("", [])
+    let out: Vec<Action> = []
+    on(mut s, .Begin("", ui.key("x"), .Add), mut out)
+    provide { look.Metrics.Fixed } { settle(mut s, 520.0) }
+    let w = ui.Scene.open<Msg>(256, 520.0, 440.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, phone)
+    assert w.rect_of(ui.key("phone").child("properties").child("fields").child("add").child("input")).is_some()
+    w.close()
+}

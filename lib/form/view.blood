@@ -38,10 +38,12 @@ priv fn frame(p: look.Palette, active: bool) -> ui.Style {
 }
 
 /// The place where a value is typed. Its letters stand where the value's own letters stood.
-priv fn input(mut v: ui.View<Msg>, s: State, hint: str, ty: Type, h: f32, face: ui.Font, p: look.Palette, pad: f32 = 7.0) {
+priv fn input(mut v: ui.View<Msg>, s: State, hint: str, ty: Type, h: f32, face: ui.Font, p: look.Palette, pad: f32 = 7.0, framed: f32 = 0.0) {
     let empty = s.input.value.is_empty()
-    let st = v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(if empty { p.muted } else { p.text }), caret_ink: .Some(p.accent), font: face, pad: ui.Insets.xy(pad, 0.0) })
-    v.text_field("input", hint, s.input, ui.FieldSpec { h: .Fixed(h), style: st }) { move change => .Input(move change) }
+    // Most fields stand in a frame already, one of its own is this wide.
+    let around = if framed > 0.0 { frame(p, true) } else { ui.Style { bg: .Some(ui.Color.clear()) } }
+    let st = v.style(ui.Style { color: .Some(if empty { p.muted } else { p.text }), caret_ink: .Some(p.accent), font: face, pad: ui.Insets.xy(pad, 0.0), ..around })
+    v.text_field("input", hint, s.input, ui.FieldSpec { w: if framed > 0.0 { .Fixed(framed) } else { .Fill }, h: .Fixed(h), style: st }) { move change => .Input(move change) }
     v.on_key(.Enter, ui.Mods {}, .Save)
     v.on_key(.Escape, ui.Mods {}, .Cancel)
     if s.mode == .Value && ty is .Day | .Month {
@@ -313,7 +315,7 @@ priv fn draw_spot(mut v: ui.View<Msg>, s: State, spot: Spot, p: look.Palette) {
         .More => v.row("more", box) { mut v => fold(mut v, spot.h, s.more, if s.more { "Less" } else { "More" }, p, .More) }
         .Add => v.row("add", box) { mut v =>
             if s.active != "" && s.mode == .Add {
-                v.row("name", ui.Box { w: .Fixed(std.num.min(spot.w, 300.0)), h: .Fixed(spot.h), style: v.style(frame(p, true)) }) { mut v => input(mut v, s, "Property name", .Text, spot.h, body_font(), p) }
+                input(mut v, s, "Property name", .Text, spot.h, body_font(), p, 7.0, std.num.min(spot.w, 300.0))
             } else {
                 let base = font(p.muted, 13.0)
                 let st = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(p.hover), radius: look.RADIUS, ..base })
@@ -321,7 +323,7 @@ priv fn draw_spot(mut v: ui.View<Msg>, s: State, spot: Spot, p: look.Palette) {
                     look.icon(mut v, "plus", "plus", 14.0, p.muted)
                     v.text("label", "Add property", v.style(base))
                 }
-                v.on_click(.Begin("", v.scope_id().child("name").child("input"), .Add))
+                v.on_click(.Begin("", v.scope_id().child("input"), .Add))
                 v.describe_click_label("Add property")
             }
         }
