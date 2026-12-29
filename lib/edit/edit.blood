@@ -51,12 +51,13 @@ pub struct State {
     goal: Option<f32> = .None
     seeking: Option<edit.Seek> = .None
     drag: edit.Drag = .None
+    hovered: Option<u64> = .None
     ats: Vec<u64> = []
     xs: Vec<f32> = []
 }
 
 @derive(Copy, Eq)
-enum Drag { None, Chars, Words { a: edit.Pos, b: edit.Pos }, Lines { line: u64 } }
+enum Drag { None, Chars, Strip { line: u64, x: f32, start: f32, moved: bool }, Words { a: edit.Pos, b: edit.Pos }, Lines { line: u64 } }
 
 /// Height of a title on one row, and of each row more.
 pub const TITLE_H: f32 = 66.0
@@ -68,6 +69,9 @@ pub enum Msg {
     Down { x: f32, y: f32, clicks: u32, shift: bool, cmd: bool }
     Drag { x: f32, y: f32 }
     Up
+    Cancel
+    Hover(Option<u64>)
+    Gallery(u64, edit.GalleryCommand)
     /// `dx` moves a wide diagram under `y` sideways.
     Wheel { dy: f32, dx: f32 = 0.0, y: f32 = 0.0 }
     Key { key: ui.KeyIn, mods: ui.Mods }
@@ -122,8 +126,11 @@ pub fn State.give_up(mut s: edit.State, target: str) { let _ = s.failed.insert(t
 /// is remembered, so nothing moves, and they are wanted again when they come back.
 pub fn State.evict(mut s: edit.State) -> Vec<ui.ImageId> {
     let near: Set<str> = Set.new()
-    for i in s.top.saturating_sub(12)..std.num.min(s.top + 60, s.doc.lines.len()) {
-        for t in s.doc.lines[i].laid.targets { let _ = near.insert(t.clone()) }
+    for i in s.top.saturating_sub(12)..std.num.min(std.num.max(s.kept_to, s.top + 60), s.doc.lines.len()) {
+        if i >= s.top + 60 && s.doc.lines[i].laid.strip is .None { continue }
+        if s.doc.lines[i].laid.in_column(s.width) {
+            for t in s.doc.lines[i].laid.targets { let _ = near.insert(t.clone()) }
+        }
     }
     let gone: Vec<ui.ImageId> = []
     for im in mut s.images {
@@ -182,12 +189,20 @@ pub fn State.settle(mut s: edit.State, width: f32, height: f32) needs { look.Met
     if s.top + 1 == s.doc.lines.len() { s.off = std.num.min(s.off, std.num.max(s.doc.lines[s.top].laid.h - 40.0, lead)) }
     let y = -s.off
     let i = s.top
-    while i < s.doc.lines.len() && y < height {
-        s.lay(i)
+    while i < s.doc.lines.len() && y - s.doc.lines[i].laid.lift < height {
+        // The first line lays out every tile in its row.
+        if i == s.top || s.doc.lines[i].laid.lift == 0.0 || s.doc.lines[i - 1].laid.gallery != s.doc.lines[i].laid.gallery { s.lay(i) }
         y += s.doc.lines[i].laid.h
-        if s.doc.lines[i].laid.targets.len() > 0 && is_image(s.doc.lines[i].laid.targets[0]) {
-            let target = s.doc.lines[i].laid.targets[0].clone()
-            if s.image(target) is .Some { s.want(target) }
+        if s.doc.lines[i].laid.in_column(s.width) {
+            if s.doc.lines[i].laid.tile is .Some && !s.doc.lines[i].laid.video && !s.doc.lines[i].laid.targets.is_empty() {
+                let target = s.doc.lines[i].laid.targets[0].clone()
+                s.want(target)
+            } else {
+                for k in 0..s.doc.lines[i].laid.targets.len() {
+                    let target = s.doc.lines[i].laid.targets[k].clone()
+                    if s.image(target) is .Some(im) && im.id.raw == 0 { s.want(target) }
+                }
+            }
         }
         i += 1
     }
@@ -251,6 +266,7 @@ pub fn State.reveal(mut s: edit.State) needs { look.Metrics } {
         return
     }
     s.lay(s.caret.line)
+    s.reveal_tile()
     let c = s.doc.lines[s.caret.line].laid.cell(s.caret.col)
     let h = s.doc.lines[s.caret.line].laid.row_h
     let y = s.line_y(s.caret.line) + s.doc.lines[s.caret.line].laid.top + c.row.to_f32() * h
@@ -568,6 +584,7 @@ fn State.query(mut s: edit.State) -> Option<edit.Query> {
         if !link && sp.target != mark.NO_TARGET && (sp.flags & mark.TAG) == 0 { return .None }
     }
     let kind: u8 = if !link { '#' } else if at > 0 && t.byte(at - 1) == '!' { '!' } else { '[' }
+    if kind == '!' && s.gallery_at(line) is .Some { kind = 'P' }
     .Some(edit.Query { kind, text: t[i..n].clone(), from: edit.Pos { line, col: i } })
 }
 
@@ -596,7 +613,27 @@ pub fn on(mut s: edit.State, move msg: edit.Msg, mut out: Vec<edit.Action>) need
         .Wheel { dy, dx, y } => { if check { out.push(.Suggest(.None)) }; if dx != 0.0 { s.slide(y, -dx) }; s.off -= dy; s.settle(s.width, s.height); return }
         .Focus => { s.focused = true; s.blink = true; moved = false }
         .Blur => { s.focused = false; s.composing = ""; moved = false }
-        .Up => { s.suggesting = check; s.drag = .None; return }
+        .Hover(g) => { s.suggesting = check; s.hovered = g; return }
+        .Gallery(line, action) => {
+            if line >= s.doc.lines.len() { return }
+            match action {
+                .Previous | .Next => {
+                    let delta = if action == .Next { 0.8 } else { -0.8 }
+                    s.pan_to(line, s.doc.lines[line].laid.pan + delta * s.width)
+                    s.settle(s.width, s.height)
+                    return
+                }
+                .Layout => { s.flip_gallery(line); moved = false }
+                .Insert | .Add => { s.add_tile(line, action == .Insert); check = true }
+            }
+        }
+        .Cancel => { s.drag = .None; return }
+        .Up => {
+            if s.drag is .Strip { line, moved: false, .. } { s.open_tile(line, mut out) }
+            s.suggesting = check
+            s.drag = .None
+            return
+        }
         .Down { x, y, clicks, shift, cmd } => {
             if s.top == 0 && y < -s.off - (s.head ?? 0.0) - 14.0 && !s.title.is_empty() { out.push(.Title); return }
             let p = s.hit(x, y)
@@ -617,8 +654,12 @@ pub fn on(mut s: edit.State, move msg: edit.Msg, mut out: Vec<edit.Action>) need
                 s.settle(s.width, s.height)
                 return
             }
-            if s.doc.lines[p.line].laid.tile is .Some && tile_of(s.doc.lines[p.line].text) is .Some(.Video) && !shift && y < s.line_y(p.line) + s.doc.lines[p.line].laid.top {
-                for t in s.doc.lines[p.line].laid.targets { follow(mark.URL, t.clone(), false, mut out); return }
+            if clicks == 1 && !shift && s.doc.lines[p.line].laid.tile is .Some(tile) && y < s.line_y(p.line) + s.doc.lines[p.line].laid.top {
+                if lx < 0.0 || lx > tile.w || x < 0.0 || x > s.width { return }
+                if s.doc.lines[p.line].laid.strip is .Some(first) && s.doc.lines[first].laid.limit > 0.0 {
+                    s.drag = .Strip { line: p.line, x, start: s.doc.lines[first].laid.pan, moved: false }
+                } else { s.open_tile(p.line, mut out) }
+                return
             }
             if clicks == 1 && !shift && s.picture_at(p.line, y) is .Some(target) { out.push(.OpenPicture(target)); return }
             // A plain click follows a link unless the caret is already on its line.
@@ -647,6 +688,14 @@ pub fn on(mut s: edit.State, move msg: edit.Msg, mut out: Vec<edit.Action>) need
         }
         .Drag { x, y } => {
             if s.drag is .None { return }
+            if s.drag is .Strip { line, x: down, start, moved: slid } {
+                if line < s.doc.lines.len() && s.doc.lines[line].laid.strip is .Some(first) && (slid || (x - down).abs() >= 4.0) {
+                    s.drag = .Strip { line, x: down, start, moved: true }
+                    s.pan_to(first, start + down - x)
+                    s.settle(s.width, s.height)
+                }
+                return
+            }
             let p = s.hit(x, y)
             match s.drag {
                 .Words { a, b } => {

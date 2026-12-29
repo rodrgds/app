@@ -1,0 +1,97 @@
+namespace edit
+
+fn gallery_note() -> edit.State needs { look.Metrics } {
+    let s = edit.State.open("intro\n> [!gallery|row] Coast\n> ![[a.jpg]] one\n> ![[b.jpg|full]] two\n> ![[c.jpg]] three\n\nend", "")
+    for t in ["a.jpg", "b.jpg", "c.jpg"] {
+        s.images.push(edit.Image { target: t.clone(), id: ui.ImageId { raw: 1 }, w: 300.0, h: 200.0 })
+    }
+    s.settle(360.0, 400.0)
+    s
+}
+
+test "row galleries stay on one line and scroll both ways without swallowing the page wheel" {
+    provide { look.Metrics.Fixed } {
+        let s = gallery_note()
+        let top = s.line_y(2)
+        assert s.line_y(4) == top && s.doc.lines[4].laid.left > s.width
+        assert s.slides(top + 50.0)
+        let out: Vec<edit.Action> = []
+        edit.on(mut s, .Wheel { y: top + 50.0, dx: -160.0, dy: -20.0 }, mut out)
+        assert s.line_y(2) == top - 20.0 && s.doc.lines[2].laid.left == -160.0
+        assert s.hit(180.0, top + 30.0).line == 3
+        edit.on(mut s, .Wheel { y: top + 30.0, dx: -9999.0, dy: 0.0 }, mut out)
+        let .Some(end) = s.doc.lines[4].laid.tile else { assert false; return }
+        assert s.doc.lines[4].laid.left + end.w == s.width
+        edit.on(mut s, .Wheel { y: top + 30.0, dx: 9999.0, dy: 0.0 }, mut out)
+        assert s.doc.lines[2].laid.left == 0.0
+    }
+}
+
+test "dragging the picture pans without opening it and clicking still opens it" {
+    provide { look.Metrics.Fixed } {
+        let s = gallery_note()
+        let y = s.line_y(2) + 52.0
+        let out: Vec<edit.Action> = []
+        edit.on(mut s, .Down { x: 200.0, y, clicks: 1, cmd: false, shift: false }, mut out)
+        edit.on(mut s, .Drag { x: 80.0, y }, mut out)
+        edit.on(mut s, .Up, mut out)
+        assert s.doc.lines[2].laid.left == -120.0
+        for a in out { assert !(a is .OpenPicture(_)) }
+        out.clear()
+        edit.on(mut s, .Down { x: 200.0, y, clicks: 1, cmd: false, shift: false }, mut out)
+        edit.on(mut s, .Up, mut out)
+        assert out[0] is .OpenPicture("b.jpg")
+    }
+}
+
+test "the gallery switch changes only its marker and undoes as one edit" {
+    provide { look.Metrics.Fixed } {
+        let text = "  >  [!gallery]  Praia:  \r\n> ![[a.jpg]] é\r\n\r\nend"
+        let s = at(text, 0, 20)
+        let out: Vec<edit.Action> = []
+        edit.on(mut s, .Gallery(0, .Layout), mut out)
+        assert s.doc.text() == "  >  [!gallery|row]  Praia:  \r\n> ![[a.jpg]] é\r\n\r\nend"
+        assert s.caret.col == 24
+        let _ = keyed(mut s, .Char { ch: 'z' }, ui.Mods { cmd: true })
+        assert s.doc.text() == text && s.caret.col == 20
+    }
+}
+
+test "inserting and extending a gallery asks for images and preserves surrounding lines" {
+    provide { look.Metrics.Fixed } {
+        let s = at("top\r\n\r\ntail", 1, 0)
+        let out: Vec<edit.Action> = []
+        edit.on(mut s, .Gallery(1, .Insert), mut out)
+        assert s.doc.text() == "top\r\n> [!gallery]\r\n> ![[]]\r\ntail"
+        let .Some(q) = s.query() else { assert false; return }
+        assert q.kind == 'P'
+        s.accept(q.from, "pic.jpg]]")
+        edit.on(mut s, .Gallery(1, .Add), mut out)
+        assert s.doc.text() == "top\r\n> [!gallery]\r\n> ![[pic.jpg]]\r\n> ![[]]\r\ntail"
+        assert s.caret == edit.Pos { line: 3, col: 5 }
+    }
+}
+
+fn gallery_page(s: edit.State, mut v: ui.View<edit.Msg>) {
+    v.stack("page", ui.Box.fill()) { mut v => edit.draw(s, look.dark(), mut v) { move msg => move msg } }
+}
+
+test "the gallery control receives a pointer click over the editor" {
+    provide { look.Metrics.Fixed } {
+        let s = gallery_note()
+        let w = ui.Scene.open<edit.Msg>(256, 360.0, 400.0)
+        defer w.close()
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, gallery_page)
+        for ev in [ui.Input.Move { x: 90.0, y: 120.0 }, .Down { x: 260.0, y: 42.0 }, .Up { x: 260.0, y: 42.0 }] {
+            w.input_with(mut s, ev.clone(), gallery_page, { mut model, move msg, move cmds =>
+                let actions: Vec<edit.Action> = []
+                edit.on(mut model, move msg, mut actions)
+                move cmds
+            })
+            w.invalidate()
+            let _ = w.step_with(s, mut sh, ui.OutlineText {}, gallery_page)
+        }
+        assert s.doc.lines[1].text == "> [!gallery] Coast"
+    }
+}

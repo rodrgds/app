@@ -11,9 +11,9 @@ pub fn set_headings(mut s: State, path: str, move headings: Vec<vault.Heading>) 
 }
 
 /// Keep the editor focused. Accept replaces from just after [[, #, or the
-/// heading separator up to the caret. '!' includes pictures and canvases.
+/// heading separator up to the caret. '!' includes media, 'P' is pictures only.
 pub fn suggest(mut s: State, index: vault.Index, kind: u8, text: str, x: f32, y: f32) {
-    if kind != '[' && kind != '!' && kind != '#' && kind != 'H' { dismiss(mut s); return }
+    if kind != '[' && kind != '!' && kind != '#' && kind != 'H' && kind != 'P' { dismiss(mut s); return }
     if kind != 'H' { set_headings(mut s, "", []) }
     s.mode = .Suggest
     s.kind = kind
@@ -100,7 +100,9 @@ priv fn suggestions(mut s: State, index: vault.Index, q: str) {
     let best: Vec<Candidate> = []
     for i in 0..index.entries.len() {
         let e: view vault.Entry = index.entries[i]
-        if e.ext != "md" && (s.kind != '!' || !media(e.ext)) { continue }
+        if s.kind == 'P' {
+            if !media(e.ext) || e.ext == "canvas" { continue }
+        } else if e.ext != "md" && (s.kind != '!' || !media(e.ext)) { continue }
         let score: i64 = 0
         if !q.is_empty() {
             let shown = shown_name(e)

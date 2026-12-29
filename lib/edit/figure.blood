@@ -115,23 +115,16 @@ fn State.figure_of(s: edit.State, id: u64) -> Option<u64> {
 fn State.folded(s: edit.State, i: u64) -> bool { s.doc.lines[i].laid.figure != 0 && s.doc.lines[i].laid.figure_top == 0.0 }
 
 /// Under a finger or pointer there is a diagram wider than the page, which moves sideways.
-pub fn State.slides(s: edit.State, y: f32) -> bool { s.wide_at(y) is .Some }
+pub fn State.slides(s: edit.State, y: f32) -> bool { s.strip_at(y) is .Some || s.wide_at(y) is .Some }
 
 fn State.wide_at(s: edit.State, y: f32) -> Option<u64> {
-    let top = -s.off
-    let i = s.top
-    while i < s.doc.lines.len() && top < s.height && s.doc.lines[i].laid.key != 0 {
-        if y >= top && y < top + s.doc.lines[i].laid.h { 
-            let k = s.figure_of(s.doc.lines[i].laid.figure) ?? return .None
-            return if s.figures[k].drawing.size.w > s.width { .Some(k) } else { .None }
-        }
-        top += s.doc.lines[i].laid.h
-        i += 1
-    }
-    .None
+    let i = s.band_at(y) ?? return .None
+    let k = s.figure_of(s.doc.lines[i].laid.figure) ?? return .None
+    if s.figures[k].drawing.size.w > s.width { .Some(k) } else { .None }
 }
 
 fn State.slide(mut s: edit.State, y: f32, dx: f32) {
+    if s.strip_at(y) is .Some(i) { s.pan_to(i, s.doc.lines[i].laid.pan + dx); return }
     if s.wide_at(y) is .Some(k) { s.figures[k].slide = std.num.clamp(s.figures[k].slide + dx, 0.0, s.figures[k].drawing.size.w - s.width) }
 }
 

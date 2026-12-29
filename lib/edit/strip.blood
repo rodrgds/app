@@ -1,0 +1,103 @@
+/// Horizontal motion belongs to one row. The line layout stores the offset,
+/// so a decoded image, caret motion or a width change can clamp and reuse it.
+namespace edit
+
+fn State.band_at(s: edit.State, y: f32) -> Option<u64> {
+    let top = -s.off
+    let i = s.top
+    while i < s.doc.lines.len() && top < s.height && s.doc.lines[i].laid.key != 0 {
+        let h = s.doc.lines[i].laid.h
+        if y >= top && y < top + h { return .Some(i) }
+        top += h
+        i += 1
+    }
+    .None
+}
+
+fn State.strip_at(s: edit.State, y: f32) -> Option<u64> {
+    let i = s.band_at(y) ?? return .None
+    if s.doc.lines[i].laid.limit > 0.0 { .Some(i) } else { .None }
+}
+
+fn State.pan_to(mut s: edit.State, first: u64, x: f32) {
+    let to = std.num.clamp(x, 0.0, s.doc.lines[first].laid.limit)
+    let change = s.doc.lines[first].laid.pan - to
+    if change == 0.0 { return }
+    s.doc.lines[first].laid.pan = to
+    for i in first..s.doc.lines.len() {
+        if s.doc.lines[i].laid.strip != .Some(first) { break }
+        s.doc.lines[i].laid.left += change
+    }
+}
+
+fn Laid.in_column(o: edit.Laid, width: f32) -> bool {
+    if o.strip is .Some && o.tile is .Some(r) { return o.left < width && o.left + r.w > 0.0 }
+    true
+}
+
+fn State.reveal_tile(mut s: edit.State) {
+    let i = s.caret.line
+    let .Some(first) = s.doc.lines[i].laid.strip else { return }
+    let .Some(tile) = s.doc.lines[i].laid.tile else { return }
+    let left = s.doc.lines[i].laid.left
+    let pan = s.doc.lines[first].laid.pan
+    if tile.w > s.width {
+        let x = left + s.doc.lines[i].laid.cell(s.caret.col).x
+        if x < 0.0 || x >= s.width { s.pan_to(first, pan + x - s.width / 2.0) }
+    } else if left < 0.0 { s.pan_to(first, pan + left) }
+    else if left + tile.w > s.width { s.pan_to(first, pan + left + tile.w - s.width) }
+}
+
+fn State.gallery_hover(s: edit.State, x: f32, y: f32) -> Option<u64> {
+    if x < 0.0 || x > s.width { return .None }
+    let line = s.band_at(y) ?? return .None
+    s.doc.lines[line].laid.gallery
+}
+
+fn State.open_tile(s: edit.State, line: u64, mut out: Vec<edit.Action>) {
+    if line >= s.doc.lines.len() { return }
+    let o: view edit.Laid = s.doc.lines[line].laid
+    if o.targets.is_empty() { return }
+    if o.video { follow(mark.URL, o.targets[0].clone(), false, mut out) }
+    else { out.push(.OpenPicture(o.targets[0].clone())) }
+}
+
+@derive(Copy, Eq)
+pub enum GalleryCommand { Layout, Add, Insert, Previous, Next }
+
+/// Replace only the marker. In particular keep indentation, spacing, the
+/// optional label and its punctuation, and the original line ending.
+fn State.flip_gallery(mut s: edit.State, first: u64) {
+    let t: view str = s.doc.lines[first].text
+    let row = gallery_mode(t) ?? return
+    let start = t.find("[!") ?? return
+    let end = (t.find("]") ?? return) + 1
+    let marker = if row { "[!gallery]" } else { "[!gallery|row]" }
+    s.doc.seal()
+    let _ = s.doc.replace(edit.Pos { line: first, col: start }, edit.Pos { line: first, col: end }, marker, s.caret)
+    if s.caret.line == first { s.caret.col = shifted(s.caret.col, start, end - start, marker.len()) }
+    if s.anchor.line == first { s.anchor.col = shifted(s.anchor.col, start, end - start, marker.len()) }
+    s.doc.seal()
+}
+
+fn State.add_tile(mut s: edit.State, line: u64, fresh: bool) {
+    let at = line
+    if fresh {
+        if !s.doc.lines[line].text.is_empty() || line < s.body { return }
+    } else {
+        let .Some(g) = s.gallery_at(line) else { return }
+        at = g.1
+    }
+    let start = edit.Pos { line: at, col: s.doc.lines[at].text.len() }
+    let eol = if s.doc.eol == .CrLf { "\r\n" } else { "\n" }
+    let prefix = if fresh { "> [!gallery]" } else { "" }
+    s.doc.seal()
+    s.caret = s.doc.replace(start, start, "$prefix$eol> ![[]]", s.caret)
+    s.caret.col -= 2
+    s.anchor = s.caret
+    s.focused = true
+    s.interacted = true
+    s.goal = .None
+    s.blink = true
+    s.doc.seal()
+}

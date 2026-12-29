@@ -37,12 +37,27 @@ fn tile_of(t: str) -> Option<edit.Tile> {
     .Some(.Picture { target: inner[..bar].trim(), high: if size == "|large" { LARGE_H } else { TILE_H }, full: size == "|full" })
 }
 
+/// Only the two supported markers are editable. A similar callout such as
+/// [!gallery-notes] stays a normal callout.
+fn gallery_mode(t: str) -> Option<bool> {
+    let line: view str = t.trim_view()
+    if !line.starts_with(">") { return .None }
+    let head: view str = line[1..].trim_start_view()
+    if !head.starts_with("[!") { return .None }
+    let end = head.find("]") ?? return .None
+    match std.text.lower(head[..end + 1]) {
+        "[!gallery]" => .Some(false)
+        "[!gallery|row]" => .Some(true)
+        _ => .None
+    }
+}
+
 /// First and last line of the gallery a line belongs to.
 fn State.gallery_at(s: edit.State, i: u64) -> Option<(u64, u64)> {
-    if !is_quote(s.doc.lines[i].text) { return .None }
+    if !is_quote(s.doc.lines[i].text) || fenced(s, i) { return .None }
     let first = i
     while first > 0 && is_quote(s.doc.lines[first - 1].text) { first -= 1 }
-    if !mark.lower(quoted(s.doc.lines[first].text)).starts_with("[!gallery") { return .None }
+    if gallery_mode(s.doc.lines[first].text) is .None { return .None }
     let last = i
     while last + 1 < s.doc.lines.len() && is_quote(s.doc.lines[last + 1].text) { last += 1 }
     .Some((first, last))
@@ -53,10 +68,11 @@ fn State.tile_ratio(s: edit.State, tile: edit.Tile) -> f32 {
 }
 
 fn State.lay_gallery(mut s: edit.State, first: u64, last: u64) needs { look.Metrics } {
-    let (a, b) = s.selection()
+    let sideways = gallery_mode(s.doc.lines[first].text) ?? false
     let key = s.width.to_u32().wrapping_mul(31).wrapping_add((last - first).to_u32())
-    if s.focused && s.interacted && a.line <= last && b.line >= first {
-        key = key.wrapping_mul(31).wrapping_add(s.caret.col.to_u32()).wrapping_mul(31).wrapping_add((a.line + 1).to_u32()).wrapping_mul(31).wrapping_add((b.line + 1).to_u32())
+    if sideways { key |= 0x1000_0000 }
+    if s.focused && s.interacted && s.caret.line <= last && s.caret.line >= first {
+        key = key.wrapping_mul(31).wrapping_add(s.caret.col.to_u32()).wrapping_mul(31).wrapping_add((s.caret.line + 1).to_u32())
     }
     key |= 0x8000_0000
     let stale = false
@@ -71,6 +87,7 @@ fn State.lay_gallery(mut s: edit.State, first: u64, last: u64) needs { look.Metr
     while i <= last {
         let .Some(tile) = tile_of(s.doc.lines[i].text) else {
             s.lay_line(i, key, s.focused && s.interacted && i == s.caret.line, [], .None)
+            s.doc.lines[i].laid.gallery = .Some(first)
             // The marker alone says nothing worth a line. A title is a quiet label.
             if s.doc.lines[i].laid.cells.len() == 1 { s.doc.lines[i].laid.h = 8.0 } else { s.doc.lines[i].laid.left = 0.0; s.doc.lines[i].laid.h += 6.0 }
             i += 1
@@ -82,11 +99,11 @@ fn State.lay_gallery(mut s: edit.State, first: u64, last: u64) needs { look.Metr
             high = 0.0
             run = i
             while run <= last && tile_of(s.doc.lines[run].text) is .Some(next) {
-                if next is .Picture { full: true, .. } && run > i { break }
+                if !sideways && next is .Picture { full: true, .. } && run > i { break }
                 high = std.num.max(high, if next is .Picture { high: h, .. } { h } else { TILE_H })
                 sum += s.tile_ratio(next)
                 run += 1
-                if next is .Picture { full: true, .. } { break }
+                if !sideways && next is .Picture { full: true, .. } { break }
             }
             let rows = std.f32.round((sum * high + TILE_GAP * (run - i).to_f32()) / s.width)
             share = sum / std.num.max(rows, 1.0) + 0.01
@@ -97,27 +114,35 @@ fn State.lay_gallery(mut s: edit.State, first: u64, last: u64) needs { look.Metr
         while i + ratios.len() < run {
             let .Some(next) = tile_of(s.doc.lines[i + ratios.len()].text) else { break }
             let r = s.tile_ratio(next)
-            if row + r / 2.0 > share { break }
+            if !sideways && row + r / 2.0 > share { break }
             ratios.push(r)
             row += r
         }
         let fill = (s.width - TILE_GAP * (ratios.len() - 1).to_f32()) / row
-        let filled = alone || fill <= high * STRETCH
-        let h = std.f32.floor(if filled { fill } else { high * STRETCH })
+        let filled = !sideways && (alone || fill <= high * STRETCH)
+        let h = std.f32.floor(if sideways { std.num.min(high, s.width * 0.55) } else if filled { fill } else { high * STRETCH })
+        let was = s.doc.lines[i].laid.pan
         let x: f32 = 0.0
         let tall: f32 = 0.0
         for k in 0..ratios.len() {
             let n = i + k
             let w = if filled && k + 1 == ratios.len() { s.width - x } else { std.f32.floor(h * ratios[k]) }
             s.lay_line(n, key, s.focused && s.interacted && n == s.caret.line, [], .Some(rect(x, 0.0, w, h)))
+            s.doc.lines[n].laid.gallery = .Some(first)
+            s.doc.lines[n].laid.video = tile_of(s.doc.lines[n].text) is .Some(.Video)
+            if sideways { s.doc.lines[n].laid.strip = .Some(i) }
             tall = std.num.max(tall, if s.doc.lines[n].laid.cells.len() == 1 { h } else { s.doc.lines[n].laid.h })
             x += w + TILE_GAP
-            if tile_of(s.doc.lines[n].text) is .Some(.Picture { target, .. }) { s.want(target) }
+            if !sideways && tile_of(s.doc.lines[n].text) is .Some(.Picture { target, .. }) { s.want(target) }
         }
         tall += 14.0
         for k in 0..ratios.len() {
             s.doc.lines[i + k].laid.h = if k == 0 { tall } else { 0.0 }
             s.doc.lines[i + k].laid.lift = if k == 0 { 0.0 } else { tall }
+        }
+        if sideways {
+            s.doc.lines[i].laid.limit = std.num.max(x - TILE_GAP - s.width, 0.0)
+            s.pan_to(i, was)
         }
         i += ratios.len()
     }
@@ -148,7 +173,7 @@ fn State.picture_at(mut s: edit.State, i: u64, y: f32) -> Option<str> needs { lo
     let text_top = s.line_y(i) + s.doc.lines[i].laid.top
     let l: view edit.Ln = s.doc.lines[i]
     if l.laid.tile is .Some {
-        if y < text_top && tile_of(l.text) is .Some(.Picture { target, .. }) { return .Some(target) }
+        if y < text_top && !l.laid.video && !l.laid.targets.is_empty() { return .Some(l.laid.targets[0].clone()) }
         return .None
     }
     if l.laid.block is .Embed && l.laid.cells.len() == 1 && l.laid.targets.len() > 0 && s.image(l.laid.targets[0]) is .Some(im) && im.id.raw != 0 { return .Some(im.target) }

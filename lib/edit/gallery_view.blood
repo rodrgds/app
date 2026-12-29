@@ -1,0 +1,112 @@
+namespace edit
+
+fn State.paint_tile<M>(s: edit.State, i: u64, x: f32, y: f32, mut v: ui.View<M>) {
+    let o: view edit.Laid = s.doc.lines[i].laid
+    let .Some(r) = o.tile else { return }
+    if o.video || o.targets.is_empty() { return }
+    if s.image(o.targets[0]) is .Some(im) && im.id.raw != 0 {
+        v.col_ix(i, look.over(x + o.left, y, r.w, r.h)) { mut v =>
+            let round = v.style(ui.Style { radius: 6.0, clip_children: true })
+            v.col("frame", ui.Box { w: .Fixed(r.w), h: .Fixed(r.h), style: round }) { mut v => v.image("image", r, im.id) }
+        }
+    }
+}
+
+/// Both the caption and its image are clipped at the column, including on
+/// the desktop where there may be a wide margin on either side.
+fn State.paint_strip(s: edit.State, i: u64, y: f32, p: look.Palette, mut v: ui.View<edit.Msg>) {
+    let o: view edit.Laid = s.doc.lines[i].laid
+    let .Some(tile) = o.tile else { return }
+    v.col_ix(i, look.over(s.left, y, s.width, o.h)) { mut v =>
+        let clip = v.style(ui.Style { clip_children: true })
+        v.stack("strip", ui.Box { w: .Fixed(s.width), h: .Fixed(o.h), style: clip }) { mut v =>
+            for k in i..s.doc.lines.len() {
+                let item: view edit.Laid = s.doc.lines[k].laid
+                if item.strip != .Some(i) || item.left >= s.width { break }
+                if !item.in_column(s.width) { continue }
+                s.paint_line(k, 0.0, item.lift, p, mut v)
+            }
+            // Paint marks must precede the first child node of this stack.
+            for k in i..s.doc.lines.len() {
+                let item: view edit.Laid = s.doc.lines[k].laid
+                if item.strip != .Some(i) || item.left >= s.width { break }
+                if item.in_column(s.width) { s.paint_tile(k, 0.0, 0.0, mut v) }
+            }
+            if o.pan > 0.0 { s.edge_hint(i, false, tile.h, p, mut v) }
+            if o.pan < o.limit { s.edge_hint(i, true, tile.h, p, mut v) }
+        }
+    }
+}
+
+fn State.edge_hint(s: edit.State, i: u64, right: bool, height: f32, p: look.Palette, mut v: ui.View<edit.Msg>) {
+    let w: f32 = 32.0
+    let clear = p.bg.with_alpha(0.0)
+    let fog = p.bg.with_alpha(0.9)
+    let gradient = if right { ui.Gradient { from: clear, to: fog } } else { ui.Gradient { from: fog, to: clear } }
+    let st = v.style(ui.Style { overlay: true, blocks_input: false, gradient: .Some(gradient) })
+    let x = if right { s.width - w } else { 0.0 }
+    v.col(if right { "end" } else { "start" }, look.over(x, 0.0, w, height)) { mut v =>
+        v.rect("fade", ui.Box { w: .Fixed(w), h: .Fixed(height), style: st })
+        v.decorative()
+    }
+    if p.sheet.on || s.hovered != s.doc.lines[i].laid.gallery { return }
+    let side = if right { s.width - 36.0 } else { 8.0 }
+    v.col(if right { "forward" } else { "back" }, look.over(side, (height - 28.0) / 2.0, 28.0, 28.0)) { mut v =>
+        let bg = v.style(ui.Style { bg: .Some(p.raised), radius: 14.0, shadow_alpha: 0.2, shadow_blur: 5.0 })
+        v.row("arrow", ui.Box { w: .Hug, style: bg }) { mut v =>
+            if right { look.icon_button(mut v, "next", p, "chevron-right", "Next pictures", .Gallery(i, .Next)) }
+            else { look.icon_button(mut v, "previous", p, "chevron-left", "Previous pictures", .Gallery(i, .Previous)) }
+        }
+    }
+}
+
+fn State.controls_at(s: edit.State, first: u64, y: f32, p: look.Palette) -> Option<ui.Rect> {
+    let selected = s.interacted && s.focused && s.doc.lines[s.caret.line].laid.gallery == .Some(first)
+    if !p.sheet.on && s.hovered != .Some(first) && !selected { return .None }
+    let h: f32 = if p.sheet.on { look.TOUCH } else { 28.0 }
+    let w = h + 92.0
+    let head: view edit.Laid = s.doc.lines[first].laid
+    let beside = head.h > 8.0 && head.row_end(0) + w + 8.0 <= s.width
+    let top = if beside { y + std.num.min(0.0, head.h - h - 4.0) } else { y + head.h + 6.0 }
+    let left = s.left + s.width - w - (if beside { 0.0 } else { 6.0 })
+    .Some(rect(left, top, w, h))
+}
+
+fn State.gallery_tools(s: edit.State, first: u64, y: f32, p: look.Palette, mut v: ui.View<edit.Msg>) {
+    let .Some(box) = s.controls_at(first, y, p) else { return }
+    let row = s.doc.lines[first].laid.kind == "gallery|row"
+    let w = box.w
+    let h = box.h
+    v.col_ix(first, look.over(box.x, box.y, w, h)) { mut v =>
+        let panel = v.style(ui.Style { bg: .Some(p.raised), radius: look.RADIUS })
+        v.row("layout", ui.Box { w: .Fixed(w), h: .Fixed(h), align: .Center, style: panel }) { mut v =>
+            for k in 0..2 {
+                let active = row == (k == 1)
+                let label = if k == 0 { "Grid" } else { "Row" }
+                let bg = v.style(ui.Style { bg: .Some(if active { p.edge } else { p.raised }), hover_bg: .Some(p.hover), radius: look.RADIUS })
+                v.row_ix(k, ui.Box { w: .Fixed(46.0), h: .Fill, style: bg, align: .Center, justify: .Center }) { mut v =>
+                    let st = v.style(ui.Style { color: .Some(if active { p.text } else { p.muted }), font: ui.Font.sized(12.5, ui.FACE_MEDIUM), text_trim: .Cap })
+                    v.text("name", label, st)
+                }
+                if !active { v.on_click(.Gallery(first, .Layout)) }
+                v.describe_label(label)
+                v.describe(if active { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+            }
+            look.icon_button(mut v, "add", p, "plus", "Add picture", .Gallery(first, .Add))
+        }
+    }
+}
+
+fn State.insert_box(s: edit.State, p: look.Palette) -> Option<ui.Rect> {
+    if !s.interacted || !s.focused || s.anchor != s.caret || !s.doc.lines[s.caret.line].text.is_empty() || fenced(s, s.caret.line) { return .None }
+    let .Some(c) = s.caret_box() else { return .None }
+    let h: f32 = if p.sheet.on { look.TOUCH } else { 30.0 }
+    .Some(rect(s.left + s.width - 94.0, c.y + (c.h - h) / 2.0, 94.0, h))
+}
+
+fn State.insert_tool(s: edit.State, p: look.Palette, mut v: ui.View<edit.Msg>) {
+    let .Some(box) = s.insert_box(p) else { return }
+    v.col("insert", look.over(box.x, box.y, box.w, box.h)) { mut v =>
+        look.page_button(mut v, "gallery", p, "image", "Gallery", .Gallery(s.caret.line, .Insert))
+    }
+}

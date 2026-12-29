@@ -34,6 +34,12 @@ struct Laid {
     /// `lift` higher than where they come in the text.
     tile: Option<ui.Size> = .None
     lift: f32 = 0.0
+    /// Gallery header and first tile of a horizontally scrolling strip.
+    gallery: Option<u64> = .None
+    strip: Option<u64> = .None
+    pan: f32 = 0.0
+    limit: f32 = 0.0
+    video: bool = false
     /// The diagram drawn on this line, or 0, and how far below its top what belongs to it starts.
     figure: u64 = 0
     figure_top: f32 = 0.0
@@ -206,6 +212,11 @@ fn State.lay_line(mut s: edit.State, i: u64, key: u32, active: bool, edges: Vec<
     o.cells.clear()
     o.segs.clear()
     o.tile = .None
+    o.gallery = .None
+    o.strip = .None
+    o.pan = 0.0
+    o.limit = 0.0
+    o.video = false
     o.lift = 0.0
     o.figure = 0
     o.block = s.doc.scratch.block
