@@ -1,0 +1,18 @@
+erDiagram
+    direction LR
+    AUTHOR ||--o{ BOOK : writes
+    BOOK ||--|{ COPY : has
+    AUTHOR {
+        int id PK
+        string name
+    }
+    BOOK {
+        int id PK
+        string title
+        int author FK
+    }
+    COPY {
+        int book PK, FK
+        int serial PK
+        date added
+    }

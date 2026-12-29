@@ -1,0 +1,72 @@
+namespace diagram
+
+priv fn cardinality(s: str, no: u64) -> Tip fails { Bad } {
+    match s {
+        "||" => .One
+        "|o" | "o|" => .MaybeOne
+        "}|" | "|{" => .Many
+        "}o" | "o{" => .MaybeMany
+        _ => fail bad(no, "Check the cardinality at each end of this relationship")
+    }
+}
+
+priv fn Graph.relationship(mut g: Graph, s: str, no: u64) fails { Bad } {
+    let (a,b,caption,dash) = relation(s,no)?
+    let left = a.trim()
+    let right = b.trim()
+    if left.len() < 3 || right.len() < 3 || !left.is_char_boundary(left.len()-2) || !right.is_char_boundary(2) {
+        fail bad(no,"Name both entities and their cardinalities")
+    }
+    let from = cardinality(left[left.len()-2..], no)?
+    let to = cardinality(right[..2], no)?
+    let x = g.record(left[..left.len()-2].trim(),no)?
+    let y = g.record(right[2..].trim(),no)?
+    g.link(Edge { a: x, b: y, from, to, text: move caption, line: no, dash })?
+}
+
+priv fn Graph.attribute(mut g: Graph, id: u64, text: str, no: u64) fails { Bad } {
+    let kind = first(text)
+    let body = text[kind.len()..].trim()
+    let name = first(body)
+    if name.is_empty() || text.len() > 512 { fail bad(no,"Give the attribute a type and a name") }
+    let rest = body[name.len()..].trim()
+    let comment = rest.find("\"") ?? rest.len()
+    let key = rest[..comment].trim()
+    for part in key.split(",") {
+        let t = part.trim()
+        if t != "" && t != "PK" && t != "FK" && t != "UK" { fail bad(no,"Use PK, FK or UK for a key") }
+    }
+    let caption = if comment < rest.len() { "$name  ·  ${unquote(rest[comment..])}" } else { name.clone() }
+    g.nodes[id].fields.push(Field { name: move caption, kind: move kind, key: move key })
+}
+
+fn entities(src: Source, width: f32) -> Drawing needs { look.Metrics } fails { Bad } {
+    let g = Graph {}
+    let active: u64 = 0
+    let rules: Vec<str> = []
+    for k in 1..src.lines.len() {
+        let row: view Line = src.lines[k]
+        let t: view str = row.text
+        let no = row.no
+        if t == "}" {
+            if active == 0 { fail bad(no, "There is no entity to close") }
+            active = 0
+        } else if active != 0 { g.attribute(active,t,no)? }
+        else if t.starts_with("direction ") { g.dir = direction(t[10..].trim(),no)? }
+        else if t.starts_with("classDef ") || t.starts_with("class ") || t.starts_with("style ") { rules.push(t.to_owned()) }
+        else if t.contains("--") || t.contains("..") { g.relationship(t,no)? }
+        else {
+            let brace = t.find("{") ?? t.len()
+            let id = g.record(t[..brace].trim(),no)?
+            if brace < t.len() {
+                if t.ends_with("}") {
+                    let field = t[brace+1..t.len()-1].trim()
+                    if !field.is_empty() { g.attribute(id,field,no)? }
+                } else { active = id }
+            }
+        }
+    }
+    if active != 0 { fail bad(g.nodes[active].line, "Close this entity with }") }
+    if !rules.is_empty() { g.styles(rules) }
+    g.render(width)?
+}

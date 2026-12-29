@@ -1,0 +1,13 @@
+namespace diagram
+
+test "entities show aliases, attribute types and compound keys in separate columns" {
+    provide { look.Metrics.Fixed } {
+        let d = read("erDiagram\nBOOK ||--o{ COPY : has\nBOOK[Book] {\nint id PK\nstring title\n}\nCOPY {\nint book PK, FK\nint serial PK\n}",340.0)
+        assert d.error.is_empty() && !d.wide
+        assert word_box(d,"Book").y < word_box(d,"title").y && word_box(d,"has").y < word_box(d,"COPY").y
+        assert word_box(d,"int").x < word_box(d,"id").x
+        assert word_box(d,"book").x < word_box(d,"PK, FK").x
+        assert word_box(d,"book").y < word_box(d,"serial").y
+        assert read("erDiagram\nBOOK ||--?? COPY : has",700.0).error.starts_with("Line 2:")
+    }
+}
