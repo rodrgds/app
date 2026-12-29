@@ -9,7 +9,9 @@ are zero-based. Paths in the index are the actual on-disk spellings. Only lookup
 keys are case folded and canonically decomposed. Invalid UTF-8 stays listed and
 `read` refuses to open it as text.
 
-Keep the `Version` returned by `read`, `create` or `write` with the open buffer.
+Use `read_text` for read-only consumers such as search. For edits keep the
+`Version` returned by `read`, `create` or `write` with the original buffer.
+`Version.of(text)` identifies an exact buffer that an action will replace.
 `write` checks the current bytes under an advisory lock, verifies the path still
 names that version, and uses SystemFs's durable sibling replacement. A process
 that ignores locks could still race the final check. The Fs service also uses
@@ -19,7 +21,9 @@ file operations. Re-read after an error, since rollback is best effort.
 
 ## Watching from ui.app.Runner
 
-On macOS the app uses `mac.Changes` on the main queue to wake the window.
+On macOS the app starts `mac.Changes` before listing files and catches up once
+when the main queue starts delivering events. A directory event or a lost
+batch requests a full rescan. The stream wakes the window without polling.
 The optional `vault.native` package keeps the native watch dependency out of
 consumers that only need note data. The app can add this dependency in its
 package manifest.
@@ -49,9 +53,9 @@ while r.next(mut s, shell, draw, on) {
 vector until the 35 ms coalescing interval ends. A batch containing `""`
 signals overflow and `refresh` rebuilds the index. Reopen the watcher when the
 vault root changes. Route changed open buffers through the app's conflict
-handling before reloading. On focus, or if native watching is unavailable, use
-`vault.changes(s.index, s.root)` with the same refresh path. That fallback
-stats the tree and should stay off the per-frame path.
+handling before reloading. When no watcher is available, check for changes on
+focus and on a timer with `vault.changes(s.index, s.root)`. That fallback stats
+the tree and should stay off the per-frame path.
 
 Run `tools/pkg app build app.vault_demo.main` and then
 `build/pkg/app/ws/out/app.vault_demo.main [ROOT]` for release timings.
@@ -67,12 +71,13 @@ They support top-level keys in block mappings and leave the body untouched.
 Read the note, edit its text in memory, then save with its original version.
 
 ```blood
-list(root: str) -> Index
+list(root: str, move keys: Vec<str> = []) -> Index
 parse_all(mut index: Index)
-open(root: str) -> Index
+open(root: str, move keys: Vec<str> = []) -> Index
 parse(text: str) -> Metadata
 lookup(index: Index, path: str) -> Option<view Entry>
 children(index: Index, folder: str) -> Children
+read_text(root: str, path: str) -> str
 read(root: str, path: str) -> Document
 write(root: str, path: str, text: str, expected: Version) -> Version
 resolve(index: Index, source: str, target: str) -> Option<str>
