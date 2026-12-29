@@ -90,7 +90,9 @@ pub fn draft(input: New) -> Option<Draft> {
             text.push("kind: $category\ntitle: $name\ncreator: \nyear: \nrating: \nurl: \ncomment: \n")
         }
         .Use => {
-            let section = if variant == "" { "" } else { scalar(variant) }
+            let parts = variant.split(" / ")
+            let section = if variant == "" { "" } else { scalar(parts[0]) }
+            if parts.len() > 1 { section.push("\nsubsection: ${scalar(parts[1])}") }
             text.push("name: $name\nsection: $section\ndescription: \nurl: \n")
         }
         .Page => text.push("title: $name\n")

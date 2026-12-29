@@ -46,6 +46,7 @@ pub struct Entry {
     pub title: str
     pub detail: str = ""
     pub date: str = ""
+    priv date_label: str = ""
     pub group: str = ""
     pub picture: str = ""
     pub url: str = ""
@@ -178,6 +179,7 @@ priv fn summarize(s: State, i: u64, spec: Schema, f: Form, text: str) -> Entry {
     } else if value(f, "publish") == "true" {
         warn(mut e, "publish", f.lines.get("publish") ?? 0, "Legacy publishing is on. Edits may already be live.")
     }
+    e.date_label = short_date(e.date)
     e.primary = value(f, "primary") == "true"
     e.hidden = value(f, "hidden") == "true" || value(f, "unlisted") == "true"
     e.rating = value(f, "rating")
@@ -231,3 +233,11 @@ pub fn put(mut s: State, path: str, text: str) {
 }
 
 pub fn new() -> State { State {} }
+
+priv fn short_date(raw: str) -> str {
+    let month = raw.len() == 7
+    let day = if month { "$raw-01" } else if valid_date(raw, false) { raw[..10].clone() } else { return raw.clone() }
+    let date = std.time.parse_date(day) ?? return raw.clone()
+    let label = "${std.time.month_short(date.month)} ${date.year}"
+    if month { label } else { "${date.day.to_u64()} $label" }
+}

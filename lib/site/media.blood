@@ -1,6 +1,7 @@
 namespace site
 
 priv struct Media {
+    tones: Map<str, str> = Map.new()
     names: Set<str> = Set.new()
     next: u64 = 1
 }
@@ -45,6 +46,7 @@ priv fn read_media(text: str, mut problems: Vec<str>) -> Media {
         row += 1
         let .Some((id, name)) = media_file(c) ?? .None else { problems.push("Check item $row in $MEDIA"); continue }
         if ids.contains(id) || media.names.contains(name) { problems.push("Duplicate $name or ID $id in $MEDIA"); continue }
+        if (c.opt_str("contrast") ?? .None) is .Some(tone) { media.tones.insert("site/assets/$name", move tone) }
         let _ = ids.insert(id)
         let _ = media.names.insert(move name)
         media.next = std.num.max(media.next, id + 1)

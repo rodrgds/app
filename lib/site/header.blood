@@ -1,5 +1,23 @@
 namespace site
 
+priv fn icon_action(mut v: ui.View<Msg>, w: f32, key: str, p: look.Palette, icon: str, label: str, move msg: Msg) {
+    if w >= 500.0 { look.icon_button(mut v, key, p, icon, label, move msg); return }
+    v.row(key, ui.Box { w: .Fixed(40.0), h: .Fixed(40.0), align: .Center, justify: .Center }) { mut v =>
+        look.icon(mut v, "icon", icon, 17.0, p.side_muted)
+    }
+    v.on_click(move msg)
+    v.describe_click_label(label)
+}
+
+priv fn text_action(mut v: ui.View<Msg>, w: f32, key: str, p: look.Palette, label: str, style: look.Button, move msg: Msg) {
+    if w >= 500.0 { look.text_button(mut v, key, p, label, style, move msg); return }
+    let primary = style is .Primary
+    let fill = if primary { p.accent } else { ui.Color.clear() }
+    let base = font(if primary { p.bg } else { p.text }, look.UI_PT, ui.FACE_MEDIUM)
+    let st = v.style(ui.Style { bg: .Some(fill), radius: look.RADIUS, pad: ui.Insets.xy(8.0, 0.0), ..base })
+    v.button_box(key, label, .Hug, .Fixed(40.0), st, move msg)
+}
+
 priv fn op_name(op: Operation) -> str {
     match op { .Publish => "Publish", .Update => "Update", .Unpublish => "Unpublish" }
 }
@@ -42,8 +60,8 @@ priv fn actions(mut v: ui.View<Msg>, ed: Editor, e: Entry, p: look.Palette, w: f
     if ed.confirm is .Some(op) {
         line(mut v, "question", reason(op), p.text, 15.0, 30.0, ui.FACE_MEDIUM)
         v.row("confirm", ui.Box { h: .Fixed(42.0), align: .Center, justify: .End, gap: 6.0 }) { mut v =>
-            look.text_button(mut v, "cancel", p, "Cancel", .Plain, .Edit(.Cancel))
-            look.text_button(mut v, "accept", p, op_name(op), .Primary, .Edit(.Confirm))
+            text_action(mut v, w, "cancel", p, "Cancel", .Plain, .Edit(.Cancel))
+            text_action(mut v, w, "accept", p, op_name(op), .Primary, .Edit(.Confirm))
             v.key(.Escape, ui.Mods {}, .Edit(.Cancel))
         }
         return
@@ -55,13 +73,13 @@ priv fn actions(mut v: ui.View<Msg>, ed: Editor, e: Entry, p: look.Palette, w: f
         if w >= 360.0 { state_line(mut v, e, p) }
         v.spacer("gap", .Fill, .Fill)
         if e.status == .Changed && w > 450.0 {
-            look.text_button(mut v, "remove", p, "Unpublish", .Plain, .Edit(.Ask(.Unpublish)))
+            text_action(mut v, w, "remove", p, "Unpublish", .Plain, .Edit(.Ask(.Unpublish)))
         } else if e.status == .Changed {
-            look.icon_button(mut v, "remove", p, "eye-off", "Unpublish", .Edit(.Ask(.Unpublish)))
+            icon_action(mut v, w, "remove", p, "cloud-off", "Unpublish", .Edit(.Ask(.Unpublish)))
         }
-        look.text_button(mut v, "preview", p, "Preview", .Plain, .Edit(.Preview))
+        text_action(mut v, w, "preview", p, "Preview", .Plain, .Edit(.Preview))
         let op = primary(e)
-        look.text_button(mut v, "action", p, op_name(op), if op == .Unpublish || !can_publish(e) { .Plain } else { .Primary }, .Edit(.Ask(op)))
+        text_action(mut v, w, "action", p, op_name(op), if op == .Unpublish || !can_publish(e) { .Plain } else { .Primary }, .Edit(.Ask(op)))
     }
 }
 
@@ -84,18 +102,18 @@ pub fn header<M: std.Clone + std.Storable>(s: State, width: f32, p: look.Palette
 priv fn edit_panel(mut v: ui.View<Msg>, s: State, ed: Editor, p: look.Palette) {
     let e: view Entry = s.entries[ed.i]
     let w = std.num.clamp(s.width - 80.0, 180.0, 500.0)
-    let room = std.num.max(120.0, s.height - std.num.min(128.0, s.height * 0.15) - 102.0 - actions_height(ed, w))
+    let room = std.num.max(120.0, s.height - std.num.min(128.0, s.height * 0.15) - 106.0 - actions_height(ed, w))
     let h = std.num.min(form.height(ed.fields, w), room)
     look.modal(mut v, "panel", p, w + 40.0, .Edit(.Close)) { mut v =>
         v.col("inner", ui.Box { pad: ui.Insets.xy(20.0, 12.0), gap: 4.0 }) { mut v =>
-            v.row("controls", ui.Box { h: .Fixed(38.0), gap: 4.0, align: .Center }) { mut v =>
+            v.row("controls", ui.Box { h: .Fixed(42.0), gap: 4.0, align: .Center }) { mut v =>
                 if e.kind is .Use | .Fave | .Social | .Skills {
-                    look.icon_button(mut v, "earlier", p, "arrow-up", "Move earlier", .Edit(.Shift(true)))
-                    look.icon_button(mut v, "later", p, "arrow-down", "Move later", .Edit(.Shift(false)))
+                    icon_action(mut v, w, "earlier", p, "chevron-up", "Move earlier", .Edit(.Shift(true)))
+                    icon_action(mut v, w, "later", p, "chevron-down", "Move later", .Edit(.Shift(false)))
                 }
                 v.spacer("fill", .Fill, .Fill)
-                look.text_button(mut v, "open", p, "Open note", .Plain, .Edit(.Note))
-                look.icon_button(mut v, "close", p, "x", "Close", .Edit(.Close))
+                text_action(mut v, w, "open", p, "Open note", .Plain, .Edit(.Note))
+                icon_action(mut v, w, "close", p, "x", "Close", .Edit(.Close))
             }
             v.scroll("properties", ui.Box { h: .Fixed(h) }) { mut v =>
                 form.draw(ed.fields, w, p, mut v) { move m => Msg.Edit(.Form(move m)) }
@@ -109,7 +127,7 @@ priv fn edit_panel(mut v: ui.View<Msg>, s: State, ed: Editor, p: look.Palette) {
 /// Register an uploaded image in the overview and in the active picture well.
 pub fn image_ready(mut s: State, path: str, image: Image) {
     if std.mem.replace(mut s.editor, .None) is .Some(ed) {
-        if s.entries[ed.i].picture == path {
+        if s.entries[ed.i].picture == path && image.id.raw != 0 {
             ed.fields.thumbnails.insert(ed.fields.hero.clone(), form.Thumbnail { id: image.id, w: image.w, h: image.h })
         }
         s.editor = .Some(move ed)

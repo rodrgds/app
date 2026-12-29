@@ -10,7 +10,12 @@ priv fn guess(v: vault.Value) -> Type {
         .Num(_) => .Number
         .List(_) => .List
         .Text(t) => {
-            if t.starts_with("[[") && t.ends_with("]]") { return .Link }
+            if t.starts_with("[[") && t.ends_with("]]") {
+                let (target, _) = link(t)
+                let ext = std.text.lower(std.path.extension(target) ?? "")
+                if ext == "png" || ext == "jpg" || ext == "jpeg" || ext == "webp" || ext == "svg" || ext == "gif" || ext == "avif" { return .Picture }
+                return .Link
+            }
             if t.starts_with("https://") || t.starts_with("http://") { return .Url }
             if t.len() == 10 && (try std.time.parse_date(t)).is_ok() { return .Day }
             .Text
@@ -81,4 +86,28 @@ pub fn apply(patch: Patch, text: str) -> str fails { Error } {
     if std.hash.blake3(text) != patch.expected { fail .Changed }
     if patch.rename != "" { return rename(text, patch.key, patch.rename)? }
     vault.edit_property(text, patch.key, patch.value) ?? fail .BadHeader
+}
+
+priv fn link(text: str) -> (str, str) {
+    if !text.starts_with("[[") || !text.ends_with("]]") || text.len() < 4 { return (text.clone(), text.clone()) }
+    let end = text.len() - 2
+    let alias = std.text.find_byte_in(text, 2, end, '|')
+    let hash = std.text.find_byte_in(text, 2, alias, '#')
+    let target = text[2..hash].trim()
+    let label = if alias < end { text[alias + 1..end].trim() } else { std.path.file_name(target) ?? target.clone() }
+    (move target, move label)
+}
+
+pub struct Picture { pub key: str, pub target: str, pub size: ui.Size }
+
+pub fn wanted(s: State) -> Vec<Picture> {
+    let result: Vec<Picture> = []
+    if s.collapsed { return result }
+    for f in s.fields {
+        if f.ty != .Picture || f.more && !s.more || s.thumbnails.contains(f.key) { continue }
+        let (target, _) = link(value(s, f.key))
+        let side: f32 = if f.key == s.hero { 86.0 } else { 28.0 }
+        if target != "" { result.push(Picture { key: f.key.clone(), target, size: ui.Size { w: side, h: side } }) }
+    }
+    result
 }

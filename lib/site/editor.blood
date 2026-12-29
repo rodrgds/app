@@ -118,6 +118,7 @@ priv fn edit_event(mut s: State, move msg: Edit, mut out: Vec<Action>) {
     if ed.i >= s.entries.len() || s.entries[ed.i].path != ed.path { return }
     let entry: view Entry = s.entries[ed.i]
     ed.error = ""
+    let before = out.len()
     match move msg {
         .Form(m) => forward(mut ed, s, move m, mut out)
         .Cancel => ed.confirm = .None
@@ -131,7 +132,9 @@ priv fn edit_event(mut s: State, move msg: Edit, mut out: Vec<Action>) {
         .Jump(line) => out.push(.Jump { path: ed.path.clone(), line })
         .Shift(up) => shift(mut ed, s, up, mut out)
         .Ask(op) => {
-            if op == .Unpublish && entry.snapshot.is_some() || op == primary(entry) && can_publish(entry) {
+            if !ed.fields.active.is_empty() {
+                ed.error = "Save or cancel the field first"
+            } else if op == .Unpublish && entry.snapshot.is_some() || op == primary(entry) && can_publish(entry) {
                 ed.confirm = .Some(op)
             } else { ed.error = "Fix the problems below first" }
         }
@@ -142,7 +145,7 @@ priv fn edit_event(mut s: State, move msg: Edit, mut out: Vec<Action>) {
             }
         }
     }
-    if out.get_view(out.len().saturating_sub(1)) is .Some(.Property(patch)) && patch.key == "slug" { let _ = s.auto_slug.remove(ed.path) }
+    if out.len() > before && out[out.len() - 1] is .Property(patch) && patch.key == "slug" { let _ = s.auto_slug.remove(ed.path) }
     s.editor = .Some(move ed)
 }
 
@@ -171,7 +174,7 @@ priv fn properties(s: State, i: u64, text: str, move spec: Schema, move data: Fo
             }
         }
     }
-    if s.images.get_view(entry.picture) is .Some(pic) {
+    if s.images.get_view(entry.picture) is .Some(pic) && pic.id.raw != 0 {
         fields.thumbnails.insert(fields.hero.clone(), form.Thumbnail { id: pic.id, w: pic.w, h: pic.h })
     }
     fields
@@ -185,6 +188,10 @@ priv fn forward(mut ed: Editor, s: State, move msg: form.Msg, mut out: Vec<Actio
         match action {
             .Focus(id) => out.push(.Focus(id))
             .Jump(line) => out.push(.Jump { path: ed.path.clone(), line })
+            .OpenLink(name) => {
+                let i = s.entries.find_index { e => basename(e.path) == name } ?? continue
+                out.push(.Open(s.entries[i].path.clone()))
+            }
             .OpenUrl(url) => out.push(.OpenUrl(url.clone()))
             .Image(key, source) => out.push(.PickPicture { path: ed.path.clone(), key: key.clone(), source: source.clone() })
             .Change(patch) => {
@@ -197,4 +204,14 @@ priv fn forward(mut ed: Editor, s: State, move msg: form.Msg, mut out: Vec<Actio
             }
         }
     }
+}
+
+pub fn editing(s: State) -> Option<str> {
+    if s.editor is .Some(ed) { return .Some(ed.path.clone()) }
+    .None
+}
+
+pub fn in_panel(s: State) -> bool {
+    if s.editor is .Some(ed) { return ed.panel }
+    false
 }

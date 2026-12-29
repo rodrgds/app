@@ -14,10 +14,11 @@ priv fn tone(status: Status, p: look.Palette) -> ui.Color {
 
 priv fn badge(mut v: ui.View<Msg>, e: Entry, p: look.Palette, small: bool = false) {
     let n = e.problems.len()
+    if e.status == .Published && n == 0 && !e.hidden { return }
     let label = if n > 0 { if n == 1 { "1 problem" } else { "$n problems" } }
         else if e.hidden { if e.kind == .Post { "Unlisted" } else { "Hidden" } }
         else { status_name(e.status) }
-    if n > 0 && !small {
+    if e.status != .Published && (n > 0 && !small || e.hidden) {
         v.text("state", status_name(e.status), v.style(font(tone(e.status, p), 12.0, ui.FACE_MEDIUM)))
     }
     let ink = if n > 0 { p.red } else { tone(e.status, p) }
@@ -25,20 +26,24 @@ priv fn badge(mut v: ui.View<Msg>, e: Entry, p: look.Palette, small: bool = fals
 }
 
 priv fn picture(mut v: ui.View<Msg>, s: State, e: Entry, p: look.Palette) {
-    let size = picture_size(e.kind)
+    let size = picture_size(s, e.kind)
     let image = s.images.get_view(e.picture)
     let poster = e.kind == .Fave
-    let base = v.style(ui.Style { clip_children: true, radius: look.RADIUS,
-        bg: .Some(if image.is_none() { p.raised } else { ui.Color.clear() }) })
+    let contrast = s.media.tones.get(e.picture) ?? ""
+    let matte = if contrast == "white" && !p.dark { look.dark().raised }
+        else if contrast == "black" && p.dark { look.light().raised }
+        else if contrast == "monochrome" { p.muted }
+        else if image.is_none() { p.raised } else { ui.Color.clear() }
+    let base = v.style(ui.Style { clip_children: true, radius: if poster { 8.0 } else { look.RADIUS }, bg: .Some(matte) })
     v.row("picture", ui.Box { w: .Fixed(size.w), h: .Fixed(size.h), justify: .Center, align: .Center, style: base }) { mut v =>
-        if image is .Some(im) && im.w > 0.0 && im.h > 0.0 {
-            let scale = std.num.min(size.w / im.w, size.h / im.h)
+        if image is .Some(im) && im.id.raw != 0 && im.w > 0.0 && im.h > 0.0 {
+            let scale = if poster { std.num.max(size.w / im.w, size.h / im.h) } else { std.num.min(size.w / im.w, size.h / im.h) * (if contrast == "" { 1.0 } else { 0.82 }) }
             v.image("image", ui.Size { w: im.w * scale, h: im.h * scale }, im.id)
         } else if poster && !e.title.is_empty() {
             let end = std.text.next_grapheme(e.title, 0)
             v.text("initial", e.title[..end], v.style(font(p.muted, 44.0, look.SERIF)))
         } else {
-            let icon = match e.kind { .Social => "at-sign", .Use => "box", .CV => "briefcase", .Skills => "list", _ => "file-text" }
+            let icon = match e.kind { .Social => "at-sign", .Use => "wrench", .CV => "briefcase", .Skills => "list-checks", _ => "file-text" }
             look.icon(mut v, "icon", icon, look.ICON_PT, p.muted)
         }
     }
@@ -47,7 +52,7 @@ priv fn picture(mut v: ui.View<Msg>, s: State, e: Entry, p: look.Palette) {
 priv fn post(mut v: ui.View<Msg>, s: State, e: Entry, p: look.Palette) {
     v.col("copy", ui.Box { h: .Fill, justify: .Center }) { mut v =>
         v.row("status", ui.Box { h: .Fixed(22.0), align: .Center, gap: 12.0 }) { mut v =>
-            if e.date != "" { v.text("date", e.date, v.style(font(p.side_muted, 12.0))) }
+            if e.date != "" { v.text("date", e.date_label, v.style(font(p.side_muted, 12.0))) }
             badge(mut v, e, p)
         }
         line(mut v, "title", e.title, p.text, 22.0, 30.0, look.SERIF)
@@ -59,7 +64,7 @@ priv fn post(mut v: ui.View<Msg>, s: State, e: Entry, p: look.Palette) {
 priv fn item(mut v: ui.View<Msg>, s: State, e: Entry, p: look.Palette) {
     if e.kind == .Use && e.depth > 0 {
         v.spacer("indent", .Fixed(std.num.min(4, e.depth).to_f32() * look.INDENT), .Fixed(1.0))
-        look.icon(mut v, "child", "corner-down-right", 13.0, p.muted)
+        look.icon(mut v, "child", "chevron-right", 13.0, p.muted)
     }
     picture(mut v, s, e, p)
     v.col("copy", ui.Box { h: .Fill, justify: .Center }) { mut v =>
@@ -70,7 +75,7 @@ priv fn item(mut v: ui.View<Msg>, s: State, e: Entry, p: look.Palette) {
         v.text_box("url", e.url, .Fixed(width(s) * 0.36), .Fixed(26.0), v.style(font(p.cyan, 13.0)))
         v.on_click(.OpenUrl(e.url.clone()))
     }
-    if e.date != "" && width(s) > 380.0 { v.text("date", e.date, v.style(font(p.side_muted, 13.0))) }
+    if e.date != "" && width(s) > 380.0 { v.text("date", e.date_label, v.style(font(p.side_muted, 13.0))) }
     badge(mut v, e, p, width(s) < 460.0)
 }
 
@@ -83,8 +88,8 @@ priv fn fave(mut v: ui.View<Msg>, s: State, j: u64, p: look.Palette) {
     let i = s.order[j]
     let e: view Entry = s.entries[i]
     let st = hit_style(mut v, s, j, p)
-    let w = width(s) / columns(s).to_f32()
-    v.col_ix(j, ui.Box { w: .Fixed(w), h: .Fill, pad: ui.Insets.xy(6.0, 6.0), align: .Center, style: st }) { mut v =>
+    let w = poster_width(s)
+    v.col_ix(j, ui.Box { w: .Fixed(w), h: .Fill, style: st }) { mut v =>
         picture(mut v, s, e, p)
         line(mut v, "title", e.title, p.text, look.UI_PT, 28.0, ui.FACE_MEDIUM)
         v.row("meta", ui.Box { h: .Fixed(20.0), align: .Center, gap: 4.0 }) { mut v =>
@@ -111,22 +116,22 @@ priv fn render_row(mut v: ui.View<Msg>, s: State, r: u64, focus: ui.Id, p: look.
     let row = s.rows[r]
     let h = ui.Sizing.Fixed(row.height)
     if row.count == 0 {
-        v.row_ix(r, ui.Box { h, align: .Center, gap: 6.0, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+        v.row_ix(r, ui.Box { h, align: .Center, gap: 6.0 }) { mut v =>
             v.text("label", category(row.label), v.style(font(p.text, 21.0, look.SERIF)))
             v.describe_heading()
-            if s.page == .Fave || s.page == .Use || s.page == .CV && row.label != "Skills" {
+            if s.page == .Fave || s.page == .Use || s.page == .CV {
                 look.icon_button(mut v, "new", p, "plus", "Add to ${row.label}", .New(focus, row.label.clone()))
             }
         }
     } else if s.page == .Fave {
-        v.row_ix(r, ui.Box { h }) { mut v =>
+        v.row_ix(r, ui.Box { h, gap: GAP }) { mut v =>
             for j in row.start..row.start + row.count { fave(mut v, s, j, p) }
         }
     } else {
         let i = s.order[row.start]
         let e: view Entry = s.entries[i]
         let st = hit_style(mut v, s, row.start, p)
-        v.row_ix(r, ui.Box { h, align: .Center, gap: 14.0, pad: ui.Insets.xy(10.0, 0.0), style: st }) { mut v =>
+        v.row_ix(r, ui.Box { h, align: .Center, gap: 14.0, style: st }) { mut v =>
             if e.kind == .Post { post(mut v, s, e, p) }
             else { item(mut v, s, e, p) }
         }
@@ -136,14 +141,17 @@ priv fn render_row(mut v: ui.View<Msg>, s: State, r: u64, focus: ui.Id, p: look.
 }
 
 priv fn toolbar(mut v: ui.View<Msg>, s: State, focus: ui.Id, p: look.Palette) {
-    v.col("top", ui.Box { h: .Fixed(TOP), pad: ui.Insets.xy(8.0, 6.0) }) { mut v =>
-        v.row("heading", ui.Box { h: .Fixed(58.0), align: .Center, gap: 12.0 }) { mut v =>
+    v.col("top", ui.Box { h: .Fixed(TOP), pad: ui.Insets { top: 26.0 } }) { mut v =>
+        v.row("heading", ui.Box { h: .Fixed(44.0), align: .Center, gap: 12.0 }) { mut v =>
             v.text("title", s.heading, v.style(font(p.text, 34.0, look.SERIF)))
             v.describe_heading()
             v.text("count", "${s.order.len()}", v.style(font(p.muted, 14.0)))
             v.spacer("space", .Fill, .Fill)
             if s.creating { look.text_button(mut v, "cancel", p, "Cancel", .Plain, .Cancel) }
-            else { look.text_button(mut v, "new", p, "New ${s.singular}", .Primary, .New(focus, "")) }
+            else {
+                if s.page == .CV && width(s) > 400.0 { look.text_button(mut v, "skills", p, "New skills", .Plain, .New(focus, "Skills")) }
+                look.text_button(mut v, "new", p, "New ${s.singular}", .Primary, .New(focus, ""))
+            }
         }
         v.row("search", ui.Box { h: .Fixed(36.0), align: .Center, gap: 8.0 }) { mut v =>
             if s.creating {
@@ -173,15 +181,15 @@ pub fn draw<M: std.Clone + std.Storable>(s: State, p: look.Palette, mut v: ui.Vi
         v.stack("place", ui.Box { h: .Fill, style: bg }) { mut v =>
             let root = v.scope_id().child("frame").child("column").child("top").child("search")
             let focus = root.child("title")
-            if !s.creating && s.editor.is_none() {
+            if !s.creating && !in_panel(s) {
                 v.key(.Char { ch: 'n' }, ui.Mods {}, .New(focus, ""))
                 v.key(.Char { ch: 'n' }, ui.Mods { cmd: true }, .New(focus, ""))
                 v.key(.Char { ch: '/' }, ui.Mods {}, .Focus(root.child("filter")))
                 for key in [ui.KeyIn.Up, .Down, .Left, .Right] { v.key(key, ui.Mods {}, .Move(key)) }
                 v.key(.Enter, ui.Mods {}, .Choose)
             }
-            v.col("frame", ui.Box { h: .Fill, align: .Center, pad: ui.Insets.xy(20.0, 0.0) }) { mut v =>
-                v.col("column", ui.Box { max_w: look.LINE_WIDTH, h: .Fill }) { mut v =>
+            v.col("frame", ui.Box { h: .Fill, align: .Center, pad: ui.Insets.xy(margin(s), 0.0) }) { mut v =>
+                v.col("column", ui.Box { max_w: width(s), h: .Fill }) { mut v =>
                     toolbar(mut v, s, focus, p)
                     if s.rows.is_empty() {
                         look.section_label(mut v, "empty", p, if s.filter.value == "" { "No entries yet" } else { "No matches" })

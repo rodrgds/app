@@ -1,6 +1,6 @@
 namespace site
 
-priv const TOP: f32 = 112.0
+priv const TOP: f32 = 122.0
 priv struct Row { top: f32, height: f32, start: u64, count: u64, label: str = "" }
 
 @derive(Copy)
@@ -81,16 +81,22 @@ priv fn inventory(mut s: State) {
     s.order = move tree
 }
 
-priv fn width(s: State) -> f32 { std.num.clamp(s.width - 40.0, 180.0, look.LINE_WIDTH) }
+priv const GAP: f32 = 18.0
+priv fn margin(s: State) -> f32 { if s.width < 500.0 { 16.0 } else { 40.0 } }
+priv fn width(s: State) -> f32 {
+    let w = std.num.max(180.0, s.width - margin(s) * 2.0)
+    if s.page is .Fave | .Use | .Social { w } else { std.num.min(w, look.LINE_WIDTH) }
+}
+priv fn poster_width(s: State) -> f32 { (width(s) + GAP) / columns(s).to_f32() - GAP }
 priv fn room(s: State) -> f32 { std.num.max(40.0, s.height - TOP) }
-priv fn columns(s: State) -> u64 { if s.page == .Fave { std.num.max(1, (width(s) / 140.0).to_u64()) } else { 1 } }
+priv fn columns(s: State) -> u64 { if s.page == .Fave { std.num.max(1, ((width(s) + GAP) / 144.0).to_u64()) } else { 1 } }
 priv fn limit(s: State) -> f32 { std.num.max(0.0, s.total + 30.0 - room(s)) }
 
 priv fn layout(mut s: State) {
     s.rows.clear()
     let n = columns(s)
     let height: f32 = match s.page {
-        .Fave => 236.0
+        .Fave => poster_width(s) * 1.5 + 64.0
         .Post => 98.0
         .Use => 60.0
         .Social => 74.0
@@ -120,10 +126,10 @@ priv fn layout(mut s: State) {
 }
 
 pub fn resize(mut s: State, w: f32, h: f32) {
-    let old = columns(s)
+    let old = width(s)
     s.width = w
     s.height = h
-    if old != columns(s) { layout(mut s) }
+    if old != width(s) && s.page == .Fave { layout(mut s) }
     s.offset = std.num.min(s.offset, limit(s))
 }
 
@@ -172,9 +178,9 @@ priv fn visible(s: State) -> ui.ListAt {
     ui.ListAt { first: lo, anchor: lo, end, top: s.rows[lo].top - s.offset, count: s.rows.len(), sticky: .None }
 }
 
-priv fn picture_size(k: Kind) -> ui.Size {
+priv fn picture_size(s: State, k: Kind) -> ui.Size {
     match k {
-        .Fave => ui.Size { w: 132.0, h: 164.0 }
+        .Fave => ui.Size { w: poster_width(s), h: poster_width(s) * 1.5 }
         .Post => ui.Size { w: 100.0, h: 68.0 }
         .Use => ui.Size { w: 28.0, h: 28.0 }
         _ => ui.Size { w: 38.0, h: 38.0 }
@@ -185,13 +191,20 @@ priv fn picture_size(k: Kind) -> ui.Size {
 /// Keep IDs only as long as the shared cache owns the matching textures.
 pub fn wanted(s: State) -> Vec<Picture> {
     let requests: Vec<Picture> = []
+    if s.editor is .Some(ed) {
+        let path = s.entries[ed.i].picture
+        if path != "" && !s.images.contains(path) && s.files.contains(path) {
+            requests.push(Picture { path: path.clone(), size: ui.Size { w: 132.0, h: 164.0 } })
+        }
+        if !ed.panel && s.rows.is_empty() { return requests }
+    }
     let at = visible(s)
     for i in at.first..at.end {
         let row = s.rows[i]
         for j in row.start..row.start + row.count {
             let e: view Entry = s.entries[s.order[j]]
             if e.picture != "" && !s.images.contains(e.picture) && s.files.contains(e.picture) {
-                requests.push(Picture { path: e.picture.clone(), size: picture_size(e.kind) })
+                requests.push(Picture { path: e.picture.clone(), size: picture_size(s, e.kind) })
             }
         }
     }
@@ -232,7 +245,7 @@ pub fn on(mut s: State, move msg: Msg, mut out: Vec<Action>) {
         .New(id, group) => {
             s.creating = true
             s.title = ui.TextField {}
-            s.variant = move group
+            s.variant = if s.page == .Use && group == "Unsorted" { "" } else { move group }
             s.error = ""
             out.push(.Focus(id))
         }
@@ -245,7 +258,8 @@ pub fn on(mut s: State, move msg: Msg, mut out: Vec<Action>) {
         .Title(change) => { let _ = s.title.apply_change(change); s.error = "" }
         .Submit => {
             if !s.creating { return }
-            let .Some(d) = draft(New { place: s.place.clone(), title: s.title.value.trim(), day: s.today.clone(), variant: s.variant.clone() }) else {
+            let folder = if s.page == .CV && s.variant == "Skills" { "cv-skills" } else { s.place.clone() }
+            let .Some(d) = draft(New { place: folder, title: s.title.value.trim(), day: s.today.clone(), variant: s.variant.clone() }) else {
                 s.error = if s.today == "" { "Set today’s date first" } else { "Enter a title" }
                 return
             }

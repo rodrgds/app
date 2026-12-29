@@ -94,6 +94,7 @@ pub enum Msg {
     Image(str, Source)
     Jump(u64)
     OpenUrl(str)
+    OpenLink(str)
 }
 
 pub enum Action {
@@ -102,6 +103,7 @@ pub enum Action {
     Image(str, Source)
     Jump(u64)
     OpenUrl(str)
+    OpenLink(str)
 }
 
 pub struct Patch {
@@ -206,6 +208,7 @@ pub fn on(mut s: State, move msg: Msg, mut out: Vec<Action>) {
         }
         .Image(key, source) => out.push(.Image(move key, move source))
         .Jump(line) => out.push(.Jump(line))
+        .OpenLink(name) => out.push(.OpenLink(move name))
         .OpenUrl(url) => if url.starts_with("https://") || url.starts_with("http://") { out.push(.OpenUrl(move url)) }
     }
 }

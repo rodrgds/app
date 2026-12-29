@@ -40,3 +40,24 @@ test "Typed edits preserve quotes, unknown keys, comments and the body around th
         assert apply(patch, source)? == source.replace("old", expected)
     }
 }
+
+priv fn phone(s: State, mut v: ui.View<Msg>) {
+    v.col("phone", ui.Box.fill()) { mut v =>
+        draw(s, 340.0, look.light(), mut v) { move msg => move msg }
+    }
+}
+
+test "Ordinary pictures request a thumbnail and link rows reserve touch-sized targets on a phone" {
+    let props = [vault.Prop { name: "cover", value: .Text("[[img.jpg]]") }, vault.Prop { name: "parent", value: .Text("[[Folder/Note]]") }]
+    let f = infer("", props)
+    let pictures = wanted(f)
+    assert pictures.len() == 1 && pictures[0].target == "img.jpg" && pictures[0].key == "cover"
+    let w = ui.Scene.open<Msg>(256, 340.0, 600.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(f, mut sh, ui.OutlineText {}, phone)
+    let id = ui.key("phone").child("properties").child("fields").index(1)
+    let .Some(link) = w.rect_of(id.child("link")) else { assert false; return }
+    let .Some(trash) = w.rect_of(id.child("remove")) else { assert false; return }
+    assert link.h >= 40.0 && link.w >= 40.0 && trash.h >= 40.0 && trash.w >= 40.0
+    w.close()
+}
