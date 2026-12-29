@@ -87,17 +87,20 @@ fn State.add_edge(mut s: State, move e: Edge) {
 
 fn State.create(mut s: State, p: ui.canvas.Pt, kind: str, body: str, mut out: Vec<Action>) {
     if !(kind == "text" || kind == "link" || kind == "file" || kind == "group") { return }
+    let w: f32 = if kind == "group" { 600.0 } else { 320.0 }
+    let h: f32 = if kind == "group" { 400.0 } else { 180.0 }
+    let box = s.place(p, w, h)
+    s.create_box(box, kind, body, mut out)
+}
+
+fn State.create_box(mut s: State, box: ui.Rect, kind: str, body: str, mut out: Vec<Action>) {
     s.finish()
     s.checkpoint()
     s.clear_selection()
     let id = s.next_id()
-    let w: f32 = if kind == "group" { 600.0 } else { 320.0 }
-    let h: f32 = if kind == "group" { 400.0 } else { 180.0 }
-    let x = snap(p.x - w * 0.5, false)
-    let y = snap(p.y - h * 0.5, false)
-    let raw = "{\"id\":\"$id\",\"type\":\"$kind\",\"${body_key(kind)}\":${std.json.encode(body)},\"x\":${x.to_i64()},\"y\":${y.to_i64()},\"width\":${w.to_i64()},\"height\":${h.to_i64()}}"
+    let raw = "{\"id\":\"$id\",\"type\":\"$kind\",\"${body_key(kind)}\":${std.json.encode(body)},\"x\":${box.x.to_i64()},\"y\":${box.y.to_i64()},\"width\":${box.w.to_i64()},\"height\":${box.h.to_i64()}}"
     let i = s.nodes.len()
-    s.add_node(Node { id: move id, kind: kind.clone(), body: body.clone(), box: ui.Rect.new(x, y, w, h), raw: move raw, gap: "\n\t\t", selected: true })
+    s.add_node(Node { id: move id, kind: kind.clone(), body: body.clone(), box, raw: move raw, gap: "\n\t\t", selected: true })
     if kind == "text" || kind == "group" {
         s.editing = .Some(i)
         s.caret = body.len()
@@ -234,11 +237,9 @@ fn State.group(mut s: State, mut out: Vec<Action>) {
         let y = std.num.min(bounds.y, b.y)
         bounds = ui.Rect.new(x, y, std.num.max(bounds.right(), b.right()) - x, std.num.max(bounds.bottom(), b.bottom()) - y)
     }
-    s.create(center(bounds), "group", "", mut out)
+    let box = ui.Rect.new(bounds.x - 40.0, bounds.y - 40.0, bounds.w + 80.0, bounds.h + 80.0)
+    s.create_box(box, "group", "", mut out)
     let group = s.nodes.pop() ?? return
-    let original = group.box
-    group.box = ui.Rect.new(bounds.x - 40.0, bounds.y - 40.0, bounds.w + 80.0, bounds.h + 80.0)
-    group.store(original)
     // The JSON array doubles as the stacking order in other readers.
     s.nodes.insert(0, move group) ?? return
     for i in 0..s.nodes.len() { s.index.insert(s.nodes[i].id.clone(), i) }

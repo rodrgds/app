@@ -203,3 +203,21 @@ test "the top card covers text, a note, a group caption and an image in the enco
     for run in frame.runs { assert (std.simd.f32x4.to_array(run.clip)[1].to_bits() & ui.engine.MAX_DRAW_BAND) < band }
     assert ((frame.images[0].flags >> ui.engine.IMAGE_DRAW_BAND_SHIFT) & ui.engine.MAX_DRAW_BAND) < band
 }
+
+test "double clicking an edge keeps the entire new card in view at any zoom" {
+    provide { look.Metrics.Fixed } {
+        for z in [0.6f32, 1.0, 3.0] {
+            for p in [ui.canvas.Pt.new(1.0, 2.0), ui.canvas.Pt.new(388.0, 398.0)] {
+                let s = new("{}")?
+                s.zoom = z
+                s.left = -117.5
+                s.top = 13.25
+                s.settle(390.0, 400.0)
+                let out: Vec<Action> = []
+                event(mut s, .Down { button: .Left, clicks: 2 }, p.x, p.y, mut out)
+                let saved = new(text(s))?
+                assert encloses(ui.Rect.new(0.0, 0.0, 390.0, 400.0), s.screen(saved.nodes[0].box))
+            }
+        }
+    }
+}

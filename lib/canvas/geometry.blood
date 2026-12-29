@@ -152,3 +152,16 @@ fn State.at(s: State, p: ui.canvas.Pt, margin: f32) -> Option<u64> {
     }
     .None
 }
+
+/// Only zoom out if even a centered card would not fit. Clamp after snapping,
+/// in whole canvas units so saving and reopening keep the same bounds.
+fn State.place(mut s: State, p: ui.canvas.Pt, w: f32, h: f32) -> ui.Rect {
+    let bottom = s.height - s.foot
+    let fit = std.num.min((s.width - 24.0) / w, (bottom - 24.0) / h)
+    if s.zoom > fit { s.scale_at(ui.canvas.Pt.new(s.left + p.x*s.zoom, s.top + p.y*s.zoom), fit) }
+    let lo = s.world(ui.canvas.Pt.new(6.0, 6.0))
+    let hi = s.world(ui.canvas.Pt.new(s.width - 6.0, bottom - 6.0))
+    let x = std.num.clamp(snap(p.x - w*0.5, false), std.f32.ceil(lo.x), std.f32.floor(hi.x - w))
+    let y = std.num.clamp(snap(p.y - h*0.5, false), std.f32.ceil(lo.y), std.f32.floor(hi.y - h))
+    ui.Rect.new(x, y, w, h)
+}
