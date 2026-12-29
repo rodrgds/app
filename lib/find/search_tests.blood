@@ -33,7 +33,7 @@ test "case and accent folded phrases, note-wide AND, exclusions and scoped filte
     first_batch(mut m, "\"azul verde\"")
     assert m.s.rows.is_empty()
     first_batch(mut m, "azul verde")
-    assert m.s.rows.len() == 2 && m.s.rows[0].title == "Beta"
+    assert m.s.rows.len() == 2 && m.s.rows[0].title == "Alpha"
 }
 
 test "title matches win before frequency, edits replace the cached document" {
@@ -156,4 +156,12 @@ test "words on a canvas are found" {
     put(mut m.s, "notes/Plan.canvas", "{\"nodes\":[{\"id\":\"a\",\"type\":\"text\",\"text\":\"Buy\\nlanterns\"},{\"id\":\"b\",\"type\":\"file\",\"file\":\"lantern.png\"}],\"edges\":[]}")
     first_batch(mut m, "lantern")
     assert m.s.rows.len() == 1 && m.s.rows[0].count == 1 && m.s.rows[0].excerpts[0].text == "lanterns"
+}
+
+test "a line with every word comes before lines with one of them" {
+    let m = library()
+    put(mut m.s, "Alpha.md", "row 1\nrow 2\nrow 3\nrow 4\nrow 50")
+    put(mut m.s, "João/Beta.md", "row row row row row row\n50")
+    first_batch(mut m, "row 50")
+    assert m.s.rows[0].title == "Alpha" && m.s.rows[0].excerpts[0].line == 4 && m.s.rows[0].excerpts[1].line == 0
 }

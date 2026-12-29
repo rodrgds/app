@@ -118,7 +118,7 @@ pub fn properties() -> Vec<str> { ["title", "name", "label"] }
 
 /// What a note is called in a list. Website entries have a slug for a file name, so theirs is the
 /// name they carry on the site.
-priv fn shown_name(e: vault.Entry) -> view str from { e } {
+pub fn shown_name(e: vault.Entry) -> view str from { e } {
     if e.ext != "md" { return e.path[if e.folder.is_empty() { 0 } else { e.folder.len() + 1 }..] }
     if e.path.starts_with("site/") {
         for p in e.props {

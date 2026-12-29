@@ -133,6 +133,8 @@ priv struct Excerpt {
     line: u64
     text: str
     marks: Vec<Span>
+    /// Every word of the search is on this line.
+    whole: bool = false
 }
 
 priv fn line_start(text: str, pos: u64) -> u64 {
@@ -160,23 +162,47 @@ priv fn excerpt(doc: Document, terms: [Term], line: u64, start: u64, end: u64, h
     Excerpt { line, text: move text, marks: move marks }
 }
 
-/// The matching lines of a note, and whether there are more than `limit`.
+/// The matching lines of a note, and whether there are more than `limit`. Lines with every word come
+/// before those with only some of them.
 priv fn matches(doc: Document, terms: [Term], limit: u64) -> (Vec<Excerpt>, bool) {
-    let body: view str = doc.folded.text
     let found: Vec<Excerpt> = []
+    let words: u64 = 0
+    for term in terms { if term.kind == .Word && !term.exclude { words += 1 } }
+    if words < 2 {
+        let more = collect(doc, terms, .None, limit, mut found)
+        return (move found, more)
+    }
+    let more = collect(doc, terms, .Some(true), limit, mut found) || collect(doc, terms, .Some(false), limit, mut found)
+    (move found, more)
+}
+
+/// `whole` keeps only the lines that have every word, or only those that lack one.
+priv fn collect(doc: Document, terms: [Term], whole: Option<bool>, limit: u64, mut found: Vec<Excerpt>) -> bool {
+    let body: view str = doc.folded.text
     let i: u64 = 0
     let line: u64 = 0
     while next_match(body, terms, i, body.len()) is .Some(hit) {
-        if found.len() == limit { return (move found, true) }
         let start = line_start(body, hit.start)
         let end = body.find_byte_in(hit.start, body.len(), '\n')
         line += body[i..start].count("\n")
-        found.push(excerpt(doc, terms, line, start, end, hit.start))
+        if whole is .None || whole == .Some(has_all(body, terms, start, end)) {
+            if found.len() >= limit { return true }
+            let item = excerpt(doc, terms, line, start, end, hit.start)
+            item.whole = whole == .Some(true)
+            found.push(move item)
+        }
         if end == body.len() { break }
         i = end + 1
         line += 1
     }
-    (move found, false)
+    false
+}
+
+priv fn has_all(text: str, terms: [Term], start: u64, end: u64) -> bool {
+    for term in terms {
+        if term.kind == .Word && !term.exclude && text.find_sub_in(start, end, term.value) is .None { return false }
+    }
+    true
 }
 
 /// Search at note scope. Terms may be on different lines or in the title.
@@ -210,6 +236,8 @@ priv fn result(e: vault.Entry, doc: Document, terms: [Term]) -> Option<Row> {
     let (found, more) = matches(doc, terms, 3)
     row.excerpts = move found
     row.more = more
+    // Words side by side say more than the same words far apart.
+    if row.excerpts.get_view(0) is .Some(first) && first.whole { row.score += 1 }
     .Some(move row)
 }
 
