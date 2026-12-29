@@ -10,6 +10,25 @@ const SITE: str = "https://rgo.pt/"
 
 @target(os: "macos")
 pub extern service Sys {
+    @objc_class("NSArray") priv fn array_class() -> objc.ObjcClass
+    @objc_class("NSMutableSet") priv fn set_class() -> objc.ObjcClass
+    @objc_class("NSEvent") priv fn event_class() -> objc.ObjcClass
+    @objc("arrayWithObject:") priv fn array(c: objc.ObjcClass, item: Obj) -> Obj
+    @objc("count") priv fn count(items: Obj) -> u64
+    @objc("objectAtIndex:") priv fn item(array: Obj, i: u64) -> Obj
+    @objc("addObject:") priv fn insert(set: Obj, value: Obj)
+    @objc("allObjects") priv fn all(set: Obj) -> Obj
+    @objc("removeAllObjects") priv fn clear(set: Obj)
+    @objc("otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:") priv fn wake(c: objc.ObjcClass, kind: u64, move point: objc.CgPoint, mods: u64, time: f64, window: i64, context: Option<Obj>, subtype: i16, a: i64, b: i64) -> Option<Obj>
+    @objc("postEvent:atStart:") priv fn post(app: Obj, event: Obj, first: bool)
+    @c_symbol("rgo_files_changed") priv fn changed_fn() -> std.ffi.CFn<fn(Obj, Obj, u64, Obj, std.ffi.Ptr<u32>, u64) -> ()>
+    priv fn stream(allocator: u64, callback: std.ffi.CFn<fn(Obj, Obj, u64, Obj, std.ffi.Ptr<u32>, u64) -> ()>, context: EventContext, paths: Obj, since: u64, latency: f64, flags: u32) -> Option<Obj> = "FSEventStreamCreate"
+    priv fn queue(stream: Obj, queue: std.ffi.Ptr<objc.DispatchQueueRaw>) = "FSEventStreamSetDispatchQueue"
+    priv fn start(stream: Obj) -> bool = "FSEventStreamStart"
+    priv fn stop(stream: Obj) = "FSEventStreamStop"
+    priv fn invalidate(stream: Obj) = "FSEventStreamInvalidate"
+    priv fn free_stream(stream: Obj) = "FSEventStreamRelease"
+
     @objc_class("NSApplication") priv fn app_class() -> objc.ObjcClass
     @objc_class("NSString") priv fn string_class() -> objc.ObjcClass
     @objc_class("NSURL") priv fn url_class() -> objc.ObjcClass

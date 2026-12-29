@@ -1,0 +1,29 @@
+namespace mac
+
+@target(os: "macos")
+priv extern service RunLoop {
+    fn run(mode: Obj, seconds: f64, once: bool) -> i32 = "CFRunLoopRunInMode"
+}
+
+test "the main queue receives a replaced note without polling the vault" {
+    if !(std.os.target() is .MacOs) { return }
+    provide { std.sys.Host, Sys, objc.Runtime, objc.MainQueueSys, RunLoop } {
+        let t = std.r#test.TempDir.with_prefix("change")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let path = "${t.path()}/Café.md"
+        std.sys.write_text(path, "old")?
+        let .Some(c) = Changes.open(t.path()) else { assert false; return }
+        defer c.close()
+        assert c.drain().is_empty()
+        std.sys.write_text(path, "changed")?
+        let .Some(mode) = string("kCFRunLoopDefaultMode") else { assert false; return }
+        let start = std.sys.Clock.now()
+        let seen = false
+        while std.sys.Clock.now() - start < 2000000000 {
+            let _ = RunLoop.run(mode, 0.1, true)
+            let paths = c.drain()
+            if paths.contains("Café.md") { seen = true; break }
+        }
+        assert seen
+    }
+}

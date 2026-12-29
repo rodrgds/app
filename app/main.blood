@@ -3,8 +3,6 @@
 /// theme and RGO_KEYS=pf presses Cmd with each letter (capitals add Shift).
 namespace app
 
-/// How often an idle app looks at what the system says about changed files.
-const IDLE_MS: u64 = 250
 /// Notes read per frame while starting.
 const SLICE: u64 = 64
 
@@ -17,17 +15,21 @@ fn open(root: str) -> State needs { std.sys.Fs, std.sys.Clock } fails { vault.Er
 }
 
 pub fn main() -> u8 {
-    provide { ui.WindowHost, std.sys.Host, std.os.Libc, ui.desktop.Host.Live, Chooser.Native, mac.Sys, objc.Runtime } {
+    provide { ui.WindowHost, std.sys.Host, std.os.Libc, ui.desktop.Host.Live, Chooser.Native, mac.Sys, objc.MainQueueSys, objc.Runtime } {
         let args = std.os.args()
         let dir = if args.is_empty() { home() } else { "" }
         let settings = setup(if dir.is_empty() { home() } else { dir.clone() })
         let root = if args.is_empty() { settings.vault.clone() } else { args[0].clone() }
         if root.is_empty() { std.sys.Stdio.eprintln("Put {\"vault\": \"/path/to/vault\"} in $dir/config.json"); return 2 }
         // Start before listing so an edit during startup cannot slip between the two.
-        let watcher = (try vault.native.Watcher.open(root)).ok()
+        let stream = mac.Changes.open(root)
+        defer { if move stream is .Some(c) { c.close() } }
+        // Other hosts expose batches but no wake descriptor.
+        let watcher: Option<vault.native.Watcher> = if stream is .Some { .None } else { (try vault.native.Watcher.open(root)).ok() }
         defer { if move watcher is .Some(w) { w.close() } }
         let s = open(root) catch { _ => { std.sys.Stdio.eprintln("Can't open the vault at $root"); return 1 } }
-        s.watching = watcher is .Some
+        s.watching = stream is .Some || watcher is .Some
+        s.schedule_day()
         if !dir.is_empty() { s.restore(dir) }
         let shot = if args.len() > 2 && args[args.len() - 2] == "--shot" { args[args.len() - 1].clone() } else { "" }
         if args.len() > 1 && args[1] != "--shot" { s.show(page_for(args[1]), false) }
@@ -68,6 +70,7 @@ pub fn main() -> u8 {
                     s.focused = info.focused
                     if s.focused {
                         s.restart_blink()
+                        s.schedule_day()
                         if !s.watching { s.refresh() }
                     } else {
                         let _ = s.save_all()
@@ -85,6 +88,15 @@ pub fn main() -> u8 {
                 r.wake_now()
             }
             if frames == 1 && !shot.is_empty() { std.sys.Stdio.eprintln("first frame ${std.time.wall_ns() / 1000000}") }
+            if stream is .Some(c) {
+                let paths = c.drain()
+                if paths.contains("") {
+                    // A moved root or lost events can invalidate the stream as well as the index.
+                    if move std.mem.replace(mut stream, mac.Changes.open(root)) is .Some(old) { old.close() }
+                    s.watching = stream is .Some
+                }
+                if !paths.is_empty() { s.sync(paths); r.invalidate_all() }
+            }
             watcher = match move watcher {
                 .Some(w) => {
                     match (try w.poll()) {
@@ -101,7 +113,6 @@ pub fn main() -> u8 {
             // Links, tags and properties are read once the window is up, a slice per frame, so the
             // first keystrokes never wait for them.
             if frames >= 2 && reading {
-                r.set_idle_wait_ms(IDLE_MS)
                 reading = !(vault.parse_some(mut s.index, SLICE) catch { e => { s.notice = why(e); true } })
                 if !reading {
                     s.load_place()
@@ -113,7 +124,7 @@ pub fn main() -> u8 {
                 r.wake_now()
             }
             if pane.step(mut s) { r.invalidate_all() }
-            if frames > 2 { r.set_idle_wait_ms(if pane.busy() { 20 } else { IDLE_MS }) }
+            if frames > 2 { r.set_idle_wait_ms(if pane.busy() { 20 } else if watcher is .Some { 250 } else { 60_000 }) }
             if s.find.pending { let _ = find.more(mut s.find, s.index); r.invalidate_all(); r.wake_now() }
             if frames > 2 && s.next_picture() { r.invalidate_all(); r.wake_now() }
             if frames == 4 {

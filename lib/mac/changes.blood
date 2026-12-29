@@ -1,0 +1,85 @@
+/// FSEvents on the window's main queue. The callback and drain never run concurrently.
+/// The stream copies the context at creation. Its set lives until after invalidation.
+namespace mac
+
+@repr(C)
+priv struct EventContext {
+    version: i64 = 0
+    paths: Obj
+    retain_fn: u64 = 0
+    release_fn: u64 = 0
+    describe_fn: u64 = 0
+}
+
+pub linear struct Changes { priv stream: Obj, priv paths: Obj, priv root: str }
+
+/// FileEvents, WatchRoot and UseCFTypes (an NSArray of NSString paths).
+const SETTINGS: u32 = 0x10 | 0x04 | 0x01
+
+@c_fn("rgo_files_changed")
+pub fn files_changed(_stream: Obj, set: Obj, n: u64, paths: Obj, flags: std.ffi.Ptr<u32>, _ids: u64) {
+    provide { Sys, std.Unsafe } {
+        for i in 0..n {
+            // FSEvents supplies one flag word per path. Never keep either callback buffer.
+            if (flags.read_at(i) & std.sys.PAL_WATCH_DARWIN_LOST) != 0 || Sys.count(set) >= 1024 {
+                if string("") is .Some(all) { Sys.insert(set, all) }
+                break
+            }
+            Sys.insert(set, Sys.item(paths, i))
+        }
+        // Blood is parked in nextEventMatchingMask. An application event ends that wait.
+        if Sys.wake(Sys.event_class(), 15, objc.CgPoint.zero(), 0, 0.0, 0, .None, 0, 0, 0) is .Some(event) {
+            Sys.post(Sys.app(Sys.app_class()), event, false)
+        }
+    }
+}
+
+priv fn start(root: str) -> Option<Changes> needs { Sys, objc.MainQueueSys } {
+    let path = string(root)?
+    let paths = Sys.init(Sys.alloc(Sys.set_class()))
+    let context = EventContext { paths }
+    let stream = Sys.stream(0, Sys.changed_fn(), context, Sys.array(Sys.array_class(), path), 0xffffffffffffffff, 0.025, SETTINGS)
+    let .Some(raw) = stream else { Sys.release(paths); return .None }
+    Sys.queue(raw, objc.MainQueueSys.main_queue_ptr())
+    if !Sys.start(raw) {
+        Sys.invalidate(raw)
+        Sys.free_stream(raw)
+        Sys.release(paths)
+        return .None
+    }
+    .Some(Changes { stream: raw, paths, root: if root == "/" { "/" } else { "$root/" } })
+}
+
+pub fn Changes.open(root: str) -> Option<Changes> needs { Sys, objc.MainQueueSys, objc.Runtime, std.sys.Fs } {
+    if !(std.os.target() is .MacOs) { return .None }
+    // Match the exact path reported by the kernel, including /private, case and normalization.
+    let absolute = std.sys.pal_watch_darwin_canonical(root)?
+    pooled() { start(absolute) }
+}
+
+pub fn Changes.close(move c: Changes) needs { Sys } {
+    let Changes { stream, paths, root: _ } = move c
+    Sys.stop(stream)
+    Sys.invalidate(stream)
+    Sys.free_stream(stream)
+    Sys.release(paths)
+}
+
+/// An empty path asks the vault to rescan after overflow or a root change.
+pub fn Changes.drain(c: Changes) -> Vec<str> needs { Sys, objc.Runtime } {
+    if Sys.count(c.paths) == 0 { return [] }
+    pooled() {
+        let batch = Sys.all(c.paths)
+        Sys.clear(c.paths)
+        let paths: Vec<str> = []
+        for i in 0..Sys.count(batch) {
+            let item = Sys.item(batch, i)
+            let .Some(bytes) = Sys.utf8(item) else { return [""] }
+            let full = bytes.to_str() ?? return [""]
+            if !full.starts_with(c.root) { return [""] }
+            let path = full[c.root.len()..]
+            if !path.starts_with(".") && !path.contains("/.") { paths.push(path.clone()) }
+        }
+        paths
+    }
+}

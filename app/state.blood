@@ -81,6 +81,7 @@ pub struct State {
     pub quitting: bool = false
     /// The system reports changed files, so nobody has to look for them.
     pub watching: bool = false
+    pub next_day: u64 = 0
     pub last_image: u32 = 0
     /// Read when the Tasks page first opens, then kept in step with the files.
     pub planner: Option<Planner> = .None

@@ -1,0 +1,16 @@
+namespace app
+
+/// The watch stream handles files. Only a change of date needs a timer.
+/// Use tomorrow's UTC offset, since the clocks may change before midnight.
+fn State.schedule_day(mut s: State) needs { std.sys.Clock, ui.WindowHost } {
+    if std.os.target() is .Wasm { return }
+    let now = std.sys.Clock.wall()
+    let tick = ui.WindowHost.now_ns()
+    s.next_day = tick + 60_000_000_000
+    let local = std.time.local(now) catch { _ => return }
+    if local.date != s.side.calendar.today { s.next_day = tick; return }
+    let day = (std.time.days_from_civil(local.date) + 1) * 86400
+    let offset = std.sys.Clock.zone_offset(std.time.Timestamp { ns: day * 1000000000 }) catch { _ => return }
+    let left = (day - offset) * 1000000000 - now.ns
+    if left > 0 { s.next_day = tick + left.to_u64() }
+}

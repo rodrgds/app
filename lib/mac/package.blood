@@ -2,6 +2,10 @@ Package {
     name: "mac"
     ffi: Ffi {
         symbols: [
+            "NSArray", "NSMutableSet", "NSEvent", "arrayWithObject:",
+            "count", "objectAtIndex:", "addObject:", "allObjects", "removeAllObjects",
+            "otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:", "postEvent:atStart:", "rgo_files_changed", "FSEventStreamCreate", "FSEventStreamSetDispatchQueue",
+            "FSEventStreamStart", "FSEventStreamStop", "FSEventStreamInvalidate", "FSEventStreamRelease", "CFRunLoopRunInMode",
             "NSApplication", "NSString", "NSObject", "NSUserDefaults", "standardUserDefaults", "setBool:forKey:", "NSThread", "mainThread", "threadDictionary", "setObject:forKey:", "objectForKey:", "removeObjectForKey:", "rgo_app_opened", "objc_allocateClassPair", "class_addMethod", "objc_registerClassPair", "NSAppearance", "NSAppleEventManager", "WKWebView", "WKWebViewConfiguration", "WKWebsiteDataStore",
             "sharedApplication", "mainWindow", "windows", "firstObject", "contentView", "addSubview:", "removeFromSuperview", "setToolbarStyle:",
             "alloc", "init", "release", "retain", "initWithFrame:configuration:", "setWebsiteDataStore:", "nonPersistentDataStore",
@@ -9,7 +13,7 @@ Package {
             "loadHTMLString:baseURL:", "URLWithString:", "NSURL", "title", "evaluateJavaScript:completionHandler:",
             "sharedAppleEventManager", "setEventHandler:andSelector:forEventClass:andEventID:", "paramDescriptorForKeyword:", "stringValue",
         ]
-        macos: Link { frameworks: ["WebKit", "AppKit", "Foundation"] }
+        macos: Link { frameworks: ["CoreServices", "WebKit", "AppKit", "Foundation"] }
     }
     deps: [
         Dep { name: "objc", source: .Blood, allow_ffi: true }
