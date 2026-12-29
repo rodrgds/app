@@ -16,6 +16,8 @@ const WIDE: f32 = 1.7778
 @derive(Eq)
 enum Tile { Video, Picture { target: str, high: f32, full: bool } }
 
+fn allows_media(state: mark.State) -> bool { !(state is .Fence { .. } | .Frontmatter | .Comment) }
+
 fn is_quote(t: str) -> bool { t.trim_view().starts_with(">") }
 
 /// The text of a quoted line, without its mark.
@@ -54,7 +56,7 @@ fn gallery_mode(t: str) -> Option<bool> {
 
 /// First and last line of the gallery a line belongs to.
 fn State.gallery_at(s: edit.State, i: u64) -> Option<(u64, u64)> {
-    if !is_quote(s.doc.lines[i].text) || fenced(s, i) { return .None }
+    if !is_quote(s.doc.lines[i].text) || !allows_media(s.doc.lines[i].state) { return .None }
     let first = i
     while first > 0 && is_quote(s.doc.lines[first - 1].text) { first -= 1 }
     if gallery_mode(s.doc.lines[first].text) is .None { return .None }
@@ -187,6 +189,7 @@ pub fn State.pictures(s: edit.State) -> Vec<edit.Shown> {
     let out: Vec<edit.Shown> = []
     let parsed = mark.Line {}
     for l in s.doc.lines {
+        if !allows_media(l.state) { continue }
         if tile_of(l.text) is .Some(.Picture { target, .. }) {
             let end = l.text.find("]]") ?? continue
             out.push(edit.Shown { target, caption: l.text[end + 2..].trim() })

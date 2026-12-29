@@ -98,7 +98,7 @@ fn State.gallery_tools(s: edit.State, first: u64, y: f32, p: look.Palette, mut v
 }
 
 fn State.insert_box(s: edit.State, p: look.Palette) -> Option<ui.Rect> {
-    if !s.interacted || !s.focused || s.anchor != s.caret || !s.doc.lines[s.caret.line].text.is_empty() || fenced(s, s.caret.line) { return .None }
+    if !s.interacted || !s.focused || s.anchor != s.caret || !s.doc.lines[s.caret.line].text.is_empty() || !allows_media(s.doc.lines[s.caret.line].state) { return .None }
     let .Some(c) = s.caret_box() else { return .None }
     let h: f32 = if p.sheet.on { look.TOUCH } else { 30.0 }
     .Some(rect(s.left + s.width - 94.0, c.y + (c.h - h) / 2.0, 94.0, h))

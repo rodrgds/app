@@ -120,3 +120,16 @@ test "spans cover any line in order on character boundaries" (seed: u64, mut tap
 test "escapes inside a link's text are syntax" {
     assert shown("[a \\[b\\]](https://a.b)", .Body) == "${URL}:a |${URL}:[b|${URL}:]|"
 }
+
+test "comments cross lines, ignore Markdown inside and resume after the closing marks" {
+    let l = mark.Line {}
+    let s = mark.line("before %% folded", .Body, mut l)
+    assert shown("# fake [[Page]]", s) == ""
+    s = mark.line("```js", s, mut l)
+    assert shown("%% **after**", s) == "0: |1:after|"
+    s = mark.line("%% text %% again", s, mut l)
+    assert shown("hidden %% after", s) == "0: after|"
+    s = mark.line("hidden %% after", s, mut l)
+    assert s == .Body
+    assert mark.line("`%%`", .Body, mut l) == .Body
+}

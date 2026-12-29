@@ -221,7 +221,7 @@ fn State.mark_of(s: edit.State, i: u64, p: look.Palette) -> Option<(str, ui.Rect
     match o.block {
         .Embed => if o.note { .Some(("file-text", rect(11.0, mid - 8.0, 16.0, 16.0), p.muted)) } else { .None }
         .Task { done: true } => .Some(("check", rect(o.left - 20.5, mid - 6.0, 12.0, 12.0), p.bg))
-        .Callout => if s.gallery_at(i) is .None { .Some((callout_icon(o.kind), rect(o.left - CALLOUT_ICON, mid - 9.0, 18.0, 18.0), callout_color(o.kind, p))) } else { .None }
+        .Callout => if o.gallery is .None { .Some((callout_icon(o.kind), rect(o.left - CALLOUT_ICON, mid - 9.0, 18.0, 18.0), callout_color(o.kind, p))) } else { .None }
         _ => .None
     }
 }

@@ -64,6 +64,7 @@ pub struct Line {
     pub targets: Vec<str> = []
     /// Callout kind in lowercase, or a fence's language.
     pub kind: str = ""
+    comment_open: bool = false
     caret: Option<u64> = .None
     open_start: u64 = 0
     open_end: u64 = 0
@@ -78,6 +79,7 @@ pub enum State {
     Start
     Body
     Frontmatter
+    Comment
     Fence { tick: u8, len: u8, lang: mark.Language, carry: mark.Carry }
     Quote
     Table
@@ -137,6 +139,7 @@ priv fn Line.touch(mut o: mark.Line, a: u64, b: u64, edge: u64 = 0) {
 /// Parse one line, without its line ending. `out` is reused and holds the result.
 pub fn line(t: str, state: mark.State, mut out: mark.Line, caret: Option<u64> = .None) -> mark.State {
     out.caret = caret
+    out.comment_open = false
     out.open_end = 0
     let n = t.len()
     out.block = .Paragraph
@@ -153,6 +156,7 @@ pub fn line(t: str, state: mark.State, mut out: mark.Line, caret: Option<u64> = 
         out.links.push(NO_TARGET)
     }
     let next = block(t, n, state, mut out)
+    if out.comment_open { next = .Comment }
     if out.open_end != 0 {
         if out.edge == 0 { out.paint(out.open_start, out.open_end, REVEALED) } else {
             // Opening outer emphasis must not open a nested link.
@@ -181,6 +185,18 @@ fn block(t: str, n: u64, state: mark.State, mut out: mark.Line) -> mark.State {
     let last = n
     while last > 0 && is_space(t.byte(last - 1)) { last -= 1 }
     match state {
+        .Comment => {
+            let close = find2(t, 0, n, '%', '%')
+            if close == n {
+                out.paint(0, n, HIDDEN)
+                if out.caret is .Some { out.paint(0, n, REVEALED) }
+                return .Comment
+            }
+            out.paint(0, close + 2, HIDDEN)
+            out.touch(0, close + 2)
+            inline(t, close + 2, n, mut out)
+            return .Body
+        }
         .Fence { tick, len, lang, carry } => {
             let at: u64 = 0
             while at < n && is_space(t.byte(at)) { at += 1 }
@@ -400,6 +416,8 @@ fn inline(t: str, from: u64, n: u64, mut out: mark.Line) {
             let j = find2(t, i + 2, end, '%', '%')
             let stop = if j < end { j + 2 } else { end }
             out.paint(i, stop, HIDDEN)
+            out.comment_open = j == end
+            if out.comment_open && out.caret == .Some(n) { out.paint(i, stop, REVEALED) }
             out.touch(i, stop)
             i = stop
         } else if (c == '[' || c == '!') && link(t, i, end, mut out) is .Some(j) {

@@ -70,3 +70,17 @@ test "outer emphasis and an inner alias never expose each other's syntax" {
         assert displayed(s.doc.lines[0]) == "at [[Note|sea]]"
     }
 }
+
+test "comments suppress picture loads, gallery controls and links until closed" {
+    provide { look.Metrics.Fixed } {
+        let s = edit.State.open("first %%\n![[sea.jpg]] a caption\n> [!gallery]\n> ![[forest.jpg]]\nlast %% [[Page]]", "")
+        s.settle(500.0, 400.0)
+        assert s.wanted.is_empty() && s.pictures().is_empty()
+        assert s.doc.lines[2].laid.gallery is .None
+        assert displayed(s.doc.lines[1]) == "" && displayed(s.doc.lines[4]) == " Page"
+        let out: Vec<edit.Action> = []
+        edit.on(mut s, .Focus, mut out)
+        press_all(mut s, [.Down])
+        assert displayed(s.doc.lines[1]) == "![[sea.jpg]] a caption"
+    }
+}
