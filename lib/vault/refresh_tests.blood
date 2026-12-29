@@ -25,3 +25,24 @@ test "refresh handles nested creation, repeated paths, same-size edits and folde
         assert (try refresh(mut index, ["../bad"])) is .Err(.InvalidPath)
     }
 }
+
+test "replacing a file updates aliases and preserves unfinished indexing" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("refresh")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let root = t.path()
+        let v = create(root, "A.md", "---\naliases: [Old]\n---\n")?
+        let _ = create(root, "B.md", "---\naliases: [Other]\n---\n")?
+        let index = list(root)?
+        assert !parse_some(mut index, 1)?
+        let v2 = write(root, "A.md", "---\naliases: [New]\n---\n", v)?
+        refresh(mut index, ["A.md"])?
+        assert parse_some(mut index, 1)?
+        assert resolve(index, "", "New") == .Some("A.md")
+        assert resolve(index, "", "Other") == .Some("B.md")
+        let _ = write(root, "A.md", "plain #updated", v2)?
+        refresh(mut index, ["A.md"])?
+        assert resolve(index, "", "New").is_none()
+        assert index.entries[0].tags == ["updated"]
+    }
+}

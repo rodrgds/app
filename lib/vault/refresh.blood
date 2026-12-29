@@ -1,11 +1,16 @@
 namespace vault
 
+priv fn has_folder(index: Index, path: str) -> bool {
+    let i = index.folders.view_of().partition_point { p => p < path }
+    i < index.folders.len() && index.folders[i] == path
+}
+
 /// A focus-time fallback for a missed watcher batch. Stats files but reads no contents.
 pub fn changes(old: Index, root: str) -> Vec<str> needs { std.sys.Fs } fails { Error } {
     let now = list(root)?
     let result: Vec<str> = []
-    for path in old.folders { if !now.folders.contains(path) { result.push(path.clone()) } }
-    for path in now.folders { if !old.folders.contains(path) { result.push(path.clone()) } }
+    for path in old.folders { if !has_folder(now, path) { result.push(path.clone()) } }
+    for path in now.folders { if !has_folder(old, path) { result.push(path.clone()) } }
     for file in old.entries {
         if lookup(now, file.path).is_none() { result.push(file.path.clone()) }
     }
@@ -33,7 +38,7 @@ priv fn branch(index: Index, path: str) -> str needs { std.sys.Fs } fails { Erro
     let prefix = ""
     for part in path.split("/") {
         prefix = child(prefix, part)
-        if prefix == path || !index.folders.contains(prefix) { break }
+        if prefix == path || !has_folder(index, prefix) { break }
         let st = std.sys.Fs.lstat(child(index.root, prefix)) catch {
             e => {
                 if e.kind is .NotFound { break }
@@ -78,6 +83,17 @@ pub fn refresh(mut index: Index, paths: Vec<str>) needs { std.sys.Fs } fails { E
         } else if st.kind is .File { updates.entries.push(entry(path, st)) }
     }
     for item in mut updates.entries { fill(index.root, mut item)? }
+    // A save changes neither the sorted position nor any other file's candidate numbers.
+    if branches.len() == 1 && updates.entries.len() == 1 && updates.folders.is_empty() {
+        let i = index.entries.view_of().partition_point { file => file.path < branches[0] }
+        if i < index.entries.len() && index.entries[i].path == branches[0] {
+            let item = updates.entries.pop() ?? return
+            let aliases_changed = item.aliases != index.entries[i].aliases
+            index.entries[i] = move item
+            if aliases_changed && index.next_entry == index.entries.len() { link_index(mut index) }
+            return
+        }
+    }
     // Updates are already parsed. Keep the unparsed suffix by path so a
     // stream of edits during startup cannot keep restarting the same batch.
     let resume = if index.next_entry < index.entries.len() { index.entries[index.next_entry].path.clone() } else { "" }
