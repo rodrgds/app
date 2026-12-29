@@ -1,0 +1,174 @@
+const notice = document.querySelector("output");
+const journal = "rgo-outbox-v1";
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+const post = (route, body = "") => fetch("/api/" + route, {
+  method: "POST", headers: {"X-Rgo":"1"}, body, signal: AbortSignal.timeout(30000)
+});
+const change = (op, path, text = "", version = "", to = "") => ({op, path, version, text, to});
+export const picture = async path => {
+  const response = await post("file", JSON.stringify(change("picture", path)));
+  if (!response.ok) throw Error("Picture unavailable");
+  return response.blob();
+};
+
+function database() {
+  return new Promise((resolve, reject) => {
+    const open = indexedDB.open("rgo", 1);
+    open.onupgradeneeded = () => open.result.createObjectStore("vault");
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => resolve((data) => new Promise((done, fail) => {
+      const tx = open.result.transaction("vault", data ? "readwrite" : "readonly");
+      const store = tx.objectStore("vault");
+      const request = data ? store.put(data, "latest") : store.get("latest");
+      tx.oncomplete = () => done(request.result);
+      tx.onabort = () => fail(tx.error);
+    }));
+  });
+}
+async function bundle() {
+  const response = await post("bundle");
+  if (!response.ok) throw Error("Cannot open vault");
+  return {cursor:response.headers.get("X-Cursor"), rows:await response.json()};
+}
+const local = (path, text, version) => ({path, text, version, time:Date.now(), size:new Blob([text]).size});
+function replay(rows, queue) {
+  const map = new Map(rows.map(row => [row.path, row]));
+  for (const op of queue) {
+    if (op.op === "rename" || op.op === "trash") {
+      const old = map.get(op.path);
+      if (op.to && old) map.set(op.to, {...old, path:op.to});
+      map.delete(op.path);
+    } else map.set(op.path, local(op.path, op.text, op.version));
+  }
+  return map;
+}
+
+export async function files() {
+  const cache = await database();
+  const queue = JSON.parse(localStorage.getItem(journal) || "[]");
+  let snapshot = await cache();
+  if (!snapshot) { snapshot = await bundle(); await cache(snapshot); }
+  let view = replay(snapshot.rows, queue);
+  const changes = Array.from(view.values()).reverse();
+  let active, emit, pending, flushing, retry, conflict, failed = false;
+  function status() {
+    notice.textContent = failed ? "Storage full. Keep this window open." :
+      conflict ? "Another copy changed. Open the note to resolve." :
+      !navigator.onLine || retry ? (queue.length ? "Offline · saved on this device" : "Offline") :
+      queue.length ? "Saving…" : "";
+  }
+  function persist() {
+    try { localStorage.setItem(journal, JSON.stringify(queue)); failed = false; }
+    catch { failed = true; }
+    status();
+    return !failed;
+  }
+  function refresh(next) {
+    const updated = replay(next.rows, queue);
+    for (const path of view.keys()) if (!updated.has(path)) changes.push({path, removed:true});
+    for (const [path, row] of updated) {
+      const old = view.get(path);
+      if (!old || old.text !== row.text || (!row.version && old.stamp !== row.stamp)) changes.push(row);
+    }
+    view = updated;
+    snapshot = next;
+    if (changes.length) emit(101);
+  }
+  async function watch() {
+    let delay = 500;
+    while (true) {
+      try {
+        const response = await post("changes", snapshot.cursor);
+        if (!response.ok) throw Error();
+        const reply = await response.text();
+        if (!reply.includes("data:")) throw Error();
+        if (!reply.includes("data: []") && !reply.includes("data:[]")) {
+          const next = await bundle();
+          if (!queue.length && !flushing) { await cache(next); refresh(next); }
+          else await sleep(600);
+        }
+        retry = false; delay = 500; status();
+        if (queue.length) flush();
+      } catch {
+        retry = true; status(); await sleep(delay); delay = Math.min(delay * 2, 8000);
+      }
+    }
+  }
+  async function flush() {
+    if (flushing || conflict || failed || !queue.length) return;
+    flushing = true;
+    try {
+      while (queue.length) {
+        const op = queue[0], response = await post("file", JSON.stringify(op));
+        let version = "";
+        if (response.status === 409) {
+          const next = await bundle(), remote = next.rows.find(row => row.path === op.path);
+          if ((op.op === "create" || op.op === "write") && remote?.text === op.text) {
+            version = remote.version; // A lost acknowledgement after a successful save.
+          } else {
+            conflict = {op, remote};
+            changes.push(remote || {path:op.path, removed:true});
+            emit(101); status(); return;
+          }
+        } else {
+          if (!response.ok) throw Error("Save refused");
+          version = await response.text();
+        }
+        const updated = replay(snapshot.rows, [op]);
+        const path = op.to || op.path;
+        if (updated.has(path)) updated.get(path).version = version;
+        const next = {...snapshot, rows:[...updated.values()]};
+        await cache(next);
+        snapshot = next;
+        queue.shift();
+        const following = queue.find(x => x.path === path);
+        if (following && following.op !== "create") following.version = version;
+        if (view.has(path)) view.get(path).version = version;
+        retry = false;
+        persist();
+      }
+    } catch { retry = true; setTimeout(flush, 2500); }
+    finally { flushing = false; status(); }
+  }
+  function enqueue(code, name, data) {
+    if (code === 5 || code === 6) {
+      if (!conflict || name !== conflict.op.path) return true;
+      for (let i=queue.length-1;i>=0;i--) if (queue[i].path === name) queue.splice(i,1);
+      if (conflict.remote) view.set(name,conflict.remote);
+      else view.delete(name);
+      conflict = null; persist(); setTimeout(flush); return true;
+    }
+    if (!name.startsWith("v/")) return false;
+    const path = name.slice(2);
+    const previous = view.get(path);
+    let op;
+    if (code === 3) {
+      const to = data.slice(2);
+      op = to.startsWith(".trash/") ? change("trash",path) : change("rename",path,"","",to);
+    } else if (code === 4) return false;
+    else op = change(code === 1 ? "write" : "create",path,data);
+    op.version = previous?.version || "";
+    const tail = queue.at(-1);
+    if (op.op === "write" && tail && tail !== queue[0] && tail.path === path && tail.op === "write") tail.text = data;
+    else queue.push(op);
+    if (!persist()) return false;
+    if (code === 3) {
+      if (op.to && previous) view.set(op.to,{...previous,path:op.to});
+      view.delete(path);
+    } else view.set(path,local(path,data,op.version));
+    clearTimeout(pending); pending = setTimeout(flush, 200);
+    return true;
+  }
+  return {
+    next() { active = changes.pop(); return !active ? 0 : active.removed ? 2 : 1; },
+    field: n => n ? active?.text : active?.path,
+    info: (path, n) => BigInt(n === 2 ? Number(path === conflict?.op.path) : view.get(path)?.[n ? "size" : "time"] ?? 0),
+    enqueue,
+    start(send) {
+      emit = send; status(); flush(); watch();
+      addEventListener("online", () => { retry = false; status(); flush(); });
+      addEventListener("offline", status);
+      addEventListener("beforeunload", e => { if (failed) { e.preventDefault(); e.returnValue = ""; } });
+    }
+  };
+}

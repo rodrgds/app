@@ -1,0 +1,36 @@
+namespace app
+
+/// An upload with zero pixel width requests browser decoding. The host owns the
+/// bitmap from this point until the normal WindowHost.release_image call.
+fn State.upload(mut s: State, path: str, room: ui.Size) -> Option<(ui.ImageId, ui.Size)> needs { std.sys.Fs, ui.WindowHost } {
+    if path == "" { return .None }
+    s.last_image += 1
+    let id = s.last_image
+    let width = std.num.clamp(room.w * 2.0, 64.0, 2048.0).to_u64()
+    if ui.WindowHost.image(s.host, id.to_u64(), path, 0, width) == 0 { return .None }
+    .Some((ui.ImageId { raw: id }, ui.Size { w: 240.0, h: 150.0 }))
+}
+
+fn State.picture_size(mut s: State, id: u32, dimensions: u32) needs { ui.WindowHost, std.sys.Fs } {
+    let w = (dimensions >> 16).to_f32() / 2.0
+    let h = (dimensions & 65535).to_f32() / 2.0
+    for im in mut s.grid.images {
+        if im.id.raw == id { im.w = w; im.h = h; s.grid.dirty = true }
+    }
+    for n in mut s.notes {
+        let changed = false
+        for im in mut n.e.images {
+            if im.id.raw == id { im.w = w; im.h = h; changed = true }
+        }
+        if changed { n.e.relayout() }
+        if std.mem.replace(mut n.board, .None) is .Some(b) {
+            for im in mut b.images { if im.id.raw == id { im.w = w; im.h = h } }
+            n.board = .Some(move b)
+        }
+    }
+    if std.mem.replace(mut s.viewer, .None) is .Some(o) {
+        if o.id.raw == id { o.size = ui.Size { w, h } }
+        s.viewer = .Some(move o)
+    }
+    s.fit()
+}

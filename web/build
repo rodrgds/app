@@ -9,6 +9,7 @@ next=$(mktemp -d "$out/source.XXXXXX")
 trap 'rm -rf "$next"' EXIT
 git archive HEAD workspace.blood app assets lib | tar -xf - -C "$next"
 cp web/*.blood "$next/app/"
+sed -i "s/^fn State.upload(/fn State.upload_desktop(/" "$next/app/pictures.blood"
 sed -e 's/ffi: Ffi {}/ffi: Ffi { symbols: ["open_surface", "step_surface", "edit_surface", "close_surface", "read_surface_*", "rgo_*"], common: Link { ld_flags: ["--allow-undefined"] } }/' \
     -e '/deps: \[/a\
         Dep { name: "ui.web", source: .Blood }
@@ -21,3 +22,6 @@ blood pkg lock
 export BLOOD_CC=${BLOOD_CC:-/nix/store/qi3a6l96mgcxfnh7rgkpqk0bbjg8jgm7-clang-21.1.8/bin/clang}
 export BLOOD_WASM_LD=${BLOOD_WASM_LD:-/nix/store/3kb21ph38y9adpidyan9h37x4mqwh3mv-lld-21.1.8/bin/wasm-ld}
 blood --db "$out/db" --all-errors build app --emit cdylib --target wasm32 --opt z -o "$out/static/app.wasm"
+
+cd "$out/../.."
+python3 web/stage.py "$B"

@@ -1,0 +1,4 @@
+#!/bin/bash
+# Add the target GCC startup objects and compiler runtime to Clang's musl link.
+set -eu
+exec "${RGO_CLANG:?}" -B"${RGO_GCC_DIR:?}/" -L"$RGO_GCC_DIR" "$@"
