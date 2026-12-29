@@ -13,7 +13,7 @@ priv fn match_style(mut v: ui.View<Msg>, p: look.Palette, selected: bool) -> ui.
     v.style(ui.Style { bg: .Some(if selected { p.active } else { ui.Color.clear() }), radius: look.RADIUS })
 }
 
-priv fn group_view(s: State, i: u64, p: look.Palette, mut v: ui.View<Msg>) {
+priv fn group_view(s: State, i: u64, width: f32, p: look.Palette, mut v: ui.View<Msg>) {
     let row = s.rows[i]
     let active = s.selected == i
     let selected = active && row.excerpts.is_empty()
@@ -21,7 +21,7 @@ priv fn group_view(s: State, i: u64, p: look.Palette, mut v: ui.View<Msg>) {
         let st = match_style(mut v, p, selected)
         v.row("note", ui.Box { h: .Fixed(LINE), gap: 7.0, pad: ui.Insets.xy(9.0, 0.0), align: .Center, style: st }) { mut v =>
             look.icon(mut v, "icon", "file-text", look.UI_PT, if active { p.accent } else { p.muted })
-            marked(mut v, "title", row.title, row.marks, p.text, look.UI_PT, p)
+            marked(mut v, "title", row.title, row.marks, p.text, look.UI_PT, p, width - 94.0)
             if row.count > 0 { look.shortcut(mut v, "count", p, "${row.count}") }
         }
         hit_target(mut v, i, 0, row.title, selected)
@@ -32,14 +32,14 @@ priv fn group_view(s: State, i: u64, p: look.Palette, mut v: ui.View<Msg>) {
             v.row_ix(j, ui.Box { h: .Fixed(LINE), gap: 8.0, pad: ui.Insets.xy(9.0, 0.0), align: .Center, style }) { mut v =>
                 let number = v.style(ink(p.muted, 11.0))
                 v.text_box("line", "${item.line + 1}", .Fixed(24.0), .Hug, number)
-                marked(mut v, "snippet", item.text, item.marks, if chosen { p.text } else { p.side_muted }, 13.0, p)
+                marked(mut v, "snippet", item.text, item.marks, if chosen { p.text } else { p.side_muted }, 13.0, p, width - 64.0)
             }
             hit_target(mut v, i, j, item.text, chosen)
         }
     }
 }
 
-priv fn preview_view(s: State, p: look.Palette, mut v: ui.View<Msg>) {
+priv fn preview_view(s: State, width: f32, p: look.Palette, mut v: ui.View<Msg>) {
     let row = s.rows[s.selected]
     let current = if row.excerpts.get_view(s.pick) is .Some(item) { item.line } else { std.u64.MAX }
     let bg = v.style(ui.Style { bg: .Some(p.bg), clip_children: true })
@@ -55,7 +55,7 @@ priv fn preview_view(s: State, p: look.Palette, mut v: ui.View<Msg>) {
             v.row_ix(i, ui.Box { h: .Fixed(24.0), align: .Center, gap: 7.0, pad: ui.Insets.xy(6.0, 0.0), style }) { mut v =>
                 let number = v.style(ink(p.muted, 11.0))
                 v.text_box("line", "${item.line + 1}", .Fixed(24.0), .Hug, number)
-                marked(mut v, "text", item.text, item.marks, if active { p.text } else { p.side_muted }, look.UI_PT, p)
+                marked(mut v, "text", item.text, item.marks, if active { p.text } else { p.side_muted }, look.UI_PT, p, width - 73.0)
             }
         }
     }
@@ -74,11 +74,11 @@ priv fn search_view(s: State, page: u64, width: f32, p: look.Palette, mut v: ui.
     let start = std.num.min(s.top, first_page_row(s, s.rows.len() - 1, page))
     let end = page_end(s, start, page)
     v.row("body", ui.Box { h: .Fixed(h) }) { mut v =>
-        let col = if wide { ui.Sizing.Fixed(width * 0.48) } else { ui.Sizing.Fill }
-        v.col("matches", ui.Box { w: col, h: .Fill, pad: ui.Insets.all(7.0) }) { mut v =>
-            for i in start..end { group_view(s, i, p, mut v) }
+        let list_width = if wide { width * 0.48 } else { width }
+        v.col("matches", ui.Box { w: .Fixed(list_width), h: .Fill, pad: ui.Insets.all(7.0) }) { mut v =>
+            for i in start..end { group_view(s, i, list_width, p, mut v) }
         }
         wheel(mut v, page)
-        if wide { preview_view(s, p, mut v) }
+        if wide { preview_view(s, width - list_width, p, mut v) }
     }
 }

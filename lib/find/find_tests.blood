@@ -129,3 +129,12 @@ test "pointer motion selects once, then the stationary pointer yields to keys" {
     event(mut h, .Key { key: .PageDown })
     assert h.m.s.selected == 2
 }
+
+test "a root note also matches its complete path" {
+    let s = new()
+    let index = sample()
+    quick(mut s, index)
+    query(mut s, index, "alpha.md")
+    assert s.rows.len() == 1
+    assert s.rows[0].path == "Alpha.md"
+}

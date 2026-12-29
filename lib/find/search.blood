@@ -110,13 +110,20 @@ priv fn line_start(text: str, pos: u64) -> u64 {
 priv fn excerpt(doc: Document, terms: [Term], line: u64, start: u64, end: u64, hit: u64) -> Excerpt {
     let f = doc.folded
     let a = std.num.max(start, f.text.floor_char_boundary(hit.saturating_sub(22)))
+    let clipped = a > start
+    if clipped {
+        let space = f.text.find_byte_in(a, hit, ' ')
+        if space < hit { a = space + 1 }
+    }
     while a < end && std.text.is_ascii_space(f.text.byte(a)) { a += 1 }
     let b = f.text.floor_char_boundary(std.num.min(end, std.num.max(a + 112, hit + 80)))
     if b > a && f.text.byte(b - 1) == '\r' { b -= 1 }
-    Excerpt {
-        line, start, text: doc.text[original(f, a)..original(f, b)].clone()
-        marks: highlights(f, terms, a, b)
-    }
+    let text = if clipped { "…" } else { "" }
+    let marks = highlights(f, terms, a, b)
+    for span in mut marks { span.start += text.len(); span.end += text.len() }
+    text.push(doc.text[original(f, a)..original(f, b)])
+    if b < end && f.text.byte(b) != '\r' { text.push("…") }
+    Excerpt { line, start, text: move text, marks: move marks }
 }
 
 /// Search at note scope. Terms may be on different lines or in the title.

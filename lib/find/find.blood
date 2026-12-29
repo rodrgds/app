@@ -130,7 +130,8 @@ priv fn navigate(mut s: State, key: ui.KeyIn, page: u64) {
         .End => last
         _ => s.selected
     }
-    s.pick = if (key is .Up && s.selected < before) || key is .End {
+    let at_bottom = before == last && (key is .Down | .PageDown)
+    s.pick = if (key is .Up && s.selected < before) || key is .End || at_bottom {
         s.rows[s.selected].excerpts.len().saturating_sub(1)
     } else { 0 }
     s.top = std.num.clamp(s.top, first_page_row(s, s.selected, page), s.selected)

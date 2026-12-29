@@ -4,20 +4,34 @@ priv fn ink(color: ui.Color, size: f32, face: u8 = ui.FACE_REGULAR) -> ui.Style 
     ui.Style { color: .Some(color), font: ui.Font.sized(size, face), text_trim: .Cap }
 }
 
-/// Each span is a run of original UTF-8 bytes. Clip inside this column so a
-/// long title cannot displace the parent folder or a keyboard shortcut.
-priv fn marked(mut v: ui.View<Msg>, key: str, text: str, marks: [Span], color: ui.Color, size: f32, p: look.Palette, width: ui.Sizing = .Fill) {
+/// Keep complete runs at their intrinsic width. The final run alone may
+/// elide, otherwise the layout engine shortens each run independently.
+priv fn marked(mut v: ui.View<Msg>, key: str, text: str, marks: [Span], color: ui.Color,
+    size: f32, p: look.Palette, limit: f32, width: ui.Sizing = .Fill) {
     let normal = v.style(ink(color, size))
     let accent = v.style(ink(p.accent, size, ui.FACE_SEMIBOLD))
     let clip = v.style(ui.Style { clip_children: true })
     v.row(key, ui.Box { w: width, h: .Fill, align: .Center, style: clip }) { mut v =>
         let at: u64 = 0
+        let room = limit
         for span in marks {
-            if at < span.start { v.label_styled(text[at..span.start], normal) }
+            if at < span.start {
+                let w = v.measure_text(text[at..span.start], ui.Font.sized(size, ui.FACE_REGULAR))
+                if w > room - 12.0 { break }
+                v.label_styled(text[at..span.start], normal)
+                room -= w
+                at = span.start
+            }
+            let w = v.measure_text(text[span.start..span.end], ui.Font.sized(size, ui.FACE_SEMIBOLD))
+            if w > room || (span.end < text.len() && w > room - 12.0) {
+                v.text_box("tail", text[at..], .Fill, .Hug, accent)
+                return
+            }
             v.label_styled(text[span.start..span.end], accent)
+            room -= w
             at = span.end
         }
-        if at < text.len() { v.label_styled(text[at..], normal) }
+        if at < text.len() { v.text_box("tail", text[at..], .Fill, .Hug, normal) }
     }
 }
 
@@ -31,17 +45,14 @@ priv fn row_view(s: State, i: u64, width: f32, p: look.Palette, mut v: ui.View<M
             else if s.field.value.is_empty() && row.recent > 0 { "clock" }
             else { "file-text" }
         look.icon(mut v, "icon", icon, look.ICON_PT, if selected { p.accent } else { p.muted })
-        marked(mut v, "title", row.title, row.marks, p.text, look.UI_PT, p)
+        let font = ui.Font.sized(12.0, ui.FACE_REGULAR)
+        let room = if row.detail.is_empty() { 0.0 } else { std.num.min(width * 0.34, v.measure_text(row.detail, font) + 4.0) }
+        marked(mut v, "title", row.title, row.marks, p.text, look.UI_PT, p, width - room - 68.0)
         if !row.detail.is_empty() {
-            let font = ui.Font.sized(12.0, ui.FACE_REGULAR)
-            let room = std.num.min(width * 0.34, v.measure_text(row.detail, font) + 4.0)
-            marked(mut v, "detail", row.detail, row.detail_marks, p.side_muted, 12.0, p, .Fixed(room))
+            marked(mut v, "detail", row.detail, row.detail_marks, p.side_muted, 12.0, p, room, .Fixed(room))
         }
     }
-    v.on_click(.Click(i, 0))
-    v.describe_click_label(row.title)
-    v.describe(if selected { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
-    v.on_input_masked(ui.InputMask.of(.Move)) { move _ev => .Send(.Hover(i, 0)) }
+    hit_target(mut v, i, 0, row.title, selected)
 }
 
 priv fn keys(mut v: ui.View<Msg>, page: u64) {

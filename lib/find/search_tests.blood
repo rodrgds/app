@@ -82,3 +82,25 @@ test "a new keystroke invalidates unfinished batches, navigation stays on the sa
     assert m.s.rows[m.s.selected].path == selected
     assert m.s.rows[0].title == "File 129"
 }
+
+test "the last excerpt stays selected at the lower keyboard boundary" {
+    let m = library()
+    query(mut m.s, m.index, "azul path:notes")
+    navigate(mut m.s, .End, 8)
+    assert m.s.pick == 1
+    navigate(mut m.s, .Down, 8)
+    assert m.s.pick == 1
+    navigate(mut m.s, .PageDown, 8)
+    assert m.s.pick == 1
+    navigate(mut m.s, .Home, 8)
+    assert m.s.pick == 0
+}
+
+test "a long line keeps original accent offsets after the clipped prefix" {
+    let m = library()
+    put(mut m.s, "Alpha.md", "The first part of this line contains a lot of text before olá mundo.")
+    query(mut m.s, m.index, "ola")
+    let item = m.s.rows[0].excerpts[0]
+    assert item.text.starts_with("…")
+    assert item.text[item.marks[0].start..item.marks[0].end] == "olá"
+}

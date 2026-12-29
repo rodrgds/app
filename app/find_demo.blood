@@ -16,8 +16,10 @@ priv fn benchmark(mut d: Demo) needs { std.sys.Clock, std.sys.Stdio } {
     let queries = ["a", "de", "the", "no", "not", "note", "note -x", "path:daily", "a de", "\"a b\"", "xyz123"]
     let times: Vec<u64> = []
     let batch: u64 = 0
+    let peak: u64 = 0
     for _i in 0..15 {
         for q in queries {
+            let before = std.perf.heap_bytes()
             let start = std.sys.Clock.now()
             find.query(mut d.picker, d.index, q)
             let previous = std.sys.Clock.now()
@@ -28,9 +30,11 @@ priv fn benchmark(mut d: Demo) needs { std.sys.Clock, std.sys.Stdio } {
                 batch = std.num.max(batch, end - previous)
                 previous = end
             }
+            peak = std.num.max(peak, std.perf.heap_bytes() - before)
             times.push(previous - start)
         }
     }
+    std.sys.Stdio.eprintln("Largest cumulative allocation per query: $peak bytes")
     times.sort()
     let n = times.len()
     std.sys.Stdio.eprintln("$n searches in us, median ${times[n / 2] / 1000}, p95 ${times[n * 95 / 100] / 1000}, max ${times[n - 1] / 1000}, slowest batch ${batch / 1000}")
@@ -40,13 +44,22 @@ priv fn paint(d: Demo, mut v: ui.View<Msg>) {
     let p = look.dark()
     let bg = v.style(ui.Style { bg: .Some(p.bg) })
     v.stack("window", ui.Box { h: .Fill, style: bg }) { mut v =>
-        v.col("page", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
-            look.section_label(mut v, "notice", p, d.notice)
+        if d.picker.mode == .Suggest {
+            v.col("sample", ui.Box { h: .Fill, pad: ui.Insets { left: 164.0, top: 146.0 } }) { mut v =>
+                let ink = v.style(ui.Style { color: .Some(p.text), font: ui.Font.sized(look.TEXT_PT, look.SERIF) })
+                v.text("typing", d.notice, ink)
+            }
+        } else if d.picker.mode == .Closed {
+            v.col("page", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                look.section_label(mut v, "notice", p, d.notice)
+            }
         }
         let both = ui.Mods { cmd: true, shift: true }
         v.key(.Char { ch: 'p' }, ui.Mods { cmd: true }, .Open(.Quick, ""))
         v.key(.Char { ch: 'p' }, both, .Open(.Palette, ""))
         v.key(.Char { ch: 'f' }, both, .Open(.Search, ""))
+        v.key(.Char { ch: '[' }, ui.Mods { cmd: true }, .Open(.Suggest, "[[a"))
+        v.key(.Char { ch: '3' }, both, .Open(.Suggest, "#"))
         find.draw(d.picker, p, mut v) { move msg => .Find(move msg) }
     }
 }
@@ -58,6 +71,12 @@ priv fn update(mut d: Demo, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 .Quick => find.quick(mut d.picker, d.index)
                 .Palette => find.palette(mut d.picker, d.index, d.commands.view_of())
                 .Search => find.search(mut d.picker, d.index)
+                .Suggest => {
+                    d.notice = q.clone()
+                    let n: u64 = if q.starts_with("#") { 1 } else { 2 }
+                    find.suggest(mut d.picker, d.index, q.byte(0), q[n..], 164.0, 170.0)
+                    return
+                }
                 _ => return
             }
             if !q.is_empty() { find.query(mut d.picker, d.index, q) }
@@ -71,6 +90,7 @@ priv fn update(mut d: Demo, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                     .OpenNote { path, line, .. } => d.notice = "$path   ·   Line ${line + 1}"
                     .Run(i) => d.notice = d.commands[i].title.clone()
                     .Create(name) => d.notice = "Create $name (preview only)"
+                    .Accept(text) => d.notice = text.clone()
                     .Close => {}
                 }
             }
@@ -103,15 +123,15 @@ pub fn main() -> u8 {
             return 0
         }
         for e in app.commands() {
-            let label = if e.mods.shift { "⇧⌘" } else { "⌘" }
-            if e.key is .Char { ch } { label.push_char(std.text.upper_char(std.text.Char(ch))) }
-            d.commands.push(find.Command { index: d.commands.len(), title: e.name.clone(), shortcut: move label })
+            if e.cmd is .Palette { continue }
+            d.commands.push(find.Command { index: d.commands.len(), title: e.name.clone(), shortcut: app.keys(e) })
         }
         let r = ui.app.Runner.open<ui.app.Main, Msg>()
         defer r.close()
         r.set_fonts(look.faces())
+        let narrow = args.len() > 2 && args[2] == "narrow"
         let frames: u64 = 0
-        while r.next(mut d, { _d, mut sh => sh.window(ui.app.MAIN, "Find", 1120.0, 760.0) },
+        while r.next(mut d, { _d, mut sh => sh.window(ui.app.MAIN, "Find", if narrow { 560.0 } else { 1120.0 }, if narrow { 430.0 } else { 760.0 }) },
             { _id, d, mut v => paint(d, mut v) }, update) {
             frames += 1
             if frames == 1 { let _ = r.send(mut d, ui.app.MAIN, .Open(.Quick, if shots { "a" } else { "" }), update) }
@@ -123,11 +143,13 @@ pub fn main() -> u8 {
             if shots {
                 if frames == 16 { let _ = r.send(mut d, ui.app.MAIN, .Open(.Palette, "n"), update) }
                 if frames == 32 { let _ = r.send(mut d, ui.app.MAIN, .Open(.Search, "de"), update) }
-                if frames == 14 || frames == 30 || frames == 52 {
+                if frames == 54 { let _ = r.send(mut d, ui.app.MAIN, .Open(.Suggest, "[[a"), update) }
+                if frames == 70 { let _ = r.send(mut d, ui.app.MAIN, .Open(.Suggest, "#"), update) }
+                if frames == 14 || frames == 30 || frames == 52 || frames == 68 || frames == 84 {
                     let path = "${args[1]}-$frames.png"
                     r.with_window(ui.app.MAIN) { mut w => let _ = w.screenshot(path) }
                 }
-                if frames >= 54 { r.request_quit() }
+                if frames >= 86 { r.request_quit() }
                 r.wake_now()
             }
         }

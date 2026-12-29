@@ -118,18 +118,19 @@ priv fn note(mut m: fuzzy.Matcher, query: str, e: vault.Entry, recent: u64) -> O
             row.title = "$alias  ·  ${e.name}"
         }
     }
-    if !e.folder.is_empty() && fuzzy_hit(mut m, query, e.path) is .Some(hit) && hit.score - 16 > row.score {
+    if fuzzy_hit(mut m, query, e.path) is .Some(hit) && hit.score - 16 > row.score {
         row.score = hit.score - 16
         row.alias = ""
         row.title = e.name.clone()
         row.marks.clear()
-        let split = e.folder.len() + 1
+        let split = if e.folder.is_empty() { 0 } else { e.folder.len() + 1 }
         for span in hit.marks {
             if span.start < e.folder.len() {
                 row.detail_marks.push(Span { start: span.start, end: std.num.min(span.end, e.folder.len()) })
             }
-            if span.end > split && span.start < split + e.name.len() {
-                row.marks.push(Span { start: span.start.saturating_sub(split), end: std.num.min(span.end - split, e.name.len()) })
+            if span.end > split + e.name.len() { row.title = e.path[split..].clone() }
+            if span.end > split {
+                row.marks.push(Span { start: span.start.saturating_sub(split), end: span.end - split })
             }
         }
     }
