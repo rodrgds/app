@@ -148,3 +148,18 @@ test "opening a crowded year reveals this quarter once on phones and desktops" {
         }
     }
 }
+
+test "holding a goal on a scrolled phone opens its actions without toggling it" {
+    provide { look.Metrics.Fixed } {
+        let g = with_goal()
+        g.page.settle(390.0, 560.0)
+        g.page.on(.Scroll(130.0), mut g.actions)
+        assert !g.page.hold(7.0, 204.0)
+        assert !g.page.hold(80.0, 160.0)
+        assert g.page.hold(80.0, 204.0)
+        assert g.page.menu_open() && g.actions.is_empty()
+        g.page.on(.Key(ui.Id.none(), .Delete), mut g.actions)
+        assert !g.page.menu_open() && g.actions.len() == 1
+        assert g.actions[0] is .Delete(goal) && goal.text == "Read [[Livro]]"
+    }
+}

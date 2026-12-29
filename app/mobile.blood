@@ -249,7 +249,12 @@ fn State.soon(mut s: State, move msg: Msg) {
 }
 
 /// The round button is there: nothing is open, nobody types.
-fn State.fab_shown(s: State) -> bool { s.phone() && s.mobile.keyboard <= 0.0 && s.cover() is .None && s.viewer is .None }
+fn State.fab_shown(s: State) -> bool {
+    if !s.phone() || s.mobile.keyboard > 0.0 || !(s.cover() is .None) || s.viewer is .Some { return false }
+    if s.place() == "quarters" { return !s.quarters.menu_open() }
+    if s.current() is .Some(i) && s.notes[i].board is .Some(b) { return !b.menu_open() }
+    true
+}
 
 fn State.fab_box(s: State) -> ui.Rect {
     let lift = std.num.max(s.mobile.bottom, 8.0) + FAB_GAP
@@ -289,7 +294,12 @@ pub fn touch(mut s: State, id: u32, kind: u32, x: f32, y: f32, time_ms: f64) -> 
         s.follow_finger()
         return s.holding()
     }
-    if kind == 5 { return s.holding() }
+    if kind == 5 {
+        let top = s.bar() + (if s.notice.is_empty() { 0.0 } else { 40.0 })
+        if s.hand.hold is .Undecided && s.hand.drawer.x == 0.0 && s.cover() is .None && s.menu.is_none() &&
+            s.place() == "quarters" && s.quarters.hold(x, y - top) { s.hand.hold = .Spent }
+        return s.holding()
+    }
     // A finger that stopped before lifting throws nothing.
     if dt > 0.08 || kind == 4 { s.hand.vx = 0.0; s.hand.vy = 0.0 }
     let took = s.holding()

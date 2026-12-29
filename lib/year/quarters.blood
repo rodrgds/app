@@ -168,6 +168,33 @@ fn Quarters.locate(s: Quarters, goal: u64) -> Option<Spot> {
     .None
 }
 
+pub fn Quarters.menu_open(s: Quarters) -> bool { s.menu.is_some() }
+
+/// A phone hold arrives in page coordinates, before any click is sent.
+pub fn Quarters.hold(mut s: Quarters, x: f32, y: f32) -> bool {
+    if s.menu_open() || s.renaming.is_some() || !s.adding.is_empty() || y < 0.0 || y >= s.height { return false }
+    for i in 0..s.bands.len() {
+        let b: view Band = s.bands[i]
+        if b.quads.is_empty() || y + s.off < b.y + QUAD_HEAD || y + s.off >= b.y + b.h { continue }
+        let stride = (s.room + GAP) / b.quads.len().to_f32()
+        for k in 0..b.quads.len() {
+            let left = s.left + k.to_f32() * stride
+            if x < left + QUAD_PAD - 8.0 || x >= left + stride - GAP - QUAD_PAD + 8.0 { continue }
+            let top = b.y - s.off + QUAD_HEAD
+            for line in 0..b.quads[k].lines.len() {
+                top += b.quads[k].lines[line].h
+                if y < top {
+                    s.cursor = .Some(Spot { band: i, quad: k, line })
+                    s.menu = .Some(look.Spot { x, y })
+                    return true
+                }
+            }
+        }
+        break
+    }
+    false
+}
+
 fn Quarters.step(s: Quarters, at: Spot, key: ui.KeyIn) -> Spot {
     match key {
         .Down | .Char { ch: 'j' } => {
@@ -388,7 +415,8 @@ pub fn Quarters.draw<M: std.Clone + std.Storable>(s: Quarters, p: look.Palette, 
             look.page_head(mut v, p, "Quarters", s.width, s.off) { _v => }
             look.scrollbar(mut v, p, s.off, s.height, s.total()) { to => .Scroll(to) }
             if s.menu is .Some(at) {
-                look.menu(mut v, "menu", p, at, 2, 0, .CloseMenu, .Some(ui.Size { w: s.width, h: s.height })) { mut v =>
+                let local = look.Palette { sheet: look.Sheet { inset: v.height() - s.height, ..p.sheet }, ..p }
+                look.menu(mut v, "menu", local, at, 2, 0, .CloseMenu, .Some(ui.Size { w: s.width, h: s.height })) { mut v =>
                     look.menu_row(mut v, "rename", p, "pencil", "Rename", "F2", .Key(page, .F { n: 2 }))
                     look.menu_row(mut v, "delete", p, "trash-2", "Delete", "", .Key(page, .Delete), true)
                 }
