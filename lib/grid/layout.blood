@@ -1,18 +1,22 @@
 /// Places the cards. Runs when the width, the notes or a picture change, never while scrolling.
 namespace grid
 
-const MARGIN: f32 = 40.0
 const GAP: f32 = 14.0
 const PAD: f32 = 15.0
-const HEAD: f32 = 92.0
+/// Space under the last card.
+const FOOT: f32 = 40.0
 const LABEL: f32 = 30.0
 const TITLE_PT: f32 = 17.0
 const TITLE_ROW: f32 = 23.0
 const BODY_PT: f32 = 13.5
 const BODY_ROW: f32 = 19.0
 const ROWS: u64 = 11
-/// Room for the buttons that show under the pointer.
-const FOOT: f32 = 30.0
+/// Fewer when there is a picture, which is at most this part of the width in height.
+const ROWS_UNDER_PICTURE: u64 = 6
+const COVER: f32 = 0.6
+/// A name under a portrait takes up to two of these.
+const NAME_PT: f32 = 16.0
+const NAME_ROW: f32 = 20.0
 
 fn State.image(s: State, path: str) -> Option<view Image> from { s } {
     for im in s.images { if im.path == path { return .Some(im) } }
@@ -20,7 +24,10 @@ fn State.image(s: State, path: str) -> Option<view Image> from { s } {
 }
 
 /// A picture arrived.
-pub fn State.add_image(mut s: State, move image: Image) { s.images.push(move image); s.dirty = true }
+pub fn State.add_image(mut s: State, move image: Image) {
+    if s.kind is .Notes { for c in mut s.cards { if c.picture == image.path { c.laid = 0.0; s.dirty = true } } }
+    s.images.push(move image)
+}
 
 /// Forget the pictures and return their textures, for when the page is left.
 pub fn State.drop_images(mut s: State) -> Vec<ui.ImageId> {
@@ -29,16 +36,28 @@ pub fn State.drop_images(mut s: State) -> Vec<ui.ImageId> {
     out
 }
 
-fn indent(shape: Shape) -> f32 { match shape { .Bullet => 14.0, .Task | .Done => 21.0, _ => 0.0 } }
+fn indent(shape: Shape, number: str) -> f32 {
+    match shape { .Bullet => 14.0, .Task | .Done => 21.0, .Number => 5.0 + 7.0 * number.len().to_f32(), _ => 0.0 }
+}
 
 fn face_of(shape: Shape) -> u8 { if shape is .Heading { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR } }
 
 fn State.lay_card(mut s: State, i: u64) needs { look.Metrics } {
     let w = s.column
-    let picture = s.cards[i].picture.clone()
-    let high: f32 = if picture.is_empty() { 0.0 } else if s.image(picture) is .Some(im) { std.num.min(im.h * w / im.w, w * 1.15) } else { w * 0.62 }
+    if s.cards[i].laid == w { return }
+    s.cards[i].laid = w
     let c = std.mem.replace(mut s.cards[i].rows, [])
     c.clear()
+    if s.kind is .People {
+        let y = w + 10.0
+        let name = look.wrap(s.cards[i].title, NAME_PT, look.SERIF, w - 8.0, 2)
+        for t in move name { c.push(Row { text: move t, y, shape: .Text, first: true }); y += NAME_ROW }
+        s.cards[i].title_rows = c.len()
+        s.cards[i].rows = move c
+        return
+    }
+    let picture = s.cards[i].picture.clone()
+    let high: f32 = if picture.is_empty() { 0.0 } else if s.image(picture) is .Some(im) { std.num.min(im.h / im.w, COVER) * w } else { w * COVER }
     let y = std.f32.round(high) + PAD
     let title = look.wrap(s.cards[i].title, TITLE_PT, look.SERIF, w - PAD * 2.0, 3)
     for t in move title {
@@ -47,22 +66,24 @@ fn State.lay_card(mut s: State, i: u64) needs { look.Metrics } {
     }
     s.cards[i].title_rows = c.len()
     if !c.is_empty() { y += 5.0 }
-    let left = ROWS
+    let left = if high > 0.0 { ROWS_UNDER_PICTURE } else { ROWS }
     for line in s.cards[i].lines {
         if left == 0 { break }
         let first = true
-        let body = look.wrap(line.text, BODY_PT, face_of(line.shape), w - PAD * 2.0 - indent(line.shape), left)
+        let body = look.wrap(line.text, BODY_PT, face_of(line.shape), w - PAD * 2.0 - indent(line.shape, line.number), left)
         for t in move body {
-            c.push(Row { text: move t, y, shape: line.shape, first })
+            c.push(Row { text: move t, y, shape: line.shape, first, number: line.number.clone() })
             y += BODY_ROW
             left -= 1
             first = false
         }
         y += 3.0
     }
+    if c.is_empty() && high == 0.0 { c.push(Row { text: "Empty note", y: y - 2.0, shape: .Text, first: true }); y += BODY_ROW }
     s.cards[i].rows = move c
     s.cards[i].picture_h = std.f32.round(high)
-    s.cards[i].h = y + FOOT
+    // The last line's own leading and the gap after it are part of the margin.
+    s.cards[i].h = y + PAD - 5.0
 }
 
 /// Fit the cards to the page. Does nothing when neither the page nor the cards changed.
@@ -73,27 +94,40 @@ pub fn State.settle(mut s: State, width: f32, height: f32) needs { look.Metrics 
     s.width = width
     let people = s.kind is .People
     let least: f32 = if people { 150.0 } else { 236.0 }
-    let room = width - MARGIN * 2.0
+    let room = look.page_room(width)
     let count = std.num.clamp(((room + GAP) / (least + GAP)).to_u64(), 1, if people { 8 } else { 5 })
     s.column = std.f32.floor((room - GAP * (count - 1).to_f32()) / count.to_f32())
     if people { s.column = std.num.min(s.column, 210.0) }
+    // What is left over goes between the columns, so the last one ends where the page does.
+    s.gap = if count == 1 { GAP } else { std.num.min((room - s.column * count.to_f32()) / (count - 1).to_f32(), GAP + 6.0) }
     s.columns = []
     let ends: Vec<f32> = []
-    for _ in 0..count { s.columns.push([]); ends.push(HEAD) }
-    let pinned = s.cards.find_index { c => !c.pinned } ?? s.cards.len()
+    for _ in 0..count { s.columns.push([]); ends.push(look.PAGE_HEAD) }
+    let query = fold(s.filter.value)
+    let shown: Vec<u64> = []
+    for i in 0..s.cards.len() { if found(s.cards[i], query) { shown.push(i) } }
+    // A search has one order, without sections.
+    let pinned = if people || !query.is_empty() { 0 } else { s.cards.find_index { c => !c.pinned } ?? s.cards.len() }
     s.split = 0.0
-    if pinned > 0 && !people { for c in 0..count { ends[c] += LABEL } }
-    for i in 0..s.cards.len() {
-        if i == pinned && pinned > 0 && !people {
+    if pinned > 0 { for c in 0..count { ends[c] += LABEL } }
+    for at in 0..shown.len() {
+        let i = shown[at]
+        if at == pinned && pinned > 0 {
             let y: f32 = 0.0
             for e in ends { y = std.num.max(y, e) }
             s.split = y + 14.0
             for c in 0..count { ends[c] = s.split + LABEL }
         }
-        // People read in order, left to right. Notes fill the shortest column.
-        let c = i % count
+        // People read in order, left to right, in rows as tall as their longest name. Notes fill the
+        // shortest column.
+        let c = at % count
         if people {
-            s.cards[i].h = s.column + 46.0
+            if c == 0 {
+                let row = at..std.num.min(at + count, shown.len())
+                let lines: u64 = 1
+                for k in row { s.lay_card(shown[k]); lines = std.num.max(lines, s.cards[shown[k]].title_rows) }
+                for k in row { s.cards[shown[k]].h = s.column + 16.0 + NAME_ROW * lines.to_f32() }
+            }
         } else {
             s.lay_card(i)
             c = 0
@@ -105,7 +139,7 @@ pub fn State.settle(mut s: State, width: f32, height: f32) needs { look.Metrics 
     }
     s.total = 0.0
     for e in ends { s.total = std.num.max(s.total, e) }
-    s.total += MARGIN
+    s.total += FOOT - GAP
     scroll(mut s, s.off)
 }
 
@@ -127,11 +161,12 @@ pub fn State.evict(mut s: State) -> Vec<ui.ImageId> {
 
 /// The next picture on or near the screen that isn't there yet.
 pub fn State.wanted(s: State) -> Option<Want> {
-    for c in s.cards {
+    for list in s.columns { for n in list {
+        let c = s.cards[n]
         if c.picture.is_empty() || c.y > s.off + s.height * 1.5 || c.y + c.h < s.off - s.height * 0.5 { continue }
         if s.image(c.picture) is .None {
             return .Some(Want { path: c.picture.clone(), room: ui.Size { w: s.column, h: s.column * (if s.kind is .People { 1.5 } else { 1.15 }) } })
         }
-    }
+    } }
     .None
 }

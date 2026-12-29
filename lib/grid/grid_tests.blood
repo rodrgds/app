@@ -65,8 +65,26 @@ test "a thousand cards never overlap, and only those on screen are drawn" {
         let sh = ui.FakeShell {}
         let _ = w.step_with(s, mut sh, ui.OutlineText {}, { s, mut v => draw(s, look.dark(), mut v) { move m => m } })
         let list = ui.key("grid").child("page").child("columns")
-        assert w.rect_of(list.index(0).index(0)).is_some()
-        assert w.rect_of(list.index(0).index(s.columns[0][200])).is_none()
+        assert w.rect_of(list.child("c0").child("cards").index(0)).is_some()
+        assert w.rect_of(list.child("c0").child("cards").index(s.columns[0][200])).is_none()
         w.close()
+    }
+}
+
+test "the filter ignores accents and closing it brings every card back" {
+    provide { look.Metrics.Fixed } {
+        let index = sample()
+        let s = new(.People)
+        refresh(mut s, index)
+        let out: Vec<Action> = []
+        on(mut s, .Filter(ui.key("page"), "sa"), mut out)
+        s.settle(1000.0, 700.0)
+        assert s.columns[0] == [0]
+        on(mut s, .Filter(ui.key("page"), "zz"), mut out)
+        s.settle(1000.0, 700.0)
+        assert s.columns[0].is_empty()
+        on(mut s, .CloseFilter, mut out)
+        s.settle(1000.0, 700.0)
+        assert s.columns[0] == [0]
     }
 }

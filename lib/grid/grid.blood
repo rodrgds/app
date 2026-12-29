@@ -18,12 +18,16 @@ pub struct Image { pub path: str, pub id: ui.ImageId, pub w: f32, pub h: f32 }
 pub struct Want { pub path: str, pub room: ui.Size }
 
 @derive(Copy, Eq)
-enum Shape { Text, Heading, Bullet, Task, Done }
+enum Shape { Text, Heading, Bullet, Number, Task, Done }
 
-struct Line { shape: Shape, text: str }
+struct Line {
+    shape: Shape, text: str
+    /// The number of an ordered item, as written.
+    number: str = ""
+}
 
 /// One painted row of a card, measured from its corner.
-struct Row { text: str, y: f32, shape: Shape, first: bool }
+struct Row { text: str, y: f32, shape: Shape, first: bool, number: str = "" }
 
 struct Card {
     path: str
@@ -41,6 +45,8 @@ struct Card {
     rows: Vec<Row> = []
     title_rows: u64 = 0
     picture_h: f32 = 0.0
+    /// The width its rows were wrapped at, or 0 after something on it changed.
+    laid: f32 = 0.0
     y: f32 = 0.0
     h: f32 = 0.0
 }
@@ -49,11 +55,14 @@ pub struct State {
     pub kind: Kind
     pub images: Vec<Image> = []
     cards: Vec<Card> = []
-    /// Card numbers in each column, from the top.
+    /// Card numbers in each column, from the top. Cards the filter leaves out are in none.
     columns: Vec<Vec<u64>> = []
+    filter: ui.TextField = ui.TextField {}
+    filtering: bool = false
     width: f32 = 0.0
     height: f32 = 0.0
     column: f32 = 0.0
+    gap: f32 = 0.0
     /// Height of everything, and where the notes that aren't pinned start.
     total: f32 = 0.0
     split: f32 = 0.0
@@ -73,6 +82,13 @@ pub enum Msg {
     Color(str, str)
     Trash(str)
     Wheel(f32)
+    Scroll(f32)
+    /// Open the filter with this typed into it. The id is the page's.
+    Filter(ui.Id, str)
+    Type(ui.FieldChange)
+    /// Open the first card the filter found.
+    First
+    CloseFilter
     Move(ui.Id, u64, ui.KeyIn)
 }
 
@@ -83,6 +99,8 @@ pub enum Action {
     Set { path: str, name: str, value: Option<vault.Value> }
     Trash(str)
     Focus(ui.Id)
+    /// The cards on the page changed: call `settle`.
+    Fit
 }
 
 fn prop(e: vault.Entry, name: str) -> Option<view vault.Value> from { e } {
@@ -122,11 +140,12 @@ pub fn refresh(mut s: State, index: vault.Index) {
             .Some(c) => if c.stamp == stamp { move c } else { Card { stale: true, stamp, when: e.mtime_ms, ..move c } }
             .None => Card { path: e.path.clone(), title: "", when: e.mtime_ms, stamp }
         }
-        c.title = if e.name.starts_with("Untitled") { "" } else { e.name.clone() }
+        let title = if e.name.starts_with("Untitled") { "" } else { e.name.clone() }
+        if c.title != title { c.title = move title; c.laid = 0.0 }
         c.pinned = prop(e, "pinned") is .Some(.Bool(true))
         c.color = if prop(e, "color") is .Some(.Text(t)) { t.clone() } else { "" }
         let cover = picture_of(index, e)
-        if !cover.is_empty() { c.picture = move cover }
+        if !cover.is_empty() && cover != c.picture { c.picture = move cover; c.laid = 0.0 }
         c.names = e.aliases.clone()
         s.cards.push(move c)
     }
@@ -166,7 +185,8 @@ pub fn put(mut s: State, index: vault.Index, path: str, text: str) {
             .Frontmatter | .FrontmatterRule | .Fence | .Rule | .TableRule | .Embed | .Blank => continue
             .Heading { .. } => .Heading
             .Task { done } => if done { .Done } else { .Task }
-            .Bullet | .Ordered => .Bullet
+            .Bullet => .Bullet
+            .Ordered => .Number
             _ => .Text
         }
         let line = ""
@@ -176,7 +196,10 @@ pub fn put(mut s: State, index: vault.Index, path: str, text: str) {
             if from < sp.end { line.push(raw[from.to_u64()..sp.end.to_u64()]) }
         }
         // Many notes repeat their name as the first heading.
-        if !line.trim().is_empty() && line.trim() != s.cards[i].title { lines.push(Line { shape, text: line.trim() }) }
+        if !line.trim().is_empty() && line.trim() != s.cards[i].title {
+            let number = if shape is .Number { raw[out.marker_start.to_u64()..out.marker_end.to_u64()].trim().clone() } else { "" }
+            lines.push(Line { shape, text: line.trim(), number: move number })
+        }
     }
     // A cover chosen in the properties wins over the first picture in the text.
     let e = vault.lookup(index, path)
@@ -184,6 +207,7 @@ pub fn put(mut s: State, index: vault.Index, path: str, text: str) {
     if !chosen { s.cards[i].picture = move picture }
     s.cards[i].lines = move lines
     s.cards[i].stale = false
+    s.cards[i].laid = 0.0
     s.dirty = true
 }
 
@@ -208,14 +232,58 @@ pub fn on(mut s: State, move msg: Msg, mut out: Vec<Action>) {
             out.push(.Set { path: move path, name: "color", value: if name.is_empty() { .None } else { .Some(.Text(name.clone())) } })
         }
         .Wheel(dy) => scroll(mut s, s.off - dy)
+        .Scroll(to) => scroll(mut s, to)
+        .Filter(page, typed) => {
+            s.filtering = true
+            if !typed.is_empty() { s.filter = ui.TextField {}; let _ = s.filter.paste(typed) }
+            changed(mut s, mut out)
+            out.push(.Focus(page.child("head").child("bar").child("filter").child("query")))
+        }
+        .Type(change) => { let _ = s.filter.apply_change(change); changed(mut s, mut out) }
+        .First => {
+            let i = s.cards.find_index { c => found(c, fold(s.filter.value)) } ?? return
+            out.push(.Open { path: s.cards[i].path.clone(), new_tab: false })
+        }
+        .CloseFilter => { s.filter = ui.TextField {}; s.filtering = false; changed(mut s, mut out) }
         .Move(list, i, key) => if neighbor(s, i, key) is .Some(to) {
             let (c, n) = to
             let card = s.cards[n]
             if card.y - s.off < 20.0 { scroll(mut s, card.y - 80.0) }
             else if card.y + card.h - s.off > s.height - 20.0 { scroll(mut s, card.y + card.h - s.height + 40.0) }
-            out.push(.Focus(list.index(c).index(n)))
+            out.push(.Focus(list.child("c$c").child("cards").index(n)))
         }
     }
+}
+
+fn changed(mut s: State, mut out: Vec<Action>) { s.dirty = true; s.off = 0.0; out.push(.Fit) }
+
+/// Lowercase without accents, so "acao" finds "Ação".
+fn fold(text: str) -> str {
+    let out = ""
+    for c in text.lower().chars() {
+        if c >= 0x300 && c <= 0x36f { continue }
+        match c {
+            'á' | 'ã' | 'â' | 'à' | 'ä' => out.push("a")
+            'é' | 'ê' | 'è' | 'ë' => out.push("e")
+            'í' | 'ï' | 'î' => out.push("i")
+            'ó' | 'õ' | 'ô' | 'ö' => out.push("o")
+            'ú' | 'ü' => out.push("u")
+            'ç' => out.push("c")
+            'ñ' => out.push("n")
+            _ => out.push_char(c)
+        }
+    }
+    out
+}
+
+/// Whether every word of a folded query is somewhere on the card.
+fn found(c: Card, query: str) -> bool {
+    if query.trim().is_empty() { return true }
+    let text = fold(c.title)
+    for n in c.names { text.push("\n"); text.push(fold(n)) }
+    for l in c.lines { text.push("\n"); text.push(fold(l.text)) }
+    for word in query.split(" ") { if !text.contains(word) { return false } }
+    true
 }
 
 fn scroll(mut s: State, to: f32) { s.off = std.num.clamp(to, 0.0, std.num.max(0.0, s.total - s.height)) }
