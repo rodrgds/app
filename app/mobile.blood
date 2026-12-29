@@ -273,7 +273,8 @@ fn rest_of(x: f32, v: f32) -> f32 { x + v * 0.25 }
 fn rubber(x: f32, most: f32) -> f32 { (1.0 - 1.0 / (x * 0.55 / most + 1.0)) * most }
 
 pub fn touch(mut s: State, id: u32, kind: u32, x: f32, y: f32, time_ms: f64) -> bool {
-    if !s.phone() || s.viewer is .Some { return false }
+    if !s.phone() { return false }
+    if s.viewer is .Some { return s.touch_viewer(id, kind, x, y, time_ms) }
     if kind == 1 { return s.press(id, x, y, time_ms) }
     if s.hand.hold is .None || s.hand.id != id { return false }
     let dt = ((time_ms - s.hand.at) / 1000.0).to_f32()
@@ -544,5 +545,6 @@ fn State.advance(mut s: State, dt: f32) -> bool {
     if motion.moving(s.hand.pull) { let _ = motion.advance(mut s.hand.pull, GLIDE, quick, 0.5); more = true }
     if motion.moving(s.hand.tools) { let _ = motion.advance(mut s.hand.tools, GLIDE, quick, 0.5); more = true }
     if motion.moving(s.hand.fab) { let _ = motion.advance(mut s.hand.fab, GLIDE, quick, 0.004); more = true }
+    if s.advance_viewer(quick) { more = true }
     more
 }

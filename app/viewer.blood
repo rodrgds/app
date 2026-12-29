@@ -1,4 +1,6 @@
-/// Pictures seen large, over the page. Arrows go through the others in the note, Escape closes.
+/// Pictures seen large, over the page. The wheel or two fingers zoom, a drag moves the picture around,
+/// arrows or a swipe go through the others in the note, and Escape, a click beside it or pulling it
+/// down closes.
 namespace app
 
 pub struct Viewer {
@@ -8,6 +10,214 @@ pub struct Viewer {
     pub pending: bool = true
     pub id: ui.ImageId = ui.ImageId { raw: 0 }
     pub size: ui.Size = ui.Size { w: 0.0, h: 0.0 }
+    pub zoom: f32 = 1.0
+    /// How far its middle is from the window's.
+    x: f32 = 0.0
+    y: f32 = 0.0
+    /// Loaded with the detail zooming in shows.
+    sharp: bool = false
+    /// Where the drag that moves it began.
+    grip: look.Spot = look.Spot {}
+    fingers: Vec<Touching> = []
+    way: Way = .None
+    start: look.Spot = look.Spot {}
+    vx: f32 = 0.0
+    vy: f32 = 0.0
+    /// When the last finger moved, and when one last tapped.
+    clock: f64 = 0.0
+    tapped: f64 = 0.0
+    /// Swiped towards the next picture, and pulled away.
+    slide: motion.Value = motion.Value { x: 0.0, v: 0.0, to: 0.0 }
+    drop: motion.Value = motion.Value { x: 0.0, v: 0.0, to: 0.0 }
+}
+
+@derive(Copy)
+struct Touching { id: u32, x: f32, y: f32 }
+
+@derive(Copy, Eq)
+enum Way { None, Pan, Side, Down }
+
+/// What a finger or a click on the picture asks for.
+@derive(Copy, Eq)
+enum Look { Pass, Took, Close }
+
+const MOST: f32 = 8.0
+const CLOSER: f32 = 2.5
+
+/// The picture's size when all of it shows. A small one may grow until one of its pixels covers one
+/// of the screen's.
+fn Viewer.base(o: Viewer, w: f32, h: f32) -> ui.Size {
+    if o.size.w <= 0.0 || o.size.h <= 0.0 { return ui.Size { w: 0.0, h: 0.0 } }
+    let edge = if w < 600.0 { 0.0 } else { EDGE }
+    let k = std.num.min(2.0, std.num.min((w - edge * 2.0) / o.size.w, (h - EDGE * 2.0) / o.size.h))
+    ui.Size { w: o.size.w * k, h: o.size.h * k }
+}
+
+fn Viewer.over(o: Viewer, x: f32, y: f32, w: f32, h: f32) -> bool {
+    let b = o.base(w, h)
+    (x - w / 2.0 - o.x).abs() <= b.w * o.zoom / 2.0 && (y - h / 2.0 - o.y).abs() <= b.h * o.zoom / 2.0
+}
+
+/// Zoom while the point under the pointer stays where it is.
+fn Viewer.zoom_to(mut o: Viewer, zoom: f32, x: f32, y: f32, w: f32, h: f32) {
+    let to = std.num.clamp(zoom, 1.0, MOST)
+    let px = x - w / 2.0
+    let py = y - h / 2.0
+    o.x = px - (px - o.x) * to / o.zoom
+    o.y = py - (py - o.y) * to / o.zoom
+    o.zoom = to
+    o.keep(w, h)
+}
+
+/// No edge of the picture comes further in than the window's.
+fn Viewer.keep(mut o: Viewer, w: f32, h: f32) {
+    let b = o.base(w, h)
+    let mx = std.num.max((b.w * o.zoom - w) / 2.0, 0.0)
+    let my = std.num.max((b.h * o.zoom - h) / 2.0, 0.0)
+    o.x = std.num.clamp(o.x, -mx, mx)
+    o.y = std.num.clamp(o.y, -my, my)
+}
+
+/// A click zooms in where it lands and back out, and closes beside the picture.
+fn Viewer.tap(mut o: Viewer, x: f32, y: f32, w: f32, h: f32) -> Look {
+    if !o.over(x, y, w, h) { return .Close }
+    if o.zoom > 1.01 { o.zoom = 1.0; o.x = 0.0; o.y = 0.0 } else { o.zoom_to(CLOSER, x, y, w, h) }
+    .Took
+}
+
+/// One finger on the picture: down (1), moved (2), up (3) or taken away by the system (4).
+fn Viewer.finger(mut o: Viewer, id: u32, kind: u32, x: f32, y: f32, time_ms: f64, w: f32, h: f32) -> Look {
+    if kind == 1 {
+        o.fingers.push(Touching { id, x, y })
+        if o.fingers.len() == 1 {
+            o.start = look.Spot { x, y }
+            o.way = .None
+        } else {
+            o.way = .Pan
+            o.slide = motion.rest(0.0)
+            o.drop = motion.rest(0.0)
+        }
+        o.vx = 0.0
+        o.vy = 0.0
+        o.clock = time_ms
+        return .Took
+    }
+    let .Some(i) = (o.fingers.find_index { f => f.id == id }) else { return .Pass }
+    let was = o.fingers[i]
+    let dt = ((time_ms - o.clock) / 1000.0).to_f32()
+    if kind == 2 {
+        o.fingers[i] = Touching { id, x, y }
+        o.clock = time_ms
+        if o.fingers.len() > 1 {
+            if i > 1 { return .Took }
+            let other = o.fingers[1 - i]
+            let before = std.num.max(std.f32.sqrt((was.x - other.x) * (was.x - other.x) + (was.y - other.y) * (was.y - other.y)), 1.0)
+            let after = std.f32.sqrt((x - other.x) * (x - other.x) + (y - other.y) * (y - other.y))
+            o.zoom_to(o.zoom * after / before, (was.x + other.x) / 2.0, (was.y + other.y) / 2.0, w, h)
+            o.x += (x - was.x) / 2.0
+            o.y += (y - was.y) / 2.0
+            o.keep(w, h)
+            return .Took
+        }
+        if dt > 0.0 {
+            let k = 1.0 - (-dt / 0.02).exp()
+            o.vx += ((x - was.x) / dt - o.vx) * k
+            o.vy += ((y - was.y) / dt - o.vy) * k
+        }
+        let dx = x - o.start.x
+        let dy = y - o.start.y
+        if o.way is .None && std.num.max(dx.abs(), dy.abs()) > SLOP {
+            o.way = if o.zoom > 1.01 { .Pan } else if dx.abs() > dy.abs() { .Side } else { .Down }
+        }
+        match o.way {
+            .Pan => { o.x += x - was.x; o.y += y - was.y; o.keep(w, h) }
+            .Side => {
+                let end = if dx < 0.0 { o.at + 1 == o.list.len() } else { o.at == 0 }
+                o.slide = motion.rest(if !end { dx } else if dx < 0.0 { -rubber(-dx, 90.0) } else { rubber(dx, 90.0) })
+            }
+            .Down => o.drop = motion.rest(dy)
+            .None => {}
+        }
+        return .Took
+    }
+    if kind == 5 { return .Took }
+    o.fingers.retain { f => f.id != id }
+    if !o.fingers.is_empty() { o.way = .Pan; return .Took }
+    // More detail, now that nothing moves.
+    if o.zoom > 1.01 && !o.sharp { o.sharp = true; o.pending = true }
+    if dt > 0.08 || kind == 4 { o.vx = 0.0; o.vy = 0.0 }
+    match o.way {
+        .None => if kind == 3 {
+            if !o.over(x, y, w, h) { return .Close }
+            if time_ms - o.tapped < 300.0 { o.tapped = 0.0; return o.tap(x, y, w, h) }
+            o.tapped = time_ms
+        }
+        .Side => {
+            o.slide.v = o.vx
+            let far = rest_of(o.slide.x, o.vx)
+            o.slide.to = if kind == 4 { 0.0 } else if far < -w * 0.4 && o.at + 1 < o.list.len() { -w } else if far > w * 0.4 && o.at > 0 { w } else { 0.0 }
+        }
+        .Down => {
+            if kind == 3 && rest_of(o.drop.x, o.vy).abs() > h * 0.18 { return .Close }
+            o.drop.v = o.vy
+            o.drop.to = 0.0
+        }
+        .Pan => {}
+    }
+    .Took
+}
+
+fn State.touch_viewer(mut s: State, id: u32, kind: u32, x: f32, y: f32, time_ms: f64) -> bool {
+    // The button that closes is an ordinary one.
+    if kind == 1 && x > s.w - 60.0 && y < s.mobile.top + 60.0 { return false }
+    let .Some(o) = std.mem.replace(mut s.viewer, .None) else { return false }
+    let did = o.finger(id, kind, x, y, time_ms, s.w, s.h)
+    s.viewer = .Some(move o)
+    if did == .Close { s.soon(.CloseViewer) }
+    did != .Pass
+}
+
+/// A picture let go of goes on to the next one or back to its place.
+fn State.advance_viewer(mut s: State, dt: f32) -> bool {
+    if !(s.viewer is .Some(o) && (motion.moving(o.slide) || motion.moving(o.drop))) { return false }
+    let .Some(o) = std.mem.replace(mut s.viewer, .None) else { return false }
+    if motion.moving(o.drop) { let _ = motion.advance(mut o.drop, GLIDE, dt, 0.5) }
+    let by: i64 = if motion.moving(o.slide) && !motion.advance(mut o.slide, GLIDE, dt, 0.5) { if o.slide.x < 0.0 { 1 } else if o.slide.x > 0.0 { -1 } else { 0 } } else { 0 }
+    s.viewer = .Some(move o)
+    if by != 0 { s.step_picture(by) }
+    true
+}
+
+pub enum PictureMsg {
+    Step(i64)
+    /// Zoom by this much around a point of the window, or around its middle.
+    Zoom(f32, Option<look.Spot>)
+    Drag(ui.DragEvent)
+    /// The zoom has been at this for a moment.
+    Rest(f32)
+}
+
+fn State.on_picture(mut s: State, move m: PictureMsg, mut cmds: ui.Cmds<Msg>) needs { ui.WindowHost } {
+    if m is .Step(by) { s.step_picture(by); return }
+    let .Some(o) = std.mem.replace(mut s.viewer, .None) else { return }
+    let did: Look = .Took
+    let zoom = o.zoom
+    match move m {
+        .Zoom(by, at) => {
+            let spot = at ?? look.Spot { x: s.w / 2.0, y: s.h / 2.0 }
+            o.zoom_to(o.zoom * by, spot.x, spot.y, s.w, s.h)
+        }
+        .Drag(ev) => match ev.kind {
+            .Start => o.grip = look.Spot { x: o.x, y: o.y }
+            .End => if ev.dx.abs() < 4.0 && ev.dy.abs() < 4.0 { did = o.tap(ev.x, ev.y, s.w, s.h) }
+            _ => { o.x = o.grip.x + ev.dx; o.y = o.grip.y + ev.dy; o.keep(s.w, s.h) }
+        }
+        .Rest(at) => if at == o.zoom && at > 1.01 && !o.sharp { o.sharp = true; o.pending = true }
+        .Step(_) => {}
+    }
+    if o.zoom != zoom { cmds.after(std.time.millis(180), .Picture(.Rest(o.zoom))) }
+    s.viewer = .Some(move o)
+    if did == .Close { s.close_viewer(); s.refocus = true }
 }
 
 const EDGE: f32 = 56.0
@@ -26,7 +236,12 @@ fn State.step_picture(mut s: State, by: i64) {
         if to >= 0 && to < o.list.len().to_i64() {
             o.at = to.to_u64()
             o.pending = true
+            o.sharp = false
+            o.zoom = 1.0
+            o.x = 0.0
+            o.y = 0.0
         }
+        o.slide = motion.rest(0.0)
         s.viewer = .Some(move o)
     }
 }
@@ -36,7 +251,7 @@ fn State.load_viewer(mut s: State) needs { std.sys.Fs, ui.WindowHost, Thumbnails
     release(s.host, [o.id])
     let target = o.list[o.at].target.clone()
     let path = vault.resolve(s.index, o.from, target) ?? target.clone()
-    let (id, size) = s.upload(path, ui.Size { w: s.w - EDGE * 2.0, h: s.h - EDGE * 2.0 }) ?? (ui.ImageId { raw: 0 }, ui.Size { w: 0.0, h: 0.0 })
+    let (id, size) = s.upload(path, if o.sharp { ui.Size { w: 2048.0, h: 2048.0 } } else { ui.Size { w: s.w, h: s.h - EDGE * 2.0 } }) ?? (ui.ImageId { raw: 0 }, ui.Size { w: 0.0, h: 0.0 })
     o.id = id
     o.size = size
     o.pending = false
@@ -48,24 +263,54 @@ fn State.close_viewer(mut s: State) needs { ui.WindowHost } {
     release(s.host, [o.id])
 }
 
-fn viewer(o: Viewer, mut v: ui.View<Msg>) {
-    let dark = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.from_rgb(0x000000, 0.93)) })
+fn viewer(s: State, o: Viewer, mut v: ui.View<Msg>) {
+    let w = v.width()
+    let h = v.height()
+    let away = std.num.clamp(o.drop.x.abs() / h * 1.6, 0.0, 0.7)
+    let dark = v.style(ui.Style { overlay: true, blocks_input: true, clip_children: true, bg: .Some(ui.Color.from_rgb(0x000000, 0.93 * (1.0 - away))) })
+    let p = look.dark()
     v.stack("viewer", ui.Box { w: .Fill, h: .Fill, style: dark }) { mut v =>
-        v.col("middle", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
-            if o.id.raw != 0 {
-                // A small picture may grow until one of its pixels covers one of the screen's.
-                let k = std.num.min(2.0, std.num.min((v.width() - EDGE * 2.0) / o.size.w, (v.height() - EDGE * 2.0) / o.size.h))
-                v.image("picture", ui.Size { w: o.size.w * k, h: o.size.h * k }, o.id)
+        let b = o.base(w, h)
+        let size = ui.Size { w: b.w * o.zoom, h: b.h * o.zoom }
+        v.col("middle", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: (w - size.w) / 2.0 + o.x + o.slide.x, top: (h - size.h) / 2.0 + o.y + o.drop.x } }) { mut v =>
+            if o.id.raw != 0 { v.image("picture", size, o.id) }
+        }
+        v.on_drag { ev => .Some(.Picture(.Drag(ev))) }
+        v.on_input_masked(ui.InputMask.of(.Wheel)) { move ev =>
+            match ev.kind {
+                .Wheel { dy, .. } => .Send(.Picture(.Zoom((-dy * 0.0025).exp(), .Some(look.spot(ev)))))
+                _ => .Pass
             }
         }
-        v.on_click(.CloseViewer)
-        v.col("foot", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .End, pad: ui.Insets { bottom: 18.0 } }) { mut v =>
-            let ink = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xCECDC3, 1.0)), font: ui.Font.sized(13.0, ui.FACE_REGULAR) })
-            let where = "${o.at + 1} of ${o.list.len()}"
-            v.text("caption", if o.list[o.at].caption.is_empty() { where } else { "${o.list[o.at].caption}  ·  $where" }, ink)
+        if away > 0.0 { return }
+        v.col("foot", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .End, pad: ui.Insets { bottom: 18.0 + s.mobile.bottom } }) { mut v =>
+            let ink = v.style(ui.Style { color: .Some(p.text), font: ui.Font.sized(13.0, ui.FACE_REGULAR) })
+            let shown = o.list[o.at]
+            let name = if shown.caption.is_empty() { std.path.file_name(shown.target) ?? shown.target.clone() } else { shown.caption.clone() }
+            v.text("caption", if o.list.len() > 1 { "$name  ·  ${o.at + 1} of ${o.list.len()}" } else { move name }, ink)
+        }
+        v.col("top", ui.Box { w: .Fill, h: .Fill, align: .End, pad: ui.Insets { top: 10.0 + s.mobile.top, right: 10.0 } }) { mut v => round_button(mut v, "close", p, "x", "Close", .CloseViewer) }
+        if !s.phone() && o.list.len() > 1 {
+            v.row("sides", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+                if o.at > 0 { round_button(mut v, "back", p, "chevron-left", "Previous picture", .Picture(.Step(-1))) }
+                v.spacer("between", .Fill, .Fixed(1.0))
+                if o.at + 1 < o.list.len() { round_button(mut v, "next", p, "chevron-right", "Next picture", .Picture(.Step(1))) }
+            }
         }
         v.key(.Escape, ui.Mods {}, .CloseViewer)
-        v.key(.Left, ui.Mods {}, .StepPicture(-1))
-        v.key(.Right, ui.Mods {}, .StepPicture(1))
+        v.key(.Left, ui.Mods {}, .Picture(.Step(-1)))
+        v.key(.Right, ui.Mods {}, .Picture(.Step(1)))
+        v.key(.Char { ch: '+' }, ui.Mods {}, .Picture(.Zoom(1.4, .None)))
+        v.key(.Char { ch: '=' }, ui.Mods {}, .Picture(.Zoom(1.4, .None)))
+        v.key(.Char { ch: '+' }, ui.Mods { shift: true }, .Picture(.Zoom(1.4, .None)))
+        v.key(.Char { ch: '-' }, ui.Mods {}, .Picture(.Zoom(1.0 / 1.4, .None)))
+        v.key(.Char { ch: '0' }, ui.Mods {}, .Picture(.Zoom(0.01, .None)))
     }
+}
+
+fn round_button(mut v: ui.View<Msg>, key: str, p: look.Palette, name: str, label: str, move msg: Msg) {
+    let st = v.style(ui.Style { bg: .Some(p.raised), hover_bg: .Some(p.active), radius: 20.0 })
+    v.row(key, ui.Box { w: .Fixed(40.0), h: .Fixed(40.0), align: .Center, justify: .Center, style: st }) { mut v => look.icon(mut v, "icon", name, 20.0, p.text) }
+    v.on_click(move msg)
+    v.describe_label(label)
 }

@@ -26,7 +26,7 @@ pub enum Msg {
     AddProperty
     /// A link from the site's edit buttons.
     Link(str)
-    StepPicture(i64)
+    Picture(PictureMsg)
     CloseViewer
     /// Nothing happened, but pending focus should be given.
     Settle
@@ -90,7 +90,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
         find.draw(s.find, p, mut v) { move m => Msg.Find(move m) }
         if s.naming is .Some(n) && !n.here { rename_window(n, p, mut v) }
         if s.capturing() && s.planner is .Some(pl) { board.draw_capture(pl.board, p, mut v) { move m => Msg.Board(move m) } }
-        if s.viewer is .Some(o) { viewer(o, mut v) }
+        if s.viewer is .Some(o) { viewer(s, o, mut v) }
         if s.undo is .Some(u) { undo_toast(u, p, mut v) }
         if s.menu is .Some(m) { context_menu(s, m, p, mut v) }
     }
@@ -314,7 +314,7 @@ fn handle(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
         .AddProperty => s.add_property(mut cmds)
         .OpenPath(path) => s.show(page_for(path), false)
         .Link(url) => s.open_link(url, mut cmds)
-        .StepPicture(by) => s.step_picture(by)
+        .Picture(m) => s.on_picture(move m, mut cmds)
         .CloseViewer => { s.close_viewer(); s.refocus = true }
         .Settle => if std.mem.replace(mut s.hand.due, .None) is .Some(m) { s.refocus = false; handle(mut s, m.clone(), mut cmds) }
         .Run(cmd) => match cmd {
