@@ -45,9 +45,9 @@ fn State.recall(mut s: State, old: Session) -> bool needs { std.sys.Fs, std.sys.
     for i in 0..old.tabs.len() {
         if i == old.at { at = tabs.len() }
         let path = old.tabs[i].clone()
-        if vault.lookup(s.index, path) is .Some || place_name(path) is .Some { tabs.push(Tab { page: page_for(path) }) }
+        if path.is_empty() || vault.lookup(s.index, path) is .Some || place_name(path) is .Some { tabs.push(Tab { page: page_for(path) }) }
     }
-    if tabs.is_empty() { return false }
+    if (tabs.all { t => t.page is .Empty }) { return false }
     s.tabs = move tabs
     s.at = std.num.min(at, s.tabs.len() - 1)
     let i = s.tabs.len()
@@ -74,10 +74,8 @@ fn State.recall(mut s: State, old: Session) -> bool needs { std.sys.Fs, std.sys.
 fn State.session(s: State) -> Session {
     let paths: Vec<str> = []
     let spots: Vec<Spot> = []
-    let at: u64 = 0
     for i in 0..s.tabs.len() {
-        if i == s.at { at = paths.len() }
-        match s.tabs[i].page { .Note(p) => paths.push(p.clone()), .View(p) => paths.push(p.clone()), .Empty => {} }
+        match s.tabs[i].page { .Note(p) => paths.push(p.clone()), .View(p) => paths.push(p.clone()), .Empty => paths.push("") }
     }
     for n in s.notes {
         if n.board is .Some(b) { if n.placed { spots.push(Spot { path: n.path.clone(), x: b.left.to_f64(), off: b.top.to_f64(), zoom: b.zoom.to_f64() }) } }
@@ -86,5 +84,5 @@ fn State.session(s: State) -> Session {
             spots.push(Spot { path: n.path.clone(), top, off: off.to_f64(), line: n.e.caret.line, col: n.e.caret.col })
         }
     }
-    Session { tabs: move paths, at, dark: s.dark, collapsed: s.side.collapsed, side: s.side.width.to_f64(), w: s.w.to_f64(), h: s.h.to_f64(), spots: move spots }
+    Session { tabs: move paths, at: s.at, dark: s.dark, collapsed: s.side.collapsed, side: s.side.width.to_f64(), w: s.w.to_f64(), h: s.h.to_f64(), spots: move spots }
 }
