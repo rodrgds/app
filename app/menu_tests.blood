@@ -42,27 +42,24 @@ test "a right click offers what fits the thing under it" {
     }
 }
 
-test "a slash command is picked like a suggestion, and a link goes on to ask which note" {
+test "a slash command is picked like a suggestion, and a gallery goes on to ask which picture" {
     provide { std.sys.Host, ui.WindowHost, Chooser.Nothing } {
         let t = std.r#test.TempDir.with_prefix("rgo-app")?
         defer std.r#test.TempDir.close_quiet(move t)
-        let r = rig(fixture(t.path())?)
+        let s = fixture(t.path())?
+        std.sys.write_text("${s.root}/notes/pier.jpg", "picture")?
+        s.sync(["notes/pier.jpg"])
+        let r = rig(move s)
         key(mut r, 'n')
         provide { look.Metrics.Fixed } { r.s.notes[0].e.settle(600.0, 600.0) }
         send(mut r, .Commit { text: "/" })
         assert r.s.find.mode is .Suggest
-        send(mut r, .Commit { text: "todo" })
-        send(mut r, .Key { key: .Enter })
-        assert r.s.find.mode is .Closed
-        send(mut r, .Commit { text: "/link" })
+        send(mut r, .Commit { text: "gal" })
         send(mut r, .Key { key: .Enter })
         assert r.s.find.mode is .Suggest
-        send(mut r, .Commit { text: "B" })
+        send(mut r, .Commit { text: "pier" })
         send(mut r, .Key { key: .Enter })
-        send(mut r, .Commit { text: " /tod" })
-        send(mut r, .Key { key: .Down })
-        send(mut r, .Key { key: .Enter })
-        assert r.s.notes[0].e.doc.text() == "- [ ] [[B]] [[${r.s.side.calendar.today}]]"
+        assert r.s.notes[0].e.doc.text() == "> [!gallery]\n> ![[pier.jpg]]"
         send(mut r, .Commit { text: " and/or" })
         assert r.s.find.mode is .Closed
     }

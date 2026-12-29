@@ -422,7 +422,7 @@ async function mouse(br) {
   const kind=await at("Important");
   await page.mouse.click(kind.x+10,kind.y);
   await until(()=>fs.readFileSync(vault+"/notes/Boxes.md","utf8")==="- [ ] First\n- [!] Second\n");
-  // A right click in the text pastes there. A slash offers what a line can become.
+  // A right click in the text pastes there. A slash offers what can go there.
   const pick=async text=>{ await shown(text); const row=await at(text); await page.mouse.click(row.x+10,row.y); };
   await page.evaluate(()=>navigator.clipboard.writeText("Pasted "));
   const first=await at("First");
@@ -432,11 +432,11 @@ async function mouse(br) {
   await page.keyboard.press("End");
   await page.keyboard.press("Enter");
   await page.keyboard.press("Enter");
-  await page.keyboard.type("/h2");
-  await shown("Heading 2");
+  await page.keyboard.type("/call");
+  await shown("Callout");
   await page.keyboard.press("Enter");
   await page.keyboard.type("Plan");
-  await until(()=>fs.readFileSync(vault+"/notes/Boxes.md","utf8").includes("\n## Plan\n"));
+  await until(()=>fs.readFileSync(vault+"/notes/Boxes.md","utf8").includes("\n> [!note] Plan\n"));
   // A reload keeps the tabs, the place in the note and the way forward.
   await page.keyboard.press("ControlOrMeta+t");
   await page.goto(origin+"/#notes%2FTest.md");

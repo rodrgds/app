@@ -37,12 +37,11 @@ fn State.place_suggestions(mut s: State, i: u64) {
 
 /// Carry out a `/` command where it was typed.
 fn State.slash(mut s: State, i: u64, command: u64, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, ui.WindowHost, Chooser } {
-    let asked = s.notes[i].e.slash(s.completing, command)
-    if asked is .Today { s.notes[i].e.insert("[[${s.side.calendar.today}]]") }
+    let picture = s.notes[i].e.slash(s.completing, command)
     cmds.focus(s.page_id().child("note").child("editor"))
     provide { look.Metrics.Host(s.host) } { s.notes[i].e.reveal() }
     changed(mut s, mut cmds)
-    if asked is .Picture { insert_picture(mut s, i, false, mut cmds) }
-    // A link or a gallery goes on to ask which note or picture.
+    if picture { insert_picture(mut s, i, false, mut cmds) }
+    // A gallery goes on to ask which picture.
     else if s.notes[i].e.ask() is .Some(q) { s.complete(i, q) }
 }
