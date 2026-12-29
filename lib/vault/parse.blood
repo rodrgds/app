@@ -29,12 +29,14 @@ priv fn tag_end(s: str, start: u64) -> u64 {
     if numeric { start } else { i }
 }
 
-priv fn add_link(mut item: Entry, mut spans: Vec<Destination>, s: str, from: u64, to: u64,
+priv fn add_link(mut item: Metadata, mut spans: Vec<Destination>, s: str, from: u64, to: u64,
     offset: u64, line: u64, embed: bool, markdown: bool) {
     let hash = std.text.find_byte_in(s, from, to, '#')
     let raw = s[from..hash].trim()
     if raw.is_empty() && hash == to { return }
     if raw.contains(":") || raw.starts_with("//") { return }
+    item.link_count += 1
+    if item.compact { return }
     let start = offset + hash - s[from..hash].trim_start_view().len()
     let size = raw.len()
     let target: str = if markdown { decoded(raw) } else { move raw }
@@ -43,7 +45,7 @@ priv fn add_link(mut item: Entry, mut spans: Vec<Destination>, s: str, from: u64
     spans.push(Destination { start, end: start + size })
 }
 
-priv fn markdown_link(mut item: Entry, mut spans: Vec<Destination>, s: str, at: u64,
+priv fn markdown_link(mut item: Metadata, mut spans: Vec<Destination>, s: str, at: u64,
     offset: u64, line: u64, embed: bool) -> u64 {
     let label = s.find_from("]", at + 1) ?? return at + 1
     if label + 1 >= s.len() || s.byte(label + 1) != '(' { return at + 1 }
@@ -79,7 +81,7 @@ priv fn alias_start(s: str, from: u64, end: u64) -> u64 {
     if bar < end && bar > from && s.byte(bar - 1) == '\\' { bar - 1 } else { bar }
 }
 
-priv fn inline_links(mut item: Entry, mut spans: Vec<Destination>, s: str, offset: u64, line: u64, in_yaml: bool) {
+priv fn inline_links(mut item: Metadata, mut spans: Vec<Destination>, s: str, offset: u64, line: u64, in_yaml: bool) {
     let i: u64 = 0
     while i < s.len() {
         let b = s.byte(i)
@@ -129,13 +131,13 @@ priv fn list_item(s: str) -> bool {
     end < s.len() && std.text.is_ascii_space(s.byte(end))
 }
 
-priv fn scan_text(mut item: Entry, text: str) -> Vec<Destination> {
+priv fn scan_text(mut item: Metadata, text: str, keys: [str] = []) -> Vec<Destination> {
     let spans: Vec<Destination> = []
     let pos = bom(text)
     let line: u64 = 0
     let body: u64 = 0
     if header(text) is .Some(h) {
-        properties(mut item, text[h.start..h.end])
+        properties(mut item, text[h.start..h.end], keys)
         body = h.body
     }
     let fence: u8 = 0
@@ -155,7 +157,7 @@ priv fn scan_text(mut item: Entry, text: str) -> Vec<Destination> {
                 fence = first
                 width = count
             } else {
-                if first == '#' && count <= 6 && (count == s.len() || std.text.is_ascii_space(s.byte(count))) {
+                if !item.compact && first == '#' && count <= 6 && (count == s.len() || std.text.is_ascii_space(s.byte(count))) {
                     let title = s[count..].trim()
                     item.headings.push(Heading { level: count.to_u8(), text: move title, line })
                 }
@@ -170,12 +172,9 @@ priv fn scan_text(mut item: Entry, text: str) -> Vec<Destination> {
     spans
 }
 
-/// Update the derived fields for a note, with zero-based source lines.
-pub fn parse(mut item: Entry, text: str) {
-    item.tags.clear()
-    item.aliases.clear()
-    item.props.clear()
-    item.links.clear()
-    item.headings.clear()
+/// Read properties, tags, aliases, links and headings from the supplied text.
+pub fn parse(text: str) -> Metadata {
+    let item = Metadata {}
     let _ = scan_text(mut item, text)
+    item
 }

@@ -103,6 +103,9 @@ pub enum Action {
     Fit
 }
 
+/// The only frontmatter needed while browsing a closed note.
+pub fn properties() -> Vec<str> { ["pinned", "color", "cover", "picture", "photo"] }
+
 fn prop(e: vault.Entry, name: str) -> Option<view vault.Value> from { e } {
     for p in e.props { if p.name == name { return .Some(p.value) } }
     .None

@@ -444,11 +444,16 @@ pub fn State.follow_from(mut s: State, from: str, target: str, new_tab: bool) ne
         s.open_or_create("notes/$bare.md", new_tab)
         return
     }
-    let line: u64 = 0
-    if vault.lookup(s.index, path) is .Some(e) {
-        for h in e.headings { if std.text.lower(h.text.trim()) == heading { line = h.line; break } }
+    s.show(page_for(path), new_tab)
+    if heading.is_empty() || s.host == 0 { return }
+    let .Some(i) = s.current() else { return }
+    if s.notes[i].path != path || s.notes[i].board is .Some { return }
+    let info = vault.parse(s.notes[i].text())
+    for h in info.headings {
+        if std.text.lower(h.text.trim()) != heading { continue }
+        provide { look.Metrics.Host(s.host) } { s.notes[i].e.scroll_to_line(h.line) }
+        break
     }
-    s.show_line(path, line, new_tab)
 }
 
 fn State.put_search(mut s: State, path: str) needs { std.sys.Fs } {

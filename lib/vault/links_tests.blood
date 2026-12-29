@@ -21,7 +21,7 @@ test "resolve relative, shortest and qualified paths, aliases and canonically eq
         assert resolve(index, "", "teste") == Option.Some("Ação.md")
         assert resolve(index, "", "../Ação") is .None
         assert resolve(index, "", "/Ação") is .None
-        let paths = backlinks(index, "a/sub/N.md")
+        let paths = backlinks(index, "a/sub/N.md")?
         assert paths.len() == 1 && paths[0] == "a/From.md"
         assert folded("각") == folded("각")
         assert folded("a\u{301}\u{327}") == folded("á\u{327}")
@@ -40,11 +40,11 @@ test "nested lists and table aliases contribute backlinks and rename only the ta
         let _ = create(root, "Table.md", table)?
         let index = open(root)?
         let .Some(n) = lookup(index, "List.md") else { assert false; return }
-        assert n.links.len() == 2 && n.tags == ["one", "two"]
-        let .Some(row) = lookup(index, "Table.md") else { assert false; return }
+        assert n.link_count == 2 && n.tags == ["one", "two"]
+        let row = parse(table)
         assert row.links[0].target == "Foo" && row.links[1].heading == "Part"
         assert resolve(index, "", "[[Foo\\|Alias]]") == .Some("Foo.md")
-        assert backlinks(index, "Foo.md") == ["List.md", "Table.md"]
+        assert backlinks(index, "Foo.md")? == ["List.md", "Table.md"]
         rename(root, "Foo.md", "Bar.md")?
         assert read(root, "List.md")?.text == list.replace("Foo", "Bar")
         assert read(root, "Table.md")?.text == table.replace("Foo", "Bar")

@@ -73,7 +73,7 @@ priv fn names(mut items: Vec<str>, value: Value, tags: bool) {
     }
 }
 
-priv fn properties(mut item: Entry, raw: str) {
+priv fn properties(mut item: Metadata, raw: str, keys: [str]) {
     let doc = yaml.parse(raw) ?? return
     let .Some(root) = doc.root_id() else { return }
     if !(doc.kind(root) is .Map) { return }
@@ -82,10 +82,17 @@ priv fn properties(mut item: Entry, raw: str) {
         let .Some(id) = doc.next_child(root, key) else { break }
         next = doc.next_child(root, id)
         let .Some(name) = doc.as_str(key) else { continue }
-        let value = property(doc, id)
         let lname = std.text.lower(name)
-        if lname == "tags" || lname == "tag" { names(mut item.tags, value, true) }
-        if lname == "aliases" || lname == "alias" { names(mut item.aliases, value, false) }
-        item.props.push(Prop { name: name.clone(), value: move value })
+        let tag = lname == "tags" || lname == "tag"
+        let alias = lname == "aliases" || lname == "alias"
+        let keep = !item.compact || (for k in keys { if k == name { break true } } else { false })
+        if !keep && !tag && !alias { continue }
+        let value = property(doc, id)
+        if tag { names(mut item.tags, value, true) }
+        if alias { names(mut item.aliases, value, false) }
+        if keep {
+            if item.props.is_empty() && item.compact { item.props = Vec.with_capacity(1) }
+            item.props.push(Prop { name: name.clone(), value: move value })
+        }
     }
 }

@@ -13,7 +13,7 @@ pub fn main() fails { vault.Error, std.sys.IoError } {
         let links: u64 = 0
         for item in index.entries {
             if item.ext == "md" { notes += 1 }
-            links += item.links.len()
+            links += item.link_count
         }
         std.sys.Stdio.write_out("${index.entries.len()} files, ${index.folders.len()} folders, $notes notes, $links links\n")?
         std.sys.Stdio.write_out("list ${(listed - start) / 1000} us, parse ${(end - listed) / 1000} us, total ${(end - start) / 1000} us\n")?

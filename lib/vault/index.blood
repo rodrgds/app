@@ -13,7 +13,7 @@ priv fn entry(path: str, st: std.sys.Stat) -> Entry {
         path: path.clone(), folder: folder.clone(), name: name.clone(), ext: move ext,
         size: st.len, mtime_ms: st.modified.ns / 1000000, ctime_ms: st.changed.ns / 1000000,
         modified_ns: st.modified.ns, changed_ns: st.changed.ns, inode: st.inode,
-        tags: [], aliases: [], props: [], links: [], headings: []
+        tags: [], aliases: []
     }
 }
 
@@ -50,14 +50,14 @@ priv fn sort_index(mut index: Index) {
 }
 
 /// First paint needs only this pass. It never opens a note or an attachment.
-pub fn list(root: str) -> Index needs { std.sys.Fs } fails { Error } {
-    let index = Index { root: root.clone(), entries: [], folders: [] }
+pub fn list(root: str, move keys: Vec<str> = []) -> Index needs { std.sys.Fs } fails { Error } {
+    let index = Index { root: root.clone(), entries: [], folders: [], keys: move keys }
     scan(mut index, "")?
     sort_index(mut index)
     index
 }
 
-priv fn fill(root: str, mut item: Entry) needs { std.sys.Fs } fails { Error } {
+priv fn fill(root: str, mut item: Entry, keys: [str]) needs { std.sys.Fs } fails { Error } {
     if item.ext != "md" { return }
     let text = load(checked(root, item.path)?) catch {
         Error.InvalidUtf8 => return,
@@ -67,7 +67,12 @@ priv fn fill(root: str, mut item: Entry) needs { std.sys.Fs } fails { Error } {
         },
         _ => ?
     }
-    parse(mut item, text)
+    let info = Metadata { compact: true }
+    let _ = scan_text(mut info, text, keys)
+    item.link_count = info.link_count
+    item.tags = move info.tags
+    item.aliases = move info.aliases
+    item.props = move info.props
 }
 
 /// Parse at most budget entries from a listing. Returns true once all files
@@ -77,7 +82,7 @@ pub fn parse_some(mut index: Index, budget: u64) -> bool needs { std.sys.Fs } fa
     if index.next_entry >= count { return true }
     let stop = index.next_entry + std.num.min(budget, count - index.next_entry)
     while index.next_entry < stop {
-        fill(index.root, mut index.entries[index.next_entry])?
+        fill(index.root, mut index.entries[index.next_entry], index.keys.view_of())?
         index.next_entry += 1
     }
     if index.next_entry < count { return false }
@@ -92,8 +97,8 @@ pub fn parse_all(mut index: Index) needs { std.sys.Fs } fails { Error } {
     let _ = parse_some(mut index, std.u64.MAX)?
 }
 
-pub fn open(root: str) -> Index needs { std.sys.Fs } fails { Error } {
-    let index = list(root)?
+pub fn open(root: str, move keys: Vec<str> = []) -> Index needs { std.sys.Fs } fails { Error } {
+    let index = list(root, move keys)?
     parse_all(mut index)?
     index
 }

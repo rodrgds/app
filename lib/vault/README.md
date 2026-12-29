@@ -1,6 +1,9 @@
 # Vault
 
-Call `vault.list(root)` for the first paint. `vault.parse_all(mut index)` then fills
+Call `vault.list(root)` for the first paint. Pass an optional list of frontmatter
+keys to retain, for example `vault.list(root, ["color"])`. For full properties,
+headings or links use `vault.parse(text)` on the current text. Backlinks read
+only the notes that contain links. `vault.parse_all(mut index)` then fills
 the Markdown fields and name cache. `vault.open(root)` does both. Source lines
 are zero-based. Paths in the index are the actual on-disk spellings. Only lookup
 keys are case folded and canonically decomposed. Invalid UTF-8 stays listed and
@@ -16,6 +19,7 @@ file operations. Re-read after an error, since rollback is best effort.
 
 ## Watching from ui.app.Runner
 
+On macOS the app uses `mac.Changes` on the main queue to wake the window.
 The optional `vault.native` package keeps the native watch dependency out of
 consumers that only need note data. The app can add this dependency in its
 package manifest.
@@ -66,7 +70,7 @@ Read the note, edit its text in memory, then save with its original version.
 list(root: str) -> Index
 parse_all(mut index: Index)
 open(root: str) -> Index
-parse(mut item: Entry, text: str)
+parse(text: str) -> Metadata
 lookup(index: Index, path: str) -> Option<view Entry>
 children(index: Index, folder: str) -> Children
 read(root: str, path: str) -> Document

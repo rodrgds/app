@@ -106,11 +106,12 @@ priv fn resolve_key(index: Index, source: str, key: str) -> Option<str> {
 }
 
 /// Source paths, sorted and unique even if one note links several times.
-pub fn backlinks(index: Index, path: str) -> Vec<str> {
+pub fn backlinks(index: Index, path: str) -> Vec<str> needs { std.sys.Fs } fails { Error } {
     let result: Vec<str> = []
     for file in index.entries {
-        if file.path == path { continue }
-        for link in file.links {
+        if file.path == path || file.link_count == 0 { continue }
+        let note = parse(load(checked(index.root, file.path)?)?)
+        for link in note.links {
             if resolve_link(index, file.path, link) is .Some(to) && to == path {
                 result.push(file.path.clone())
                 break

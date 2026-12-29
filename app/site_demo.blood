@@ -238,7 +238,7 @@ priv fn benchmark() needs { std.sys.Stdio, std.sys.Clock } {
     for i in 0..500 {
         let path = "site/posts/post-${1000+i}.md"
         index.entries.push(vault.Entry { path, name: "post-$i", folder: "site/posts", ext: "md", size: source.len(),
-            mtime_ms: 0, ctime_ms: 0, props: [], tags: [], aliases: [], links: [], headings: [] })
+            mtime_ms: 0, ctime_ms: 0, props: [], tags: [], aliases: [] })
     }
     let s = site.new()
     let begin = std.sys.Clock.now()

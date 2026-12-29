@@ -12,14 +12,17 @@ test "two-pass listing, mixed links and metadata preserve source line numbers an
         std.sys.Fs.write("$root/bad.md", [255])?
         let source = "---\r\ntags: [work, 'a/b']\r\naliases:\r\n  - hello there\r\nactive: true\r\ncount: 2\r\n---\r\n# Título\r\n[[São#Here|text]] ![[i.png|200]] [ok](Hi%20there.md) #xyz #work\r\n`[[no]] #no` [ext](https://x)\r\n~~~md\r\n# Bad [[no]]\r\n~~~"
         std.sys.write_text("$root/a/n.MD", source)?
-        let index = list(root)?
+        let index = list(root, ["active"])?
         assert index.entries.len() == 3 && index.folders.len() == 1
         assert index.entries[0].name == "n" && index.entries[0].ext == "md"
         assert index.entries[0].props.is_empty()
         assert children(index, "a").files[0] == "a/n.MD"
         parse_all(mut index)?
-        let .Some(n) = lookup(index, "a/n.MD") else { assert false; return }
-        assert n.tags.len() == 3 && n.tags.contains("xyz")
+        let .Some(file) = lookup(index, "a/n.MD") else { assert false; return }
+        assert file.tags.len() == 3 && file.tags.contains("xyz")
+        assert file.props.len() == 1 && file.props[0].value is .Bool(true)
+        assert file.link_count == 3 && file.aliases == ["hello there"]
+        let n = parse(source)
         assert n.props.len() == 4 && n.props[2].value is .Bool(true) && n.props[3].value == Value.Num(2.0)
         assert n.aliases[0] == "hello there"
         assert n.headings.len() == 1 && n.headings[0].line == 7 && n.headings[0].text == "Título"
@@ -71,7 +74,7 @@ test "bounded parsing resumes after a refresh and publishes aliases when complet
         assert resolve(index, "", "Bee") == .Some("B.md")
         refresh(mut index, ["B.md"])?
         assert parse_some(mut index, 1)?
-        assert backlinks(index, "B.md") == ["C.md"]
+        assert backlinks(index, "B.md")? == ["C.md"]
         std.sys.write_text("$root/B.md", "#changed")?
         assert parse_some(mut index, 1)? && index.entries[0].tags == ["second"]
         parse_all(mut index)?

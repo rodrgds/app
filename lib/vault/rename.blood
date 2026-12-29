@@ -62,10 +62,9 @@ priv fn plan_move(before: Index, after: Index, from: str, to: str) -> Vec<Change
     needs { std.sys.Fs } fails { Error } {
     let result: Vec<Change> = []
     for file in before.entries {
-        if file.links.is_empty() { continue }
+        if file.link_count == 0 { continue }
         let doc = read(before.root, file.path)?
-        let parsed = file.clone()
-        parsed.links.clear()
+        let parsed = Metadata {}
         let spans = scan_text(mut parsed, doc.text)
         let source = moved_path(file.path, from, to)
         let cursor: u64 = 0

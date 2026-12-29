@@ -2,7 +2,7 @@ namespace site
 
 priv fn file(path: str) -> vault.Entry {
     vault.Entry { path: path.clone(), folder: "", ext: "", name: basename(path), mtime_ms: 0, ctime_ms: 0,
-        size: 0, props: [], tags: [], aliases: [], links: [], headings: [] }
+        size: 0, props: [], tags: [], aliases: [] }
 }
 
 test "The site decides by path, checks typed fields and points at their source lines" {

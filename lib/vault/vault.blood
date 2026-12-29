@@ -43,12 +43,23 @@ pub struct Entry {
     pub changed_ns: i64 = 0
     pub inode: u64 = 0
     /// The fields below are filled for `.md` files only.
-    pub props: Vec<vault.Prop>
+    /// Only the frontmatter keys requested by the caller.
+    pub props: Vec<vault.Prop> = []
+    pub link_count: u64 = 0
     /// Tags without `#`, from frontmatter and body.
     pub tags: Vec<str>
     pub aliases: Vec<str>
-    pub links: Vec<vault.Link>
-    pub headings: Vec<vault.Heading>
+}
+
+/// Full metadata for one note, with zero-based source lines. Never stored in the index.
+pub struct Metadata {
+    pub props: Vec<Prop> = []
+    pub aliases: Vec<str> = []
+    pub tags: Vec<str> = []
+    pub links: Vec<Link> = []
+    pub headings: Vec<Heading> = []
+    priv compact: bool = false
+    priv link_count: u64 = 0
 }
 
 pub struct Index {
@@ -61,4 +72,5 @@ pub struct Index {
     pub candidates: Map<str, Vec<u64>> = Map.new()
     /// First unparsed entry, maintained by parse_some and refresh.
     pub next_entry: u64 = 0
+    priv keys: Vec<str> = []
 }

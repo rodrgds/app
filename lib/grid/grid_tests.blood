@@ -5,7 +5,7 @@ fn entry(path: str, when: i64, move props: Vec<vault.Prop> = [], move tags: Vec<
     vault.Entry {
         path: path.clone(), name: name[..name.len() - 3].clone(), folder: std.path.parent(path) ?? "", ext: "md"
         size: 1, mtime_ms: when, ctime_ms: when, modified_ns: when * 1000000
-        props: move props, tags: move tags, aliases: [], links: [], headings: []
+        props: move props, tags: move tags, aliases: []
     }
 }
 

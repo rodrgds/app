@@ -3,7 +3,7 @@ namespace find
 priv fn entry(name: str, folder: str, modified: i64) -> vault.Entry {
     let path = if folder.is_empty() { "$name.md" } else { "$folder/$name.md" }
     vault.Entry { path: move path, name: name.clone(), folder: folder.clone(), ext: "md", size: 0,
-        mtime_ms: modified, ctime_ms: 0, props: [], tags: [], aliases: [], links: [], headings: [] }
+        mtime_ms: modified, ctime_ms: 0, props: [], tags: [], aliases: [] }
 }
 
 priv fn sample() -> vault.Index {

@@ -65,8 +65,7 @@ fn State.load_head(mut s: State, i: u64) needs { std.sys.Fs, ui.WindowHost } {
         s.notes[i].form = .None
         return
     }
-    let e = vault.Entry { path: path.clone(), name: "", folder: "", ext: "md", size: 0, mtime_ms: 0, ctime_ms: 0, props: [], tags: [], aliases: [], links: [], headings: [] }
-    vault.parse(mut e, text)
+    let e = vault.parse(text)
     // Properties that can't be read stay visible as text, so they can be repaired.
     if e.props.is_empty() && !s.notes[i].naming_property { s.notes[i].form = .None; return }
     let f = form.infer(text, e.props.view_of())

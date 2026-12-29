@@ -57,7 +57,7 @@ pub fn refresh(mut index: Index, paths: Vec<str>) needs { std.sys.Fs } fails { E
     require_dir(index.root)?
     let branches: Vec<str> = []
     for path in paths {
-        if path == "" { index = open(index.root)?; return }
+        if path == "" { index = open(index.root, index.keys.clone())?; return }
         if !valid(path) { fail .InvalidPath }
         if hidden(path) { continue }
         let key = branch(index, path)?
@@ -82,7 +82,7 @@ pub fn refresh(mut index: Index, paths: Vec<str>) needs { std.sys.Fs } fails { E
             scan(mut updates, path)?
         } else if st.kind is .File { updates.entries.push(entry(path, st)) }
     }
-    for item in mut updates.entries { fill(index.root, mut item)? }
+    for item in mut updates.entries { fill(index.root, mut item, index.keys.view_of())? }
     // A save changes neither the sorted position nor any other file's candidate numbers.
     if branches.len() == 1 && updates.entries.len() == 1 && updates.folders.is_empty() {
         let i = index.entries.view_of().partition_point { file => file.path < branches[0] }

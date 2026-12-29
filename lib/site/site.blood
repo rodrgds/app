@@ -137,9 +137,7 @@ priv fn warn(mut e: Entry, key: str, line: u64, message: str) {
 }
 
 priv fn links(mut e: Entry, s: State, form: Form, text: str) {
-    let file = vault.Entry { path: "", folder: "", ext: "md", name: "", mtime_ms: 0, ctime_ms: 0,
-        size: 0, props: [], tags: [], aliases: [], links: [], headings: [] }
-    vault.parse(mut file, text)
+    let file = vault.parse(text)
     for link in file.links {
         if link.target == "" || link.target.starts_with("/") { continue }
         let name = basename(link.target)
