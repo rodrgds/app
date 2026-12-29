@@ -5,7 +5,7 @@
 #
 # A syntax error anywhere in a Blood workspace blocks every package. This builds a throwaway
 # workspace in build/pkg/NAME from the working copy of lib/NAME (or app) plus the committed version of
-# every other package. WITH="vault side" also takes the working copy of those. Edit the real files in lib/, never the generated ones.
+# every other package. WITH="vault side" also takes the working copy of those, `app` included. Edit the real files in lib/, never the generated ones.
 set -eu
 name=$1
 verb=$2
@@ -27,7 +27,10 @@ rsync -a --delete "$root/$dir/" "$next/$dir/"
 for demo in $demos; do
     [ "$demo" = "$mine" ] || git -C "$root" show "HEAD:$demo" > "$next/$demo" 2>/dev/null || rm -f "$next/$demo"
 done
-for extra in ${WITH:-}; do rsync -a --delete "$root/lib/$extra/" "$next/lib/$extra/"; done
+for extra in ${WITH:-}; do
+    if [ "$extra" = app ]; then from=app; else from="lib/$extra"; fi
+    rsync -a --delete --exclude '*_demo.blood' "$root/$from/" "$next/$from/"
+done
 mkdir -p "$box/ws"
 # One run at a time refreshes the workspace; checks, lint and tests can then overlap.
 tries=0

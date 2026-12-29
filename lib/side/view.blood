@@ -1,115 +1,46 @@
 namespace side
 
-/// A list window over the cached row positions. Scroll and resize never rebuild the tree.
-priv fn window(s: State, room: f32, offset: f32) -> ui.ListAt {
-    if s.rows.is_empty() { return ui.ListAt.none() }
-    let lo: u64 = 0
-    let hi = s.rows.len()
-    while hi - lo > 1 {
-        let mid = lo + (hi - lo) / 2
-        if s.rows[mid].top <= offset { lo = mid } else { hi = mid }
-    }
-    let end = lo + 1
-    while end < s.rows.len() && s.rows[end].top < offset + room { end += 1 }
-    ui.ListAt { first: lo, anchor: lo, end, top: s.rows[lo].top - offset, count: s.rows.len(), sticky: .None }
-}
+/// The strip the window buttons sit in. The collapse button shares it.
+priv const TOP: f32 = 38.0
+/// Clear of the window buttons.
+pub const BUTTONS: f32 = 78.0
+priv const ROW: f32 = 30.0
+priv const HEADING: f32 = 38.0
 
-priv fn label(mut v: ui.View<Msg>, name: str, width: f32, style: ui.Style) {
-    let st = v.style(style)
-    if v.measure_text(name, style.font) <= width {
-        v.text("label", name, st)
-        return
-    }
-    let limit = width - v.measure_text("…", style.font)
-    let lo: u64 = 0
-    let hi = name.len()
-    while hi > lo + 1 {
-        let mid = lo + (hi - lo) / 2
-        let end = name.floor_char_boundary(mid)
-        if v.measure_text(name[0..end], style.font) <= limit { lo = mid } else { hi = mid }
-    }
-    let end = name.floor_char_boundary(lo)
-    if end > 0 {
-        let prev = std.text.prev_grapheme(name, end)
-        if std.text.next_grapheme(name, prev) > end { end = prev }
-    }
-    v.text("label", "${name[0..end]}…", st)
-}
-
-priv fn rename(s: State, p: look.Palette, mut v: ui.View<Msg>) {
-    let st = v.style(ui.Style {
-        bg: .Some(p.bg), border: .Some(p.accent), border_w: 1.0, radius: 4.0
-        color: .Some(p.text), font: ui.Font.sized(look.UI_PT, ui.FACE_REGULAR), pad: ui.Insets.xy(4.0, 0.0)
-    })
-    v.text_field("rename", "Rename", s.field, ui.FieldSpec { h: .Fixed(26.0), style: st }) { move change =>
-        Msg.Change(move change)
-    }
-    v.on_key(.Enter, ui.Mods {}, .Commit)
-    v.on_key(.Escape, ui.Mods {}, .Dismiss)
-}
-
-priv fn tree_row(s: State, i: u64, room: f32, p: look.Palette, mut v: ui.View<Msg>) {
-    let row = s.rows[i]
-    let ctx = Context { index: i, tree: v.scope_id() }
-    let heading = row.target is .Section
-    let folder = row.target is .Folder
-    let active = !heading && (s.active == row.path || (row.target is .View(name) && s.active == name))
-    let editing = s.editing == .Some(ctx)
-    let selected = active || s.context == .Some(ctx)
-    let hovered = v.is_hovered(ctx.tree.index(i))
-    let indent = std.num.min(row.depth.to_f32() * look.INDENT, s.width - 122.0)
-    let pad = ui.Insets { left: 8.0 + indent, right: 6.0, top: if heading && i > 0 { 14.0 } else { 0.0 } }
-    let bg = if selected { p.active } else { p.bg }
+priv fn place(s: State, item: Place, i: u64, last: u64, p: look.Palette, mut v: ui.View<Msg>) {
+    let active = s.active == item.id
+    let list = v.scope_id()
+    let hovered = v.is_hovered(list.index(i))
     let style = v.style(ui.Style {
-        bg: .Some(bg), hover_bg: .Some(if selected { p.active } else if heading { p.bg } else { p.hover })
-        pressed_bg: .Some(p.active), radius: look.RADIUS, clip_children: true
+        bg: .Some(if active { p.active } else { p.bg }), hover_bg: .Some(if active { p.active } else { p.hover })
+        pressed_bg: .Some(p.active), radius: look.RADIUS
     })
-    v.row_ix(i, ui.Box { h: .Fixed(height(row)), align: .Center, gap: 8.0, pad, style }) { mut v =>
-        let arrow = if row.expanded { "chevron-down" } else { "chevron-right" }
-        if heading {
-            let ink = if hovered { p.text } else { p.side_muted }
-            label(mut v, row.label, s.width - 54.0, text_style(ink, look.UI_PT - 2.0, ui.FACE_SEMIBOLD))
-            if hovered || !row.expanded { look.icon(mut v, "toggle", arrow, 13.0, ink) }
-        } else {
-            let icon = if folder && hovered { arrow } else { row.icon }
-            let ink = if active { p.accent } else if hovered { p.text } else { p.side_muted }
-            look.icon(mut v, "icon", icon, look.ICON_PT, ink)
-            if editing {
-                rename(s, p, mut v)
-            } else {
-                let font = if active { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }
-                label(mut v, row.label, s.width - 54.0 - indent, text_style(p.text, look.UI_PT, font))
-            }
-        }
+    v.row_ix(i, ui.Box { h: .Fixed(ROW), align: .Center, gap: 10.0, pad: ui.Insets.xy(9.0, 0.0), style }) { mut v =>
+        look.icon(mut v, "icon", item.icon, look.ICON_PT, if active { p.accent } else if hovered { p.text } else { p.side_muted })
+        v.text("label", item.label, v.style(text_style(p.text, look.UI_PT, if active { ui.FACE_MEDIUM } else { ui.FACE_REGULAR })))
     }
-    if editing { return }
-    v.on_click(.Activate(i))
-    v.describe_click_label(row.label)
-    if heading { v.describe_heading() } else { v.describe(if active { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "") }
-    if !heading {
-        v.on_right_click(.Menu(ctx))
-        if !(row.target is .View) { v.on_key(.F { n: 2 }, ui.Mods {}, .RenameRow(ctx)) }
-        v.on_key(.F { n: 10 }, ui.Mods { shift: true }, .Menu(ctx))
-    }
-    v.on_input_masked(ui.InputMask.of(.Key)) { move ev =>
-        match ev.kind {
-            .Key { key, .. } if ev.mods == ui.Mods {} && key is .Up | .Down | .Left | .Right | .Home | .End =>
-                .Send(.Navigate(ctx, key, room))
-            _ => .Pass
-        }
-    }
+    v.on_click(.Open(item.id.clone()))
+    v.describe(if active { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, item.label)
+    if i > 0 { v.on_key(.Up, ui.Mods {}, .Focus(list.index(i - 1))) }
+    if i < last { v.on_key(.Down, ui.Mods {}, .Focus(list.index(i + 1))) }
 }
 
-priv fn tree(s: State, room: f32, offset: f32, p: look.Palette, mut v: ui.View<Msg>) {
-    let at = window(s, room, offset)
-    let pad = ui.Insets { left: 6.0, right: 7.0 }
-    v.list("tree", ui.Box { h: .Fill, pad }, at) { mut v =>
-        for i in at.first..at.end { tree_row(s, i, room, p, mut v) }
-    }
-    v.on_input_masked(ui.InputMask.of(.Wheel)) { move ev =>
-        match ev.kind {
-            .Wheel { dy, .. } => .Send(.Scroll(std.num.clamp(offset + dy, 0.0, max_scroll(s, room))))
-            _ => .Pass
+priv fn places(s: State, p: look.Palette, mut v: ui.View<Msg>) {
+    v.col("places", ui.Box { h: .Fill, pad: ui.Insets { left: 8.0, right: 9.0 } }) { mut v =>
+        let last = s.groups.fold(0) { n, g => n + g.places.len() }.saturating_sub(1)
+        let i: u64 = 0
+        for g in s.groups {
+            if !g.name.is_empty() {
+                let ink = v.style(text_style(p.side_muted, look.UI_PT - 2.0, ui.FACE_SEMIBOLD))
+                v.col(g.name, ui.Box { h: .Fixed(HEADING), justify: .End, pad: ui.Insets { left: 9.0, bottom: 8.0 } }) { mut v =>
+                    v.text("name", g.name, ink)
+                }
+                v.describe_heading()
+            } else { v.spacer("gap", .Fill, .Fixed(6.0)) }
+            for item in g.places {
+                place(s, item, i, last, p, mut v)
+                i += 1
+            }
         }
     }
 }
@@ -126,20 +57,16 @@ priv fn handle(p: look.Palette, mut v: ui.View<Msg>) {
 pub fn draw<M: std.Clone + std.Storable>(s: State, p: look.Palette, mut v: ui.View<M>, wrap: |move Msg| -> M) {
     if s.collapsed { return }
     v.scope("side", |move msg: Msg| -> M { wrap(move msg) }) { mut v =>
-        let room = std.num.max(ROW, v.height() - TOP - calendar_height(s.calendar))
-        let offset = std.num.min(s.offset, max_scroll(s, room))
         let base = v.style(ui.Style { bg: .Some(p.bg) })
         v.stack("panel", ui.Box { w: .Fixed(s.width), h: .Fill, style: base }) { mut v =>
             v.col("content", ui.Box.fill()) { mut v =>
-                let pad = ui.Insets { right: 6.0 }
-                v.row("top", ui.Box { h: .Fixed(TOP), align: .Center, justify: .End, pad }) { mut v =>
+                v.row("top", ui.Box { h: .Fixed(TOP), align: .Center, pad: ui.Insets { left: BUTTONS } }) { mut v =>
                     look.icon_button(mut v, "toggle", p, "panel-left", "Hide sidebar", .Toggle)
                 }
-                tree(s, room, offset, p, mut v)
+                places(s, p, mut v)
                 draw_calendar(s.calendar, s.width, p, mut v)
             }
             v.row("edge", ui.Box { h: .Fill, justify: .End }) { mut v => handle(p, mut v) }
-            if s.context is .Some(ctx) { menu(s, ctx, offset, p, mut v) }
         }
     }
 }

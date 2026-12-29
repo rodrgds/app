@@ -59,3 +59,19 @@ test "Cmd+P finds a note, opens it and gives the keyboard back" {
         assert r.s.notes[0].e.doc.text() == "!old\n"
     }
 }
+
+test "picking a [[ suggestion finishes the link and keeps the keyboard in the note" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let t = std.r#test.TempDir.with_prefix("rgo-app")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let r = rig(fixture(t.path())?)
+        key(mut r, 'n')
+        provide { edit.Metrics.Fixed } { r.s.notes[0].e.settle(600.0, 600.0) }
+        send(mut r, .Commit { text: "[[B" })
+        assert r.s.find.mode is .Suggest
+        send(mut r, .Key { key: .Enter })
+        send(mut r, .Commit { text: "!" })
+        assert r.s.notes[0].e.doc.text() == "[[B]]!"
+        assert r.s.find.mode is .Closed
+    }
+}

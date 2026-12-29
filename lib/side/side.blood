@@ -1,211 +1,62 @@
+/// The sidebar: a short list of places and a small calendar. It knows nothing about what a place
+/// shows. The app hands it the list and is told which one was picked.
 namespace side
 
-pub const VERSION: u8 = 0
+pub struct Place { pub id: str, pub label: str, pub icon: str }
+
+/// Places under one heading. The first group usually has none.
+pub struct Group { pub name: str = "", pub places: Vec<Place> }
 
 pub struct State {
-    pub width: f32 = 278.0
+    pub width: f32 = 248.0
     pub collapsed: bool = false
+    /// The place being shown, by id.
     pub active: str = ""
+    pub groups: Vec<Group>
     pub calendar: Calendar
-    pub rows: Vec<Row> = []
     priv drag_width: f32 = 0.0
-    priv offset: f32 = 0.0
-    priv context: Option<Context> = .None
-    priv editing: Option<Context> = .None
-    priv field: ui.TextField = ui.TextField {}
-    priv config: Config
-    priv tree: Map<str, Vec<Child>> = Map.new()
-    priv folders: Set<str> = Set.new()
-    priv expanded: Set<str> = Set.new()
-    priv views: Map<str, str> = Map.new()
 }
 
-pub fn new(index: vault.Index, move config: Config, today: std.time.Date) -> State {
-    let s = State { config: Config {}, calendar: Calendar { today, anchor: today } }
-    register_view(mut s, "Planner.planner", "Tasks")
-    set_index(mut s, index)
-    set_config(mut s, move config)
-    s
+pub fn new(move groups: Vec<Group>, today: std.time.Date) -> State {
+    State { groups: move groups, calendar: Calendar { today, anchor: today } }
 }
-
-pub fn register_view(mut s: State, path: str, name: str) {
-    s.views.insert(path.clone(), name.clone())
-    rebuild(mut s)
-}
-
-@derive(Copy, Eq)
-pub struct Context { pub index: u64, pub tree: ui.Id }
-
-@derive(Copy, Eq)
-pub enum Command { NewNote, NewFolder, Rename, Trash, Reveal, CopyLink, Pin, Unpin }
 
 pub enum Msg {
     Toggle
-    Resize(f32)
     Drag(ui.DragEvent)
-    Scroll(f32)
-    Activate(u64)
-    Navigate(Context, ui.KeyIn, f32)
-    Menu(Context)
-    Choose(Command)
-    RenameRow(Context)
-    Change(ui.FieldChange)
-    Commit
-    Dismiss
+    Open(str)
     ToggleMonth
     Previous
     Today
     Next
     Daily(std.time.Date)
     Quarter
+    Focus(ui.Id)
     FocusDay(ui.Id, std.time.Date)
 }
 
-/// File operations are requests. The app supplies fresh data after a successful operation.
-/// Forward Focus to cmds.focus so arrow navigation and newly mounted text fields receive keys.
+/// Forward Focus to cmds.focus, so arrow keys can move between days.
 @derive(Eq)
 pub enum Action {
-    OpenNote(str)
-    OpenBase(str)
-    OpenView(str)
+    Open(str)
     OpenDaily(std.time.Date)
     OpenQuarter(std.time.Date)
-    NewNote(str)
-    NewFolder(str)
-    Rename { path: str, name: str }
-    Trash(str)
-    RevealInFinder(str)
-    CopyLink(str)
-    Pin { section: str, path: str }
-    Unpin { section: str, path: str }
     Focus(ui.Id)
 }
 
-priv const ROW: f32 = look.ROW_HEIGHT
-priv const TOP: f32 = 38.0
-
-priv fn height(row: Row) -> f32 {
-    if row.target is .Section {
-        if row.section == 0 { 28.0 } else { 42.0 }
-    } else { ROW }
-}
-
-priv fn max_scroll(s: State, room: f32) -> f32 {
-    if s.rows.is_empty() { return 0.0 }
-    let last = s.rows[s.rows.len() - 1]
-    std.num.max(0.0, last.top + height(last) + 10.0 - room)
-}
-
-priv fn activate(mut s: State, i: u64, mut out: Vec<Action>) {
-    if i >= s.rows.len() { return }
-    s.editing = .None
-    s.context = .None
-    match s.rows[i].target {
-        .Section | .Folder => toggle(mut s, i)
-        .Note => out.push(.OpenNote(s.rows[i].path.clone()))
-        .Base => out.push(.OpenBase(s.rows[i].path.clone()))
-        .View(name) => out.push(.OpenView(name.clone()))
-    }
-}
-
-priv fn navigate(mut s: State, ctx: Context, key: ui.KeyIn, room: f32, mut out: Vec<Action>) {
-    let i = ctx.index
-    if i >= s.rows.len() { return }
-    let row = s.rows[i]
-    let last = s.rows.len() - 1
-    let dest = match key {
-        .Up => i.saturating_sub(1)
-        .Down => std.num.min(i + 1, last)
-        .Home => 0
-        .End => last
-        .Left => {
-            if row.expanded { toggle(mut s, i); return }
-            row.parent ?? i
-        }
-        .Right => {
-            if !row.expanded { toggle(mut s, i); return }
-            if i < last && s.rows[i + 1].parent == .Some(i) { i + 1 } else { i }
-        }
-        _ => return
-    }
-    let to = s.rows[dest]
-    s.offset = std.num.clamp(std.num.min(s.offset, max_scroll(s, room)),
-        std.num.max(0.0, to.top + height(to) - room), to.top)
-    out.push(.Focus(ctx.tree.index(dest)))
-}
-
-priv fn choose(mut s: State, cmd: Command, mut out: Vec<Action>) {
-    let .Some(ctx) = s.context else { return }
-    s.context = .None
-    let row = s.rows[ctx.index]
-    let path = row.path
-    if row.target is .Section { return }
-    if row.target is .View && !(cmd is .Pin | .Unpin) { return }
-    match cmd {
-        .NewNote | .NewFolder => {
-            let folder = if row.target is .Folder { path.clone() } else { std.path.parent(path) ?? "" }
-            if cmd is .NewNote { out.push(.NewNote(move folder)) } else { out.push(.NewFolder(move folder)) }
-        }
-        .Rename => {
-            s.editing = .Some(ctx)
-            let name = std.path.file_name(path) ?? ""
-            s.field.set(name)
-            s.field.select(0, basename(path, !(row.target is .Folder)).len())
-            out.push(.Focus(ctx.tree.index(ctx.index).child("rename")))
-        }
-        .Trash => out.push(.Trash(path.clone()))
-        .Reveal => out.push(.RevealInFinder(path.clone()))
-        .CopyLink => out.push(.CopyLink(path.clone()))
-        .Pin => out.push(.Pin { section: s.config.sections[0].id.clone(), path: path.clone() })
-        .Unpin => out.push(.Unpin { section: s.config.sections[row.section].id.clone(), path: path.clone() })
-    }
-}
-
-priv fn commit_name(mut s: State, mut out: Vec<Action>) {
-    let .Some(ctx) = s.editing else { return }
-    let name = s.field.value.trim()
-    if name.is_empty() || name == "." || name == ".." || name.contains("/") || name.contains("\\") { return }
-    let path = s.rows[ctx.index].path
-    if name != (std.path.file_name(path) ?? "") { out.push(.Rename { path: path.clone(), name }) }
-    s.editing = .None
-    out.push(.Focus(ctx.tree.index(ctx.index)))
-}
+pub const MIN_WIDTH: f32 = 230.0
+pub const MAX_WIDTH: f32 = 420.0
 
 pub fn on(mut s: State, move msg: Msg, mut out: Vec<Action>) {
     match move msg {
-        .Toggle => {
-            s.collapsed = !s.collapsed
-            s.context = .None
-            s.editing = .None
-        }
-        .Resize(width) => s.width = std.num.clamp(width, 230.0, 520.0)
+        .Toggle => s.collapsed = !s.collapsed
         .Drag(ev) => match ev.kind {
             .Start => s.drag_width = s.width
-            .Move | .End => s.width = std.num.clamp(s.drag_width + ev.dx, 230.0, 520.0)
+            .Move | .End => s.width = std.num.clamp(s.drag_width + ev.dx, MIN_WIDTH, MAX_WIDTH)
             .Cancel => s.width = s.drag_width
         }
-        .Scroll(offset) => s.offset = offset
-        .Activate(i) => activate(mut s, i, mut out)
-        .Navigate(ctx, key, room) => navigate(mut s, ctx, key, room, mut out)
-        .Menu(ctx) => {
-            if ctx.index < s.rows.len() && !(s.rows[ctx.index].target is .Section) {
-                s.editing = .None
-                s.context = .Some(ctx)
-            }
-        }
-        .Choose(cmd) => choose(mut s, cmd, mut out)
-        .RenameRow(ctx) => {
-            if ctx.index < s.rows.len() {
-                s.context = .Some(ctx)
-                choose(mut s, .Rename, mut out)
-            }
-        }
-        .Change(change) => { if s.editing.is_some() { let _ = s.field.apply_change(change) } }
-        .Commit => commit_name(mut s, mut out)
-        .Dismiss => {
-            s.context = .None
-            s.editing = .None
-        }
+        .Open(id) => out.push(.Open(move id))
+        .Focus(id) => out.push(.Focus(id))
         .ToggleMonth => s.calendar.expanded = !s.calendar.expanded
         .Previous => page(mut s.calendar, -1)
         .Today => s.calendar.anchor = s.calendar.today

@@ -22,7 +22,7 @@ pub enum Msg {
 pub fn shell(s: State, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
     let size = ui.Size { w: s.w, h: s.h }
     sh.window_with(ui.app.MAIN, "rgo-app", ui.app.WindowSpec {
-        kind: .Standard { initial_size: size, min: .Some(ui.Size { w: 560.0, h: 400.0 }), toolbar: .Unified {} }
+        kind: .Standard { initial_size: size, min: .Some(ui.Size { w: 560.0, h: MIN_HEIGHT }), toolbar: .Unified {} }
         theme: if s.dark { .Dark } else { .Light }
     })
     sh.on_quit(.Quit)
@@ -39,7 +39,10 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
         page(s, p, mut v)
         find.draw(s.find, p, mut v) { move m => Msg.Find(move m) }
     }
-    for c in commands() { v.key(c.key, c.mods, .Run(c.cmd)) }
+    for c in commands() {
+        v.key(c.key, c.mods, .Run(c.cmd))
+        if ctrl_too(c) { v.key(c.key, ui.Mods { ctrl: true, cmd: false, ..c.mods }, .Run(c.cmd)) }
+    }
     for i in 0..9 { v.key(.Char { ch: '1' + i.to_u32() }, ui.Mods { cmd: true }, .PickTab(i)) }
 }
 
@@ -59,7 +62,7 @@ fn page(s: State, p: look.Palette, mut v: ui.View<Msg>) {
                     let .Some(pl) = s.planner else { return }
                     board.draw(pl.board, pl.store, s.today(), p, mut v) { move m => Msg.Board(move m) }
                 }
-                .View(path) => blank(name_of(path), "This page isn't built yet", p, mut v)
+                .View(path) => blank(title(s.tabs[s.at].page), "This page isn't built yet", p, mut v)
                 .Empty => blank("", "", p, mut v)
             }
         }
@@ -68,7 +71,7 @@ fn page(s: State, p: look.Palette, mut v: ui.View<Msg>) {
 
 fn tabs(s: State, p: look.Palette, mut v: ui.View<Msg>) {
     // Room for the window buttons when the sidebar isn't under them.
-    let left: f32 = if s.side.collapsed { 84.0 } else { 8.0 }
+    let left: f32 = if s.side.collapsed { side.BUTTONS } else { 8.0 }
     let line = v.style(ui.Style { bg: .Some(p.bg) })
     v.row("tabs", ui.Box { h: .Fixed(BAR), gap: 4.0, align: .Center, pad: ui.Insets { left, right: 8.0 }, style: line }) { mut v =>
         if s.side.collapsed { look.icon_button(mut v, "open", p, "panel-left", "Show sidebar", .Run(.ToggleSidebar)) }
@@ -133,9 +136,9 @@ fn blank(heading: str, hint: str, p: look.Palette, mut v: ui.View<Msg>) {
 
 pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
     needs { std.sys.Fs, std.sys.Clock, std.sys.Process, ui.WindowHost } {
-    let searching = !(s.find.mode is .Closed)
+    let searching = s.finding()
     handle(mut s, move msg, mut cmds)
-    if !(s.find.mode is .Closed) {
+    if s.finding() {
         if !searching { cmds.focus(find.field_id(ui.key("window"))) }
     } else if s.refocus || searching {
         s.refocus = false
@@ -155,6 +158,11 @@ fn handle(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
         }
         .Edit(m) => {
             let .Some(i) = s.current() else { return }
+            // While suggestions are open, the keys that move through them don't reach the note.
+            if m is .Key { key, mods } && find.suggestion_key(s.find, key, mods) is .Some(pick) {
+                handle(mut s, .Find(pick.clone()), mut cmds)
+                return
+            }
             let out: Vec<edit.Action> = []
             provide { edit.Metrics.Host(s.host) } { edit.on(mut s.notes[i].e, move m, mut out) }
             for a in out { editor(mut s, i, a, mut cmds) }
@@ -185,6 +193,12 @@ fn handle(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
                     .OpenNote { path, line, new_tab } => s.show_line(path, line, new_tab)
                     .Create(name) => s.open_or_create("notes/${name.trim()}.md")
                     .Run(i) => run(mut s, commands()[i].cmd)
+                    .Accept(text) => {
+                        let .Some(i) = s.current() else { continue }
+                        s.notes[i].e.accept(s.completing, text)
+                        provide { edit.Metrics.Host(s.host) } { s.notes[i].e.reveal() }
+                        changed(mut s, mut cmds)
+                    }
                     .Close => {}
                 }
             }
@@ -225,8 +239,13 @@ fn editor(mut s: State, i: u64, a: edit.Action, mut cmds: ui.Cmds<Msg>)
         .Changed => changed(mut s, mut cmds)
         .OpenLink { target, new_tab } => s.follow(target, new_tab)
         .OpenUrl(url) => launch(mut s, ["/usr/bin/open", url.clone()])
-        .OpenTag(_) => {}
-        .Suggest(_) => {}
+        .OpenTag(tag) => { run(mut s, .Search); find.query(mut s.find, s.index, "#$tag") }
+        .Suggest(.Some(q)) => {
+            let .Some(at) = s.notes[i].e.caret_box() else { find.dismiss(mut s.find); return }
+            s.completing = q.from
+            find.suggest(mut s.find, s.index, q.kind, q.text, at.x + s.w - s.page_width(), at.y + at.h + BAR)
+        }
+        .Suggest(.None) => if s.find.mode is .Suggest { find.dismiss(mut s.find) }
     }
 }
 
@@ -240,32 +259,13 @@ fn launch(mut s: State, argv: Vec<str>) needs { std.sys.Process } {
     let _ = std.sys.Process.run(std.sys.argv_command(argv)) catch { _ => { s.notice = "Couldn't open that"; return } }
 }
 
-fn sidebar(mut s: State, a: side.Action, mut cmds: ui.Cmds<Msg>)
-    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, ui.WindowHost } {
+fn sidebar(mut s: State, a: side.Action, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
     match a {
-        .OpenNote(path) => s.show(page_for(path), false)
-        .OpenBase(path) => s.show(.View(path.clone()), false)
-        .OpenView(name) => s.show(.View(if name == "Tasks" { TASKS } else { name.clone() }), false)
+        .Open(id) => s.show(.View(id.clone()), false)
         .OpenDaily(d) => s.open_or_create("daily/$d.md")
         .OpenQuarter(d) => s.open_or_create("quarters/${d.year}-Q${(d.month - 1) / 3 + 1}.md")
-        .NewNote(folder) => new_note(mut s, folder)
-        .NewFolder(folder) => new_folder(mut s, folder)
-        .Rename { path, name } => rename(mut s, path, name)
-        .Trash(path) => trash(mut s, path)
-        .RevealInFinder(path) => launch(mut s, ["/usr/bin/open", "-R", "${s.root}/$path"])
-        .CopyLink(path) => { let _ = ui.engine.host_clipboard_write(s.host, "[[${name_of(path)}]]") }
-        .Pin { .. } | .Unpin { .. } => s.notice = "Pinning isn't built yet"
         .Focus(id) => cmds.focus(id)
     }
-}
-
-fn new_folder(mut s: State, parent: str) needs { std.sys.Fs } {
-    let at = if parent.is_empty() { "" } else { "$parent/" }
-    let path = "${at}Untitled folder"
-    let n: u64 = 1
-    while s.index.folders.contains(path) { n += 1; path = "${at}Untitled folder $n" }
-    vault.make_folder(s.root, path) catch { e => { s.notice = why(e); return } }
-    s.reindex()
 }
 
 fn rename(mut s: State, path: str, name: str) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {

@@ -21,8 +21,8 @@ priv struct Harness {
     sh: ui.FakeShell = ui.FakeShell {}
 }
 
-priv fn harness() -> Harness fails { std.json.Bad } {
-    let h = Harness { w: ui.Scene.open<Msg>(512, 460.0, 620.0), m: Model { side: sample()? } }
+priv fn harness() -> Harness {
+    let h = Harness { w: ui.Scene.open<Msg>(512, 460.0, 620.0), m: Model { side: demo.sample() } }
     h.w.prefer(.Instant)
     let _ = h.w.step_with(h.m, mut h.sh, ui.OutlineText {}, paint)
     h
@@ -44,27 +44,20 @@ priv fn click(mut h: Harness, id: ui.Id) needs { std.r#test.Asserts } {
 priv fn panel_id() -> ui.Id { ui.key("side").child("panel") }
 priv fn content_id() -> ui.Id { panel_id().child("content") }
 
-test "Scene activates named views and files and navigates to a collapsed parent" {
-    let h = harness()?
-    let rows = content_id().child("tree")
-    click(mut h, rows.index(1))
-    click(mut h, rows.index(2))
-    click(mut h, rows.index(6))
-    assert h.m.out[0] == .OpenView("Tasks")
-    assert h.m.out[1] == .OpenBase("Inbox.base")
-    assert h.m.out[2] == .OpenNote("Notes/Zoo/entry.md")
-    event(mut h, .Key { key: .Left })
-    assert h.w.focused() == rows.index(5)
-    event(mut h, .Key { key: .Left })
-    assert h.m.side.rows[6].path == "Notes/2.md"
+test "a click opens a place, and arrow keys walk the list across groups" {
+    let h = harness()
+    let list = content_id().child("places")
+    click(mut h, list.index(1))
+    assert h.m.out == [Action.Open("notes")]
     event(mut h, .Key { key: .Down })
+    assert h.w.focused() == list.index(2)
     event(mut h, .Key { key: .Enter })
-    assert h.m.out[h.m.out.len() - 1] == .OpenNote("Notes/2.md")
+    assert h.m.out[h.m.out.len() - 1] == .Open("posts")
     h.w.close()
 }
 
 test "Scene selects a day, expands December, opens a quarter and resets the page" {
-    let h = harness()?
+    let h = harness()
     let calendar = content_id().child("calendar")
     let header = calendar.child("heading")
     let .Some(before) = h.w.rect_of(calendar) else { assert false; return }
@@ -82,75 +75,22 @@ test "Scene selects a day, expands December, opens a quarter and resets the page
     h.w.close()
 }
 
-test "Scene menu initiates an inline rename and preserves the extension" {
-    let h = harness()?
-    let id = content_id().child("tree").index(6)
-    event(mut h, .Focus { id })
-    event(mut h, .Key { key: .F { n: 10 }, mods: ui.Mods { shift: true } })
-    let menu = panel_id().child("popup").child("position").child("menu")
-    click(mut h, menu.child("rename"))
-    assert h.w.focused() == id.child("rename")
-    event(mut h, .Commit { text: "After" })
-    event(mut h, .Key { key: .Enter })
-    assert h.m.out.contains(.Rename { path: "Notes/Zoo/entry.md", name: "After.md" })
-    h.w.close()
-}
-
-test "long folders keep a bounded list, follow keyboard focus, and scroll independently" {
-    let h = harness()?
-    let index = vault.Index { root: "", folders: ["Notes"], entries: [] }
-    for i in 1..=1000 { index.entries.push(file("Notes/Page $i.md")) }
-    set_index(mut h.m.side, index)
-    h.w.invalidate()
-    let _ = h.w.step_with(h.m, mut h.sh, ui.OutlineText {}, paint)
-    let list = content_id().child("tree")
-    let calendar = content_id().child("calendar")
-    let y = h.w.rect_of(calendar)
-    assert h.w.rect_of(list.index(500)).is_none()
-    event(mut h, .Wheel { x: 30.0, y: 120.0, dy: 16000.0 })
-    assert h.w.rect_of(list.index(500)).is_some()
-    assert h.w.rect_of(calendar) == y
-    event(mut h, .Focus { id: list.index(506) })
-    event(mut h, .Key { key: .End })
-    assert h.w.focused() == list.index(1005)
-    event(mut h, .Key { key: .Up })
-    event(mut h, .Key { key: .Enter })
-    assert h.m.out.contains(.OpenNote("Notes/Page 1000.md"))
-    h.w.close()
-}
-
-test "drag resizes the sidebar and the traffic-light row hides it" {
-    let h = harness()?
+test "drag resizes the sidebar and its button hides it" {
+    let h = harness()
     let .Some(grip) = h.w.rect_of(panel_id().child("edge").child("resize")) else { assert false; return }
     let x = grip.x + 2.0
     event(mut h, .Down { x, y: 100.0 })
     event(mut h, .Move { x: x + 40.0, y: 100.0 })
     event(mut h, .Up { x: x + 40.0, y: 100.0 })
-    assert h.m.side.width == 318.0
+    assert h.m.side.width == 288.0
     click(mut h, content_id().child("top").child("toggle"))
     assert h.m.side.collapsed
     assert h.w.rect_of(panel_id()).is_none()
     h.w.close()
 }
 
-test "menu targets the correct parent and invalidates on an index change" {
-    let s = sample()?
-    let out: Vec<Action> = []
-    let child = Context { index: 6, tree: ui.Id.root() }
-    on(mut s, .Menu(child), mut out)
-    on(mut s, .Choose(.NewNote), mut out)
-    assert out[0] == .NewNote("Notes/Zoo")
-    on(mut s, .Menu(child), mut out)
-    on(mut s, .Choose(.Pin), mut out)
-    assert out[1] == .Pin { section: "f", path: "Notes/Zoo/entry.md" }
-    on(mut s, .Menu(child), mut out)
-    set_index(mut s, vault.Index { root: "", folders: [], entries: [] })
-    on(mut s, .Choose(.Trash), mut out)
-    assert out.len() == 2
-}
-
 test "Scene moves across a calendar page without opening a daily note until Enter" {
-    let h = harness()?
+    let h = harness()
     let id = content_id().child("calendar").index(1).index(6)
     event(mut h, .Focus { id })
     event(mut h, .Key { key: .Right })

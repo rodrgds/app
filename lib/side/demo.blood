@@ -1,79 +1,29 @@
-/// A read-only fixture browser. No vault writes, even for file menu actions.
+/// The sidebar alone, on made-up data. Run with tools/pkg app run app.side_demo.main.
 namespace side.demo
 
-priv fn walk(mut index: vault.Index, folder: str, mut days: Set<std.time.Date>) needs { std.sys.Fs } fails { std.sys.IoError } {
-    let entries = std.sys.Fs.list(std.path.join(index.root, folder))?
-    for entry in entries {
-        if entry.name.starts_with(".") { continue }
-        let path = std.path.join(folder, entry.name)
-        if entry.kind is .Dir {
-            index.folders.push(path.clone())
-            walk(mut index, path, mut days)?
-        } else if entry.kind is .File {
-            let ext = std.text.lower(std.path.extension(path) ?? "")
-            let name = if ext.is_empty() { entry.name.clone() } else { entry.name[0..entry.name.len() - ext.len() - 1].clone() }
-            if ext == "md" && name.len() == 10 {
-                if (try std.time.parse_date(name)) is .Ok(date) { let _ = days.insert(date) }
-            }
-            index.entries.push(vault.Entry {
-                path, name, ext, folder: folder.clone(), size: 0, mtime_ms: 0, ctime_ms: 0
-                props: [], tags: [], aliases: [], links: [], headings: []
-            })
-        }
-    }
+pub fn sample() -> side.State {
+    let today = std.time.Date { year: 2026, month: 12, day: 30 }
+    side.new([
+        side.Group { places: [
+            side.Place { id: "tasks", label: "Tasks", icon: "list-checks" }
+            side.Place { id: "notes", label: "Notes", icon: "notebook-text" }
+        ] }
+        side.Group { name: "Site", places: [side.Place { id: "posts", label: "Posts", icon: "pen-line" }] }
+    ], today)
 }
 
 priv fn draw(s: side.State, mut v: ui.View<side.Msg>) {
     let p = look.dark()
     let bg = v.style(ui.Style { bg: .Some(p.bg) })
-    v.row("root", ui.Box { h: .Fill, style: bg }) { mut v =>
-        side.draw(s, p, mut v) { move msg => move msg }
-        if s.collapsed {
-            v.col("show", ui.Box { w: .Fixed(44.0), h: .Fill, pad: ui.Insets { top: 40.0, left: 12.0 } }) { mut v =>
-                look.icon(mut v, "open", "panel-left", 18.0, p.text)
-                v.on_click(.Toggle)
-            }
-        }
-        v.spacer("page", .Fill, .Fill)
-    }
+    v.row("root", ui.Box { h: .Fill, style: bg }) { mut v => side.draw(s, p, mut v) { move msg => move msg } }
 }
 
 priv fn on(mut s: side.State, move msg: side.Msg, mut cmds: ui.Cmds<side.Msg>) {
     let out: Vec<side.Action> = []
     side.on(mut s, move msg, mut out)
-    for action in out {
-        match action {
-            .Focus(id) => cmds.focus(id)
-            .OpenNote(path) => s.active = path.clone()
-            .OpenBase(path) => s.active = path.clone()
-            .OpenView(_) => s.active = "Planner.planner"
-            _ => ()
-        }
+    for a in out {
+        match a { .Focus(id) => cmds.focus(id), .Open(id) => s.active = id.clone(), _ => () }
     }
 }
 
-priv fn load() -> side.State needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
-    let home = std.sys.Env.var("HOME") ?? ""
-    let root = std.path.join(home, ".cache/tinta/fixture-vault")
-    let config = side.parse(std.sys.Fs.read_text("$root/.obsidian/plugins/belki-today/data.json")?)?
-    let index = vault.Index { root, folders: [], entries: [] }
-    let days: Set<std.time.Date> = Set.new()
-    walk(mut index, "", mut days)?
-    let today = std.time.local(std.sys.Clock.wall())?.date
-    let s = side.new(index, move config, today)
-    s.calendar.days = move days
-    for row in s.rows {
-        if row.target is .Note && row.depth > 0 { s.active = row.path.clone(); break }
-    }
-    s
-}
-
-/// Run via the app's host grant with tools/pkg app run app.side_demo.main.
-pub fn show() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, ui.WindowHost } {
-    let s = load() catch {
-        std.sys.IoError { .. } => { std.sys.Stdio.eprintln("Could not read the fixture vault."); return 1 }
-        std.Malformed { .. } => { std.sys.Stdio.eprintln("Invalid UTF-8 in the fixture."); return 1 }
-        std.json.Bad { .. } => { std.sys.Stdio.eprintln("Invalid navigation settings."); return 1 }
-    }
-    ui.app.run("rgo-app Sidebar", 460.0, 900.0, move s, draw, on)
-}
+pub fn show() -> u8 needs { ui.WindowHost } { ui.app.run("rgo-app Sidebar", 460.0, 760.0, sample(), draw, on) }

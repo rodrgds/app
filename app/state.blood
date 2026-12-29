@@ -50,9 +50,13 @@ pub struct State {
     pub recent: Vec<str> = []
     /// The keyboard should go back to the page once this message is handled.
     pub refocus: bool = false
+    /// Where a picked `[[` or `#` suggestion goes in the current note.
+    pub completing: edit.Pos = edit.Pos {}
 }
 
 pub const BAR: f32 = 38.0
+/// The shortest window that shows the whole sidebar.
+pub const MIN_HEIGHT: f32 = 700.0
 const SAVE_MS: i64 = 500
 
 pub fn State.palette(s: State) -> look.Palette { if s.dark { look.dark() } else { look.light() } }
@@ -63,6 +67,9 @@ pub fn State.find_note(s: State, path: str) -> Option<u64> {
     for i in 0..s.notes.len() { if s.notes[i].path == path { return .Some(i) } }
     .None
 }
+
+/// A search window is open. Editor suggestions don't count: the note keeps the keyboard.
+pub fn State.finding(s: State) -> bool { !(s.find.mode is .Closed | .Suggest) }
 
 /// The note in the current tab.
 pub fn State.current(s: State) -> Option<u64> {
@@ -139,7 +146,6 @@ pub fn State.refresh(mut s: State) needs { std.sys.Fs, std.sys.Clock, ui.WindowH
     let paths = vault.changes(s.index, s.root) catch { e => { s.notice = why(e); return } }
     if !paths.is_empty() {
         vault.refresh(mut s.index, paths) catch { e => { s.notice = why(e); return } }
-        side.set_index(mut s.side, s.index)
         s.side.calendar.days = daily_days(s.index)
         if s.planner is .Some { s.load_tasks() }
         if s.searchable {
@@ -204,8 +210,10 @@ pub fn State.show_line(mut s: State, path: str, line: u64, new_tab: bool) needs 
 
 /// The current tab changed.
 fn State.arrive(mut s: State) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
-    s.side.active = match s.tabs[s.at].page { .Note(p) => p.clone(), .View(p) => p.clone(), .Empty => "" }
-    if s.side.active.starts_with("daily/") && (try std.time.parse_date(name_of(s.side.active))) is .Ok(d) {
+    let path = match s.tabs[s.at].page { .Note(p) => p.clone(), .View(p) => p.clone(), .Empty => "" }
+    s.side.active = path.clone()
+    if s.find.mode is .Suggest { find.dismiss(mut s.find) }
+    if path.starts_with("daily/") && (try std.time.parse_date(name_of(path))) is .Ok(d) {
         s.side.calendar.selected = .Some(d)
         s.side.calendar.anchor = d
     } else { s.side.calendar.selected = .None }
@@ -263,7 +271,6 @@ pub fn State.close_tab(mut s: State, i: u64) needs { std.sys.Fs, std.sys.Clock, 
 pub fn State.reindex(mut s: State) needs { std.sys.Fs } {
     s.index = vault.open(s.root) catch { e => { s.notice = why(e); return } }
     s.searchable = false
-    side.set_index(mut s.side, s.index)
     s.side.calendar.days = daily_days(s.index)
 }
 
@@ -316,7 +323,7 @@ pub fn State.load_search(mut s: State) needs { std.sys.Fs } {
 pub fn State.today(s: State) -> str { "${s.side.calendar.today}" }
 
 /// Read tasks, goals and events again.
-pub fn State.load_tasks(mut s: State) needs { std.sys.Fs, std.sys.Clock } {
+pub fn State.load_tasks(mut s: State) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
     let today = s.today()
     let store = tasks.load(s.root, today) catch { _ => { s.notice = "Couldn't read the tasks"; return } }
     match std.mem.replace(mut s.planner, .None) {
@@ -327,6 +334,14 @@ pub fn State.load_tasks(mut s: State) needs { std.sys.Fs, std.sys.Clock } {
         }
         .None => { let b = board.new(store, today); s.planner = .Some(Planner { store: move store, board: move b }) }
     }
+    s.project_logos()
+}
+
+/// Hand the projects' logos to the window, once there is one.
+pub fn State.project_logos(mut s: State) needs { ui.WindowHost } {
+    let .Some(pl) = std.mem.replace(mut s.planner, .None) else { return }
+    board.prepare_icons(mut pl.board, pl.store, s.host, mut s.last_image)
+    s.planner = .Some(move pl)
 }
 
 /// Apply one change from the Tasks page. Open notes are saved first and then read back.

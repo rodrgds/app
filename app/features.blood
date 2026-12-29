@@ -5,6 +5,35 @@ namespace app
 /// The file the Tasks page opens as.
 pub const TASKS: str = "Planner.planner"
 
+fn at(id: str, label: str, icon: str) -> side.Place { side.Place { id: id.clone(), label: label.clone(), icon: icon.clone() } }
+
+/// The sidebar. Each id is a `Page.View`, drawn in `shell.page`.
+pub fn places() -> Vec<side.Group> {
+    [
+        side.Group { places: [
+            at(TASKS, "Tasks", "list-checks")
+            at("notes", "Notes", "notebook-text")
+            at("people", "People", "users")
+            at("daily", "Daily", "calendar-days")
+            at("quarters", "Quarters", "target")
+        ] }
+        side.Group { name: "Site", places: [
+            at("posts", "Posts", "pen-line")
+            at("pages", "Pages", "globe")
+            at("cv", "CV", "briefcase")
+            at("uses", "Uses", "laptop")
+            at("faves", "Faves", "heart")
+            at("socials", "Socials", "at-sign")
+        ] }
+    ]
+}
+
+/// A place's name, if the id is one.
+pub fn place_name(id: str) -> Option<str> {
+    for g in places() { for p in g.places { if p.id == id { return .Some(p.label.clone()) } } }
+    .None
+}
+
 @derive(Copy, Eq)
 pub enum Command {
     Switch
@@ -71,6 +100,10 @@ pub fn run(mut s: State, cmd: Command) needs { std.sys.Fs, std.sys.Clock, ui.Win
     }
 }
 
+/// Whether Ctrl works in place of Cmd, as it does on his other machines. Ctrl+N, D, T and E alone
+/// belong to macOS text fields.
+pub fn ctrl_too(e: Entry) -> bool { e.mods.shift || e.cmd is .Switch }
+
 /// A shortcut as macOS writes it, like ⇧⌘P.
 fn keys(e: Entry) -> str {
     let out = if e.mods.shift { "⇧⌘" } else { "⌘" }
@@ -87,7 +120,7 @@ pub fn title(page: Page) -> str {
     match page {
         .Empty => "New tab"
         .Note(path) => name_of(path)
-        .View(path) => if path == TASKS { "Tasks" } else { name_of(path) }
+        .View(id) => place_name(id) ?? name_of(id)
     }
 }
 

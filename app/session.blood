@@ -6,7 +6,7 @@ namespace app
 struct Setup { vault: str }
 
 @derive(std.Json)
-struct Session { tabs: Vec<str> = [], at: u64 = 0, dark: bool = true, collapsed: bool = false, side: f64 = 278.0, w: f64 = 1280.0, h: f64 = 820.0 }
+struct Session { tabs: Vec<str> = [], at: u64 = 0, dark: bool = true, collapsed: bool = false, side: f64 = 248.0, w: f64 = 1280.0, h: f64 = 820.0 }
 
 fn home() -> str needs { std.sys.Env } { "${std.sys.Env.var("HOME") ?? "."}/Library/Application Support/rgo-app" }
 
@@ -22,12 +22,12 @@ pub fn State.restore(mut s: State, dir: str) needs { std.sys.Fs, std.sys.Clock, 
     let old: Session = std.json.decode<Session>(text) catch { _ => return }
     s.dark = old.dark
     s.side.collapsed = old.collapsed
-    s.side.width = std.num.clamp(old.side, 200.0, 480.0).to_f32()
+    s.side.width = std.num.clamp(old.side.to_f32(), side.MIN_WIDTH, side.MAX_WIDTH)
     s.w = std.num.max(old.w, 560.0).to_f32()
-    s.h = std.num.max(old.h, 400.0).to_f32()
+    s.h = std.num.max(old.h, MIN_HEIGHT.to_f64()).to_f32()
     let tabs: Vec<Tab> = []
     for path in old.tabs {
-        if vault.lookup(s.index, path) is .Some { tabs.push(Tab { page: page_for(path) }) }
+        if vault.lookup(s.index, path) is .Some || place_name(path) is .Some { tabs.push(Tab { page: page_for(path) }) }
     }
     if tabs.is_empty() { return }
     s.tabs = move tabs
