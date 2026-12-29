@@ -27,7 +27,7 @@ fn shifted(col: u64, from: u64, was: u64, now: u64) -> u64 {
     if col < from { col } else if col < from + was { from + now } else { col - was + now }
 }
 
-/// Where a line's list marker begins and what it is, with a ticked box counting as an open one's place.
+/// Where a line's list marker begins, and the marker.
 fn item(text: str) -> (u64, str) {
     let from: u64 = 0
     while from < text.len() && (text.byte(from) == ' ' || text.byte(from) == '\t') { from += 1 }
