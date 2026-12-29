@@ -63,10 +63,16 @@ pub fn place(s: State, id: str, p: look.Palette, mut v: ui.View<Msg>) {
 fn State.load_grid(mut s: State, kind: grid.Kind) needs { std.sys.Fs } {
     if s.grid.kind != kind { s.grid = grid.new(kind) }
     grid.refresh(mut s.grid, s.index)
-    for path in grid.wants(s.grid) {
-        let doc = vault.read(s.root, path) catch { e => { s.notice = "${why(e)}: $path"; continue } }
-        grid.put(mut s.grid, s.index, path, doc.text)
+    let _ = s.next_cards()
+}
+
+fn State.next_cards(mut s: State) -> bool needs { std.sys.Fs } {
+    let batch = grid.wants(s.grid)
+    for card in batch {
+        let text = s.text_of(card.path) ?? ""
+        grid.put(mut s.grid, s.index, card, text)
     }
+    !batch.is_empty()
 }
 
 fn State.on_grid(mut s: State, a: grid.Action, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {

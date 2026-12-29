@@ -103,11 +103,10 @@ pub fn State.settle(mut s: State, width: f32, height: f32) needs { look.Metrics 
     s.columns = []
     let ends: Vec<f32> = []
     for _ in 0..count { s.columns.push([]); ends.push(look.PAGE_HEAD) }
-    let query = fold(s.filter.value)
     let shown: Vec<u64> = []
-    for i in 0..s.cards.len() { if found(s.cards[i], query) { shown.push(i) } }
+    for i in 0..s.cards.len() { if s.cards[i].matches { shown.push(i) } }
     // A search has one order, without sections.
-    let pinned = if people || !query.is_empty() { 0 } else { s.cards.find_index { c => !c.pinned } ?? s.cards.len() }
+    let pinned = if people || !s.filter.value.trim().is_empty() { 0 } else { s.cards.find_index { c => !c.pinned } ?? s.cards.len() }
     s.split = 0.0
     if pinned > 0 { for c in 0..count { ends[c] += LABEL } }
     for at in 0..shown.len() {
@@ -129,9 +128,12 @@ pub fn State.settle(mut s: State, width: f32, height: f32) needs { look.Metrics 
                 for k in row { s.cards[shown[k]].h = s.column + 16.0 + NAME_ROW * lines.to_f32() }
             }
         } else {
-            s.lay_card(i)
             c = 0
             for k in 1..count { if ends[k] < ends[c] - 1.0 { c = k } }
+            // Reserve room for an unread preview without shaping thousands of distant titles.
+            if s.cards[i].stale && s.cards[i].h == 0.0 && ends[c] > s.off + height * 1.5 {
+                s.cards[i].h = PAD * 2.0 + TITLE_ROW + BODY_ROW * 4.0
+            } else if !s.cards[i].stale || s.cards[i].h == 0.0 { s.lay_card(i) }
         }
         s.cards[i].y = ends[c]
         ends[c] += s.cards[i].h + GAP
@@ -143,14 +145,18 @@ pub fn State.settle(mut s: State, width: f32, height: f32) needs { look.Metrics 
     scroll(mut s, s.off)
 }
 
+fn State.first_near(s: State, list: Vec<u64>) -> u64 {
+    list.view_of().partition_point { i => s.cards[i].y + s.cards[i].h < s.off - s.height * 0.5 }
+}
+
 /// Only nearby covers need to keep a window texture. Two cards can share one.
 pub fn State.evict(mut s: State) -> Vec<ui.ImageId> {
     let keep: Set<str> = Set.new()
     for list in s.columns {
-        for i in list {
-            let c = s.cards[i]
+        for k in s.first_near(list)..list.len() {
+            let c = s.cards[list[k]]
             if c.y > s.off + s.height * 1.5 { break }
-            if c.y + c.h >= s.off - s.height * 0.5 && !c.picture.is_empty() { let _ = keep.insert(c.picture.clone()) }
+            if !c.picture.is_empty() { let _ = keep.insert(c.picture.clone()) }
         }
     }
     let ids: Vec<ui.ImageId> = []
@@ -161,9 +167,10 @@ pub fn State.evict(mut s: State) -> Vec<ui.ImageId> {
 
 /// The next picture on or near the screen that isn't there yet.
 pub fn State.wanted(s: State) -> Option<Want> {
-    for list in s.columns { for n in list {
-        let c = s.cards[n]
-        if c.picture.is_empty() || c.y > s.off + s.height * 1.5 || c.y + c.h < s.off - s.height * 0.5 { continue }
+    for list in s.columns { for k in s.first_near(list)..list.len() {
+        let c = s.cards[list[k]]
+        if c.y > s.off + s.height * 1.5 { break }
+        if c.picture.is_empty() { continue }
         if s.image(c.picture) is .None {
             return .Some(Want { path: c.picture.clone(), room: ui.Size { w: s.column, h: s.column * (if s.kind is .People { 1.5 } else { 1.15 }) } })
         }

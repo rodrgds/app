@@ -7,6 +7,7 @@ pub fn State.next_picture(mut s: State) -> bool needs { std.sys.Fs, ui.WindowHos
     if s.host == 0 { return false }
     let id = s.place()
     if id == "notes" || id == "people" {
+        if s.next_cards() { s.fit_place(); return true }
         let .Some(want) = s.grid.wanted() else { return false }
         if s.grid.images.len() >= 32 { release(s.host, s.grid.evict()) }
         // One that can't be read stays an empty frame.

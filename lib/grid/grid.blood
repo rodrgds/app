@@ -2,7 +2,7 @@
 /// note, never the whole text. The app reads files and pictures; this package says which ones.
 ///
 ///     grid.refresh(mut s, index)
-///     for path in grid.wants(s) { grid.put(mut s, index, path, text) }
+///     for card in grid.wants(s) { grid.put(mut s, index, card, text) }
 ///     s.settle(width, height)
 namespace grid
 
@@ -38,7 +38,9 @@ struct Card {
     color: str = ""
     pinned: bool = false
     when: i64
-    stamp: i64
+    modified: i64
+    changed: i64
+    matches: bool = true
     /// The file changed since its lines were read.
     stale: bool = true
     names: Vec<str> = []
@@ -55,6 +57,7 @@ pub struct State {
     pub kind: Kind
     pub images: Vec<Image> = []
     cards: Vec<Card> = []
+    unread: u64 = 0
     /// Card numbers in each column, from the top. Cards the filter leaves out are in none.
     columns: Vec<Vec<u64>> = []
     filter: ui.TextField = ui.TextField {}
@@ -135,13 +138,20 @@ fn picture_of(index: vault.Index, e: vault.Entry) -> str {
 pub fn refresh(mut s: State, index: vault.Index) {
     let old = std.mem.replace(mut s.cards, [])
     let kept: Map<str, Card> = Map.new()
-    for c in move old { kept.insert(c.path.clone(), move c) }
+    for c in move old { if !c.stale { kept.insert(c.path.clone(), move c) } }
+    s.columns.clear()
+    s.unread = 0
+    let query = fold(s.filter.value)
     for e in index.entries {
         if !belongs(s.kind, e) { continue }
-        let stamp = e.modified_ns ^ e.changed_ns
-        let c = match kept.remove(e.path) {
-            .Some(c) => if c.stamp == stamp { move c } else { Card { stale: true, stamp, when: e.mtime_ms, ..move c } }
-            .None => Card { path: e.path.clone(), title: "", when: e.mtime_ms, stamp }
+        let c = kept.remove(e.path) ?? Card {
+            path: e.path.clone(), title: "", when: e.mtime_ms, modified: e.modified_ns, changed: e.changed_ns
+        }
+        if c.modified != e.modified_ns || c.changed != e.changed_ns {
+            c.stale = true
+            c.modified = e.modified_ns
+            c.changed = e.changed_ns
+            c.when = e.mtime_ms
         }
         let title = if e.name.starts_with("Untitled") { "" } else { e.name.clone() }
         if c.title != title { c.title = move title; c.laid = 0.0 }
@@ -150,6 +160,7 @@ pub fn refresh(mut s: State, index: vault.Index) {
         let cover = picture_of(index, e)
         if !cover.is_empty() && cover != c.picture { c.picture = move cover; c.laid = 0.0 }
         c.names = e.aliases.clone()
+        c.matches = found(c, query)
         s.cards.push(move c)
     }
     let people = s.kind is .People
@@ -162,18 +173,39 @@ pub fn refresh(mut s: State, index: vault.Index) {
     s.dirty = true
 }
 
-/// The notes whose text is needed.
-pub fn wants(s: State) -> Vec<str> {
-    let out: Vec<str> = []
-    for c in s.cards { if c.stale { out.push(c.path.clone()) } }
+pub struct Preview { priv i: u64, pub path: str }
+const BATCH: u64 = 32
+
+/// Start with the first screen. Once placed, read just the cards near the viewport.
+/// Filtering also checks unseen previews, one batch per frame, in display order.
+pub fn wants(s: State) -> Vec<Preview> {
+    let out: Vec<Preview> = []
+    if s.columns.is_empty() || !s.filter.value.is_empty() {
+        let end = if s.filter.value.is_empty() { std.num.min(s.cards.len(), BATCH) } else { s.cards.len() }
+        for i in s.unread..end {
+            if s.cards[i].stale { out.push(Preview { i, path: s.cards[i].path.clone() }) }
+            if out.len() == BATCH { break }
+        }
+        return out
+    }
+    for list in s.columns {
+        for k in s.first_near(list)..list.len() {
+            let i = list[k]
+            if s.cards[i].y > s.off + s.height * 1.5 { break }
+            if s.cards[i].stale { out.push(Preview { i, path: s.cards[i].path.clone() }) }
+            if out.len() == BATCH { return out }
+        }
+    }
     out
 }
 
 const LINES: u64 = 12
 
 /// Keep the beginning of a note for its card.
-pub fn put(mut s: State, index: vault.Index, path: str, text: str) {
-    let i = s.cards.find_index { c => c.path == path } ?? return
+pub fn put(mut s: State, index: vault.Index, card: Preview, text: str) {
+    let i = card.i
+    let path = card.path
+    if i >= s.cards.len() || s.cards[i].path != path { return }
     let lines: Vec<Line> = []
     let picture = ""
     let state = mark.State.Start
@@ -211,7 +243,10 @@ pub fn put(mut s: State, index: vault.Index, path: str, text: str) {
     s.cards[i].lines = move lines
     s.cards[i].stale = false
     s.cards[i].laid = 0.0
-    s.dirty = true
+    while s.unread < s.cards.len() && !s.cards[s.unread].stale { s.unread += 1 }
+    let show = found(s.cards[i], fold(s.filter.value))
+    if show || s.cards[i].matches { s.dirty = true }
+    s.cards[i].matches = show
 }
 
 fn is_picture(t: str) -> bool {
@@ -244,7 +279,7 @@ pub fn on(mut s: State, move msg: Msg, mut out: Vec<Action>) {
         }
         .Type(change) => { let _ = s.filter.apply_change(change); changed(mut s, mut out) }
         .First => {
-            let i = s.cards.find_index { c => found(c, fold(s.filter.value)) } ?? return
+            let i = s.cards.find_index { c => c.matches } ?? return
             out.push(.Open { path: s.cards[i].path.clone(), new_tab: false })
         }
         .CloseFilter => { s.filter = ui.TextField {}; s.filtering = false; changed(mut s, mut out) }
@@ -258,7 +293,13 @@ pub fn on(mut s: State, move msg: Msg, mut out: Vec<Action>) {
     }
 }
 
-fn changed(mut s: State, mut out: Vec<Action>) { s.dirty = true; s.off = 0.0; out.push(.Fit) }
+fn changed(mut s: State, mut out: Vec<Action>) {
+    let query = fold(s.filter.value)
+    for c in mut s.cards { c.matches = found(c, query) }
+    s.dirty = true
+    s.off = 0.0
+    out.push(.Fit)
+}
 
 /// Lowercase without accents, so "acao" finds "Ação".
 fn fold(text: str) -> str {

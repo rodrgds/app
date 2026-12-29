@@ -37,15 +37,15 @@ test "a card shows the start of the note as read, and only a changed file is rea
         let s = new(.Notes)
         refresh(mut s, index)
         assert wants(s).len() == 3
-        put(mut s, index, "notes/New.md", "---\ncolor: red\n---\n# New\n\nSome **bold** and [[Page|a link]].\n- [x] done\n%% hidden %%\n")
+        put(mut s, index, wants(s)[1], "---\ncolor: red\n---\n# New\n\nSome **bold** and [[Page|a link]].\n- [x] done\n%% hidden %%\n")
         s.settle(1000.0, 700.0)
         let card = s.cards[1]
         assert card.rows.map { r => r.text.clone() } == ["New", "Some bold and a link.", "done"]
         refresh(mut s, index)
-        assert wants(s) == ["inbox/Pinned.md", "notes/Old.md"]
+        assert wants(s).map { q => q.path.clone() } == ["inbox/Pinned.md", "notes/Old.md"]
         for e in mut index.entries { if e.name == "New" { e.modified_ns += 1 } }
         refresh(mut s, index)
-        assert wants(s).contains("notes/New.md")
+        assert wants(s).map { q => q.path.clone() }.contains("notes/New.md")
     }
 }
 
@@ -55,7 +55,7 @@ test "a thousand cards never overlap, and only those on screen are drawn" {
         for i in 0..1000 { index.entries.push(entry("notes/N$i.md", i.to_i64())) }
         let s = new(.Notes)
         refresh(mut s, index)
-        for i in 0..1000 { put(mut s, index, "notes/N$i.md", "word ".repeat(i % 40)) }
+        for i in 0..1000 { put(mut s, index, Preview { i: 999 - i, path: "notes/N$i.md" }, "word ".repeat(i % 40)) }
         s.settle(1000.0, 700.0)
         for list in s.columns { for k in 1..list.len() {
             let above = s.cards[list[k - 1]]
@@ -86,5 +86,42 @@ test "the filter ignores accents and closing it brings every card back" {
         on(mut s, .CloseFilter, mut out)
         s.settle(1000.0, 700.0)
         assert s.columns[0] == [0]
+    }
+}
+
+test "the grid requests one screenful before reading the rest of a large vault" {
+    provide { look.Metrics.Fixed } {
+        let index = vault.Index { root: "", folders: [], entries: [] }
+        for i in 0..1000 { index.entries.push(entry("notes/N$i.md", i.to_i64())) }
+        let s = new(.Notes)
+        refresh(mut s, index)
+        s.settle(1000.0, 700.0)
+        let first = wants(s).map { q => q.path.clone() }
+        assert !first.is_empty() && first.len() < 50
+        assert first.contains("notes/N999.md")
+        assert !first.contains("notes/N0.md")
+        scroll(mut s, s.total)
+        assert wants(s).map { q => q.path.clone() }.contains("notes/N0.md")
+    }
+}
+
+test "the filter still finds text in a preview far below the screen" {
+    provide { look.Metrics.Fixed } {
+        let index = vault.Index { root: "", folders: [], entries: [] }
+        for i in 0..100 { index.entries.push(entry("notes/N$i.md", i.to_i64())) }
+        let s = new(.Notes)
+        refresh(mut s, index)
+        let out: Vec<Action> = []
+        on(mut s, .Filter(ui.key("page"), "needle"), mut out)
+        for _ in 0..10 {
+            let cards = wants(s)
+            if cards.is_empty() { break }
+            for card in cards {
+                put(mut s, index, card, if card.path == "notes/N0.md" { "Needle" } else { "" })
+            }
+            s.settle(1000.0, 700.0)
+        }
+        assert s.columns[0] == [99]
+        assert wants(s).is_empty()
     }
 }
