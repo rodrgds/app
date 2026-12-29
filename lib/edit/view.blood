@@ -30,17 +30,28 @@ fn color_of(g: edit.Seg, o: edit.Laid, p: look.Palette) -> ui.Color {
         .Quote => p.muted
         .Frontmatter => p.muted
         .Task { done } => if done { p.muted } else { p.text }
-        .Callout => callout_color(o.kind, p)
+        .Callout => if o.kind.starts_with("gallery") { p.muted } else { callout_color(o.kind, p) }
         .TableRow { header } => if header { p.muted } else { p.text }
         _ => p.text
     }
 }
 
-fn State.paint_line<M>(s: edit.State, i: u64, x0: f32, y0: f32, p: look.Palette, mut v: ui.View<M>) {
+fn State.paint_line<M>(s: edit.State, i: u64, x0: f32, below: f32, p: look.Palette, mut v: ui.View<M>) {
     let o: view edit.Laid = s.doc.lines[i].laid
     if o.key == 0 { return }
+    let y0 = below - o.lift
     let x = x0 + o.left
     let y = y0 + o.top
+    let gallery = s.gallery_at(i) is .Some
+    if o.tile is .Some(r) {
+        fill(mut v, x, y0, r.w, r.h, p.raised, 6.0)
+        if tile_of(s.doc.lines[i].text) is .Some(.Video) {
+            let cx = x + r.w / 2.0
+            let cy = y0 + r.h / 2.0
+            fill(mut v, cx - 21.0, cy - 21.0, 42.0, 42.0, p.bg, 21.0)
+            write(mut v, "▶", cx - 7.0, cy - 12.0, 24.0, 24.0, p.text, 17.0, ui.FACE_REGULAR)
+        }
+    }
     // Surfaces behind the text.
     match o.block {
         .Fence | .Code => {
@@ -53,7 +64,7 @@ fn State.paint_line<M>(s: edit.State, i: u64, x0: f32, y0: f32, p: look.Palette,
                 write(mut v, o.kind, x0 + s.width - 16.0 - o.kind.len().to_f32() * 7.0, y0, 200.0, o.h, p.faint, 12.0, look.MONO)
             }
         }
-        .Quote => {
+        .Quote => if !gallery {
             if s.callout_of(i) is .Some(kind) {
                 let tint = callout_color(kind, p)
                 fill(mut v, x0, y0, s.width, o.h, ui.Color.over_srgb(p.bg, tint, 0.06), 0.0)
@@ -62,7 +73,7 @@ fn State.paint_line<M>(s: edit.State, i: u64, x0: f32, y0: f32, p: look.Palette,
                 for d in 0..o.depth.to_u64() { fill(mut v, x0 + 20.0 * d.to_f32(), y0, 2.0, o.h, p.active, 0.0) }
             }
         }
-        .Callout => {
+        .Callout => if !gallery {
             fill(mut v, x0, y0, s.width, o.h, ui.Color.over_srgb(p.bg, callout_color(o.kind, p), 0.12), 0.0)
             fill(mut v, x0, y0, 2.0, o.h, callout_color(o.kind, p), 0.0)
         }
@@ -105,7 +116,7 @@ fn State.paint_line<M>(s: edit.State, i: u64, x0: f32, y0: f32, p: look.Palette,
         }
         _ => {}
     }
-    if o.block is .Callout && o.segs.is_empty() && !o.kind.is_empty() {
+    if o.block is .Callout && !gallery && o.segs.is_empty() && !o.kind.is_empty() {
         // Obsidian allows options after a bar, like [!gallery|row].
         let kind = o.kind[..o.kind.find("|") ?? o.kind.len()]
         let name = "${std.text.upper(kind[..kind.floor_char_boundary(1)])}${kind[kind.floor_char_boundary(1)..]}"
@@ -159,13 +170,13 @@ fn Laid.row_end(o: edit.Laid, row: u32) -> f32 {
 pub fn State.caret_box(s: edit.State) -> Option<ui.Rect> {
     let y = -s.off
     let i = s.top
-    while i < s.doc.lines.len() && y < s.height {
+    while i < s.doc.lines.len() && y - s.doc.lines[i].laid.lift < s.height {
         let o: view edit.Laid = s.doc.lines[i].laid
         if o.key == 0 { return .None }
         if i == s.caret.line {
             let c = o.cell(s.caret.col)
             let h = std.f32.round(o.size * 1.3)
-            return .Some(rect(s.left + o.left + c.x, y + o.top + c.row.to_f32() * o.row_h + std.f32.round((o.row_h - h) / 2.0), 2.0, h))
+            return .Some(rect(s.left + o.left + c.x, y - o.lift + o.top + c.row.to_f32() * o.row_h + std.f32.round((o.row_h - h) / 2.0), 2.0, h))
         }
         y += o.h
         i += 1
@@ -181,7 +192,7 @@ pub fn draw<M: std.Clone + std.Storable>(s: edit.State, p: look.Palette, mut v: 
             write(mut v, s.title, s.left, y - TITLE_H, s.width, 48.0, p.text, s.text_pt * 2.0, look.SERIF)
         }
         let i = s.top
-        while i < s.doc.lines.len() && y < s.height {
+        while i < s.doc.lines.len() && y - s.doc.lines[i].laid.lift < s.height {
             s.paint_line(i, s.left, y, p, mut v)
             y += s.doc.lines[i].laid.h
             i += 1
@@ -198,7 +209,7 @@ pub fn draw<M: std.Clone + std.Storable>(s: edit.State, p: look.Palette, mut v: 
         // Images are nodes, and nodes come after every painted mark.
         y = -s.off
         i = s.top
-        while i < s.doc.lines.len() && y < s.height {
+        while i < s.doc.lines.len() && y - s.doc.lines[i].laid.lift < s.height {
             let o: view edit.Laid = s.doc.lines[i].laid
             if o.block is .Embed && o.cells.len() == 1 && o.targets.len() > 0 {
                 if s.image(o.targets[0]) is .Some(im) {
@@ -208,11 +219,10 @@ pub fn draw<M: std.Clone + std.Storable>(s: edit.State, p: look.Palette, mut v: 
                     }
                 }
             }
-            if o.thumb && s.image(o.targets[0]) is .Some(im) {
-                let k = std.num.min(THUMB_W / im.w, THUMB_H / im.h)
-                let at = s.left + o.left - 16.0 - THUMB_W
-                v.col_ix(i, ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: at, top: y + (o.h - im.h * k) / 2.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-                    v.image("image", ui.Size { w: im.w * k, h: im.h * k }, im.id)
+            if o.tile is .Some(r) && tile_of(s.doc.lines[i].text) is .Some(.Picture { target, .. }) && s.image(target) is .Some(im) {
+                v.col_ix(i, ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: s.left + o.left, top: y - o.lift, right: 0.0, bottom: 0.0 } }) { mut v =>
+                    let round = v.style(ui.Style { radius: 6.0, clip_children: true })
+                    v.col("frame", ui.Box { w: .Fixed(r.w), h: .Fixed(r.h), style: round }) { mut v => v.image("image", r, im.id) }
                 }
             }
             y += o.h

@@ -54,12 +54,13 @@ struct Laid {
     row_h: f32 = 0.0
     size: f32 = 0.0
     h: f32 = 0.0
-    /// A quoted picture with a caption beside it.
-    thumb: bool = false
+    /// A gallery picture or video, with the line's text as a caption under it. All tiles of a row
+    /// hang from the row's first line: that one has the height, the others have none and are drawn
+    /// `lift` higher than where they come in the text.
+    tile: Option<ui.Size> = .None
+    lift: f32 = 0.0
 }
 
-const THUMB_W: f32 = 132.0
-const THUMB_H: f32 = 88.0
 const LIST_STEP: f32 = 26.0
 const MONO_PT: f32 = 14.0
 
@@ -112,16 +113,9 @@ fn State.columns(s: edit.State, i: u64) -> Vec<f32> {
     edges
 }
 
-/// How wide a wanted image will be shown, in points.
-pub fn State.picture_room(s: edit.State, target: str) -> f32 {
-    for l in s.doc.lines {
-        if l.laid.targets.len() > 0 && l.laid.targets[0] == target && !l.laid.thumb { return s.width }
-    }
-    THUMB_W
-}
-
-/// Lay out one line unless that is already done.
+/// Lay out one line unless that is already done. A gallery is laid out as a whole.
 fn State.lay(mut s: edit.State, i: u64) needs { edit.Metrics } {
+    if s.gallery_at(i) is .Some(g) { s.lay_gallery(g.0, g.1); return }
     let active = s.focused && i >= std.num.min(s.anchor.line, s.caret.line) && i <= std.num.max(s.anchor.line, s.caret.line)
     let key = (s.width.to_u64() * 2 + (if active { 1 } else { 0 }) + 2).to_u32()
     // Every row of a table depends on the widths of all the others.
@@ -129,12 +123,18 @@ fn State.lay(mut s: edit.State, i: u64) needs { edit.Metrics } {
     for e in edges { key = key.wrapping_mul(31).wrapping_add(e.to_u32()) }
     if key == 0 { key = 1 }
     if s.doc.lines[i].laid.key == key { return }
+    s.lay_line(i, key, active, edges, .None)
+}
+
+/// Lay out one line, at the full width or as the caption of a tile.
+fn State.lay_line(mut s: edit.State, i: u64, key: u32, active: bool, edges: Vec<f32>, tile: Option<ui.Rect>) needs { edit.Metrics } {
     let _ = mark.line(s.doc.lines[i].text, s.doc.lines[i].state, mut s.doc.scratch)
     let o = std.mem.replace(mut s.doc.lines[i].laid, edit.Laid {})
     o.key = key
     o.cells.clear()
     o.segs.clear()
-    o.thumb = false
+    o.tile = .None
+    o.lift = 0.0
     o.block = s.doc.scratch.block
     o.depth = s.doc.scratch.depth
     o.marker = s.doc.scratch.marker_start
@@ -164,16 +164,19 @@ fn State.lay(mut s: edit.State, i: u64) needs { edit.Metrics } {
         .TableRule => { mono = true; o.size = MONO_PT; line_h = 1.75 }
         _ => {}
     }
-    if o.block is .Quote && !active && o.targets.len() > 0 && is_image(o.targets[0]) && s.doc.lines[i].text[o.from.to_u64()..].trim_view().starts_with("![[") {
-        o.thumb = true
-        left += THUMB_W + 16.0
-        if s.image(o.targets[0]) is .None { s.wanted.push(o.targets[0].clone()) }
+    if tile is .Some(r) {
+        o.tile = .Some(ui.Size { w: r.w, h: r.h })
+        o.size = CAPTION_PT
+        line_h = 1.4
+        left = r.x
+        right = s.width - r.x - r.w
+        o.top = r.h + CAPTION_GAP
     }
     let grid = o.block is .TableRow { .. } && edges.len() > 1
     let head = o.block is .TableRow { header: true }
     o.left = left
     o.row_h = std.f32.round(o.size * line_h)
-    let room = std.num.max(s.width - left - right, 60.0)
+    let room = std.num.max(s.width - left - right, 40.0)
 
     let x: f32 = 0.0
     let row: u32 = 0
@@ -199,11 +202,12 @@ fn State.lay(mut s: edit.State, i: u64) needs { edit.Metrics } {
     let base: f32 = 0.0
     let column: u64 = 0
     let tallest: u32 = 0
-    let fresh = false
+    // The first letter of a cell or caption sits on its edge, not the space before it.
+    let fresh = tile is .Some
     for sp in pieces {
         let a = std.num.max(sp.start, o.from)
         if a >= sp.end { continue }
-        if o.thumb && (sp.flags & mark.EMBED) != 0 { continue }
+        if tile is .Some && !show && (sp.flags & mark.EMBED) != 0 { continue }
         if grid {
             let c: u64 = 0
             while c + 1 < cuts.len() && c + 2 < edges.len() && cuts[c + 1] <= a.to_u64() { c += 1 }
@@ -232,7 +236,6 @@ fn State.lay(mut s: edit.State, i: u64) needs { edit.Metrics } {
         let part = s.doc.lines[i].text[a.to_u64()..sp.end.to_u64()].clone()
         edit.Metrics.offsets(part, size, face, s.ats, mut s.xs)
         if fresh {
-            // The first letter sits on the column's edge, not the space before it.
             let lead = part.len() - part.trim_start().len()
             if lead < part.len() { x -= s.xs[lead] }
             fresh = false
@@ -264,7 +267,6 @@ fn State.lay(mut s: edit.State, i: u64) needs { edit.Metrics } {
         x = x + s.xs[s.ats.len() - 1] - shift + pad
     }
     o.cells.push(edit.Cell { at: n.to_u32(), row, x, w: 0.0 })
-    if o.thumb { o.top = std.num.max((THUMB_H + 12.0 - o.row_h * (row + 1).to_f32()) / 2.0, 0.0); bottom = o.top }
     o.rows = std.num.max(row, tallest) + 1
     o.h = o.top + o.row_h * o.rows.to_f32() + bottom
     if !show {

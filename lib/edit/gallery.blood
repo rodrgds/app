@@ -1,0 +1,138 @@
+/// Galleries: a `[!gallery]` callout shown as rows of pictures that fill the column, the way the
+/// site shows them. `|large` makes a picture taller, `|full` gives it a row of its own, and a link
+/// is a video. Every caption stays an ordinary line of text that can be edited in place.
+namespace edit
+
+const TILE_H: f32 = 165.0
+const LARGE_H: f32 = 230.0
+/// A row may grow this much to reach the right edge.
+const STRETCH: f32 = 1.45
+const TILE_GAP: f32 = 10.0
+const CAPTION_PT: f32 = 13.5
+const CAPTION_GAP: f32 = 6.0
+/// The shape of a video, and of a picture that isn't read yet.
+const WIDE: f32 = 1.7778
+
+@derive(Eq)
+enum Tile { Video, Picture { target: str, high: f32, full: bool } }
+
+fn is_quote(t: str) -> bool { t.trim_view().starts_with(">") }
+
+/// The text of a quoted line, without its mark.
+fn quoted(t: str) -> str { if is_quote(t) { t.trim_view()[1..].trim() } else { "" } }
+
+fn tile_of(t: str) -> Option<edit.Tile> {
+    if !is_quote(t) { return .None }
+    let q = quoted(t)
+    if q.starts_with("[") && !q.starts_with("[!") && !q.starts_with("[[") && q.contains("](") { return .Some(.Video) }
+    if !q.starts_with("![[") { return .None }
+    let end = q.find("]]") ?? return .None
+    let inner = q[3..end]
+    let bar = inner.find("|") ?? inner.len()
+    if !is_image(inner[..bar]) { return .None }
+    let size = inner[bar..]
+    .Some(.Picture { target: inner[..bar].trim(), high: if size == "|large" { LARGE_H } else { TILE_H }, full: size == "|full" })
+}
+
+/// First and last line of the gallery a line belongs to.
+fn State.gallery_at(s: edit.State, i: u64) -> Option<(u64, u64)> {
+    if !is_quote(s.doc.lines[i].text) { return .None }
+    let first = i
+    while first > 0 && is_quote(s.doc.lines[first - 1].text) { first -= 1 }
+    if !mark.lower(quoted(s.doc.lines[first].text)).starts_with("[!gallery") { return .None }
+    let last = i
+    while last + 1 < s.doc.lines.len() && is_quote(s.doc.lines[last + 1].text) { last += 1 }
+    .Some((first, last))
+}
+
+fn State.tile_ratio(s: edit.State, tile: edit.Tile) -> f32 {
+    if tile is .Picture { target, .. } && s.image(target) is .Some(im) && im.h > 0.0 { std.num.clamp(im.w / im.h, 0.4, 4.0) } else { WIDE }
+}
+
+fn State.lay_gallery(mut s: edit.State, first: u64, last: u64) needs { edit.Metrics } {
+    let (a, b) = s.selection()
+    let key = s.width.to_u32().wrapping_mul(31).wrapping_add((last - first).to_u32())
+    if s.focused && a.line <= last && b.line >= first {
+        key = key.wrapping_mul(31).wrapping_add((a.line + 1).to_u32()).wrapping_mul(31).wrapping_add((b.line + 1).to_u32())
+    }
+    key |= 0x8000_0000
+    let stale = false
+    for i in first..=last { if s.doc.lines[i].laid.key != key { stale = true } }
+    if !stale { return }
+    let i = first
+    // The run of tiles being split into rows: where it ends, and how much width each row takes.
+    let run = first
+    let sum: f32 = 0.0
+    let high: f32 = 0.0
+    let share: f32 = 0.0
+    while i <= last {
+        let .Some(tile) = tile_of(s.doc.lines[i].text) else {
+            s.lay_line(i, key, s.focused && i >= a.line && i <= b.line, [], .None)
+            // The marker alone says nothing worth a line. A title is a quiet label.
+            if s.doc.lines[i].laid.cells.len() == 1 { s.doc.lines[i].laid.h = 8.0 } else { s.doc.lines[i].laid.left = 0.0; s.doc.lines[i].laid.h += 6.0 }
+            i += 1
+            continue
+        }
+        // Split the tiles up to the next break into even rows, then size each row to the width.
+        if i >= run {
+            sum = 0.0
+            high = 0.0
+            run = i
+            while run <= last && tile_of(s.doc.lines[run].text) is .Some(next) {
+                if next is .Picture { full: true, .. } && run > i { break }
+                high = std.num.max(high, if next is .Picture { high: h, .. } { h } else { TILE_H })
+                sum += s.tile_ratio(next)
+                run += 1
+                if next is .Picture { full: true, .. } { break }
+            }
+            let rows = std.f32.round((sum * high + TILE_GAP * (run - i).to_f32()) / s.width)
+            share = sum / std.num.max(rows, 1.0) + 0.01
+        }
+        let alone = tile is .Picture { full: true, .. }
+        let ratios: Vec<f32> = [s.tile_ratio(tile)]
+        let row = ratios[0]
+        while i + ratios.len() < run {
+            let .Some(next) = tile_of(s.doc.lines[i + ratios.len()].text) else { break }
+            let r = s.tile_ratio(next)
+            if row + r / 2.0 > share { break }
+            ratios.push(r)
+            row += r
+        }
+        let fill = (s.width - TILE_GAP * (ratios.len() - 1).to_f32()) / row
+        let filled = alone || fill <= high * STRETCH
+        let h = std.f32.floor(if filled { fill } else { high * STRETCH })
+        let x: f32 = 0.0
+        let tall: f32 = 0.0
+        for k in 0..ratios.len() {
+            let n = i + k
+            let w = if filled && k + 1 == ratios.len() { s.width - x } else { std.f32.floor(h * ratios[k]) }
+            s.lay_line(n, key, s.focused && n >= a.line && n <= b.line, [], .Some(rect(x, 0.0, w, h)))
+            tall = std.num.max(tall, if s.doc.lines[n].laid.cells.len() == 1 { h } else { s.doc.lines[n].laid.h })
+            x += w + TILE_GAP
+            if tile_of(s.doc.lines[n].text) is .Some(.Picture { target, .. }) && s.image(target) is .None { s.wanted.push(target.clone()) }
+        }
+        tall += 14.0
+        for k in 0..ratios.len() {
+            s.doc.lines[i + k].laid.h = if k == 0 { tall } else { 0.0 }
+            s.doc.lines[i + k].laid.lift = if k == 0 { 0.0 } else { tall }
+        }
+        i += ratios.len()
+    }
+}
+
+/// The tile under `x` in the row that starts at `line`.
+fn State.tile_at(s: edit.State, line: u64, x: f32) -> u64 {
+    let i = line
+    while i + 1 < s.doc.lines.len() && s.doc.lines[i + 1].laid.lift > 0.0 && x >= s.doc.lines[i + 1].laid.left - TILE_GAP / 2.0 { i += 1 }
+    i
+}
+
+/// The most room a wanted image can take, in points.
+pub fn State.picture_room(s: edit.State, target: str) -> ui.Size {
+    for l in s.doc.lines {
+        if l.laid.tile is .Some && tile_of(l.text) is .Some(.Picture { target: t, high, full: false }) && t == target {
+            return ui.Size { w: s.width, h: high * STRETCH }
+        }
+    }
+    ui.Size { w: s.width, h: 100000.0 }
+}

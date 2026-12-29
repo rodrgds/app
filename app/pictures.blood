@@ -13,11 +13,12 @@ pub fn State.next_picture(mut s: State) -> bool needs { std.sys.Fs, ui.WindowHos
     if !(ext == "png" || ext == "jpg" || ext == "jpeg" || ext == "webp") { return true }
     let bytes = std.sys.Fs.read("${s.root}/$path") catch { _ => return true }
     // Two pixels per point is all the screen can show.
-    let need = s.notes[i].e.picture_room(target) * 2.0
+    let room = s.notes[i].e.picture_room(target)
+    let need = ui.Size { w: room.w * 2.0, h: room.h * 2.0 }
     let picture = decode(bytes.view_of(), need) catch { _ => return true }
     let w = picture.w.to_f32()
     let h = picture.h.to_f32()
-    let k = std.num.min(1.0, need / w)
+    let k = std.num.min(1.0, std.num.min(need.w / w, need.h / h))
     if k < 1.0 {
         picture = image.resize(picture, (w * k).to_u32(), std.num.max(1, (h * k).to_u32())) catch { _ => return true }
     }
@@ -32,12 +33,12 @@ pub fn State.next_picture(mut s: State) -> bool needs { std.sys.Fs, ui.WindowHos
 }
 
 /// Phone photos are many times larger than they are shown, and JPEG can skip that detail up front.
-fn decode(bytes: [u8], need: f32) -> image.Image fails { image.Error } {
+fn decode(bytes: [u8], need: ui.Size) -> image.Image fails { image.Error } {
     let caps = image.Caps.default()
     let .Some(head) = image.probe(bytes, caps) else { fail image.Error.Unsupported }
     if !(head.format is .Jpeg) { return image.decode(bytes, caps)? }
     let scale: u32 = 1
-    while scale < 8 && head.w.to_f32() * scale.to_f32() / 8.0 < need { scale *= 2 }
+    while scale < 8 && head.w.to_f32() * scale.to_f32() / 8.0 < need.w && head.h.to_f32() * scale.to_f32() / 8.0 < need.h { scale *= 2 }
     image.jpeg_decode_with(bytes, caps, image.JpegOptions { scale })?
 }
 

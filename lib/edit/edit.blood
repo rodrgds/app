@@ -128,7 +128,8 @@ fn State.line_y(mut s: edit.State, line: u64) -> f32 needs { edit.Metrics } {
     } else {
         for i in line..s.top { s.lay(i); y -= s.doc.lines[i].laid.h }
     }
-    y
+    s.lay(line)
+    y - s.doc.lines[line].laid.lift
 }
 
 /// Scroll just enough to show the caret, or centre it after a jump.
@@ -182,6 +183,10 @@ fn State.hit(mut s: edit.State, x: f32, y: f32) -> edit.Pos needs { edit.Metrics
         i += 1
     }
     s.lay(i)
+    // Past the last row there may only be the tiles that hang from it.
+    top -= s.doc.lines[i].laid.lift
+    while s.doc.lines[i].laid.lift > 0.0 { i -= 1 }
+    i = s.tile_at(i, x)
     let last = (s.doc.lines[i].laid.rows - 1).to_f32()
     let r = std.f32.floor((y - top - s.doc.lines[i].laid.top) / s.doc.lines[i].laid.row_h)
     let row = std.num.max(std.num.min(r, last), 0.0).to_u32()
@@ -420,6 +425,9 @@ pub fn on(mut s: edit.State, move msg: edit.Msg, mut out: Vec<edit.Action>) need
                 s.settle(s.width, s.height)
                 return
             }
+            if s.doc.lines[p.line].laid.tile is .Some && tile_of(s.doc.lines[p.line].text) is .Some(.Video) && !shift && y < s.line_y(p.line) + s.doc.lines[p.line].laid.top {
+                for t in s.doc.lines[p.line].laid.targets { follow(mark.URL, t.clone(), false, mut out); return }
+            }
             // A plain click follows a link unless the caret is already on its line.
             if clicks == 1 && !shift && s.link_at(p) is .Some(hit) && (cmd || p.line != s.caret.line || (hit.0 & mark.URL) == 0) {
                 let (flags, target) = move hit
@@ -543,7 +551,7 @@ fn State.press(mut s: edit.State, key: ui.KeyIn, m: ui.Mods, mut out: Vec<edit.A
 /// Shortcuts the editor claims while focused. Everything else goes to the app.
 pub fn claims(key: ui.KeyIn, m: ui.Mods) -> bool {
     match key {
-        .Char { ch } => if m.cmd { !m.opt && !m.ctrl && (ch == 'z' || (!m.shift && (ch == 'a' || ch == 'c' || ch == 'x' || ch == 'v' || ch == 'b' || ch == 'i' || ch == 'e'))) } else { m.ctrl && (ch == 'a' || ch == 'e') }
+        .Char { ch } => if m.cmd { !m.opt && !m.ctrl && (ch == 'z' || (!m.shift && (ch == 'a' || ch == 'c' || ch == 'x' || ch == 'v' || ch == 'b' || ch == 'i' || ch == 'e'))) } else { m.ctrl && !m.shift && (ch == 'a' || ch == 'e') }
         .Escape | .F { .. } | .Hotkey { .. } | .Insert => false
         .Tab => !m.ctrl && !m.cmd
         .Left | .Right => !(m.cmd && m.opt)

@@ -188,3 +188,31 @@ test "table cells line up under each other and keep their bytes" {
         assert s.doc.lines[2].laid.byte_at(0, body.x + 1.0) == 24
     }
 }
+
+test "a gallery fills the column, and its captions are edited in place" {
+    provide { edit.Metrics.Fixed } {
+        let s = edit.State.open("> [!gallery]\n> ![[a.jpg]] one\n> ![[b.jpg]] two\n> ![[c.jpg]] three\n> [Talk](https://example.com)\nafter", "")
+        for t in ["a.jpg", "b.jpg", "c.jpg"] { s.images.push(edit.Image { target: t.clone(), id: ui.ImageId { raw: 1 }, w: 400.0, h: 300.0 }) }
+        s.focused = true
+        s.caret = edit.Pos { line: 5, col: 0 }
+        s.anchor = s.caret
+        s.settle(600.0, 800.0)
+        // Two 4:3 pictures and a gap of 10 share the 600 points. The third shares with the video.
+        let .Some(r) = s.doc.lines[2].laid.tile else { assert false; return }
+        assert r == ui.Size { w: 296.0, h: 221.0 }
+        assert s.doc.lines[2].laid.left == 304.0
+        assert s.doc.lines[3].laid.left == 0.0
+        let row = s.line_y(1)
+        assert s.line_y(2) == row
+        // Click after "two" and type.
+        let out: Vec<edit.Action> = []
+        edit.on(mut s, .Down { x: 590.0, y: row + 235.0, clicks: 1, shift: false, cmd: false }, mut out)
+        assert s.caret.line == 2
+        typed(mut s, "!")
+        assert s.doc.lines[2].text == "> ![[b.jpg]] two!"
+        // The play button opens the video.
+        out.clear()
+        edit.on(mut s, .Down { x: 500.0, y: s.line_y(4) + 60.0, clicks: 1, shift: false, cmd: false }, mut out)
+        assert out.len() == 1 && out[0] is .OpenUrl(url) && url == "https://example.com"
+    }
+}
