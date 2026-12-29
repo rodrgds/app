@@ -3,7 +3,7 @@ namespace board
 /// Whether one of this page's windows is open over it.
 pub fn covered(s: State) -> bool {
     if s.quick is .Some(q) && q.modal { return true }
-    s.detail is .Some || s.picker is .Some || s.more != ""
+    s.detail is .Some || s.picker is .Some || s.more != "" || s.menu != .None
 }
 
 pub fn at_top(s: State) -> bool { s.offset <= 0.0 }

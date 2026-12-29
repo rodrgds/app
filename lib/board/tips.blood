@@ -5,6 +5,7 @@ namespace board
 priv struct Tips {
     names: Vec<str> = []
     project: bool = false
+    repeat: bool = false
     start: u64 = 0
     end: u64 = 0
     pick: u64 = 0
@@ -141,7 +142,7 @@ priv fn tips_popup(mut v: ui.View<Msg>, s: State, t: Tips, at: ui.Rect, area: ui
             for i in from..std.num.min(from + page, t.names.len()) {
                 let on = i == t.pick
                 v.row_ix(i, look.suggestion_box(mut v, p, on)) { mut v =>
-                    if t.project { project_mark(mut v, s, t.names[i], p) } else { look.icon(mut v, "mark", "tag", 13.0, p.purple) }
+                    if t.project { project_mark(mut v, s, t.names[i], p) } else if t.repeat { look.icon(mut v, "mark", "repeat", 13.0, p.cyan) } else { look.icon(mut v, "mark", "tag", 13.0, p.purple) }
                     v.text_box("text", t.names[i], .Fill, .Fixed(look.suggestion_height(p)), v.style(font(p.text, look.UI_PT)))
                 }
                 look.suggestion_hit(mut v, t.names[i], on, .Tip(.Take(i)), .Tip(.Point(i)))

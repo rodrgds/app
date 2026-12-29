@@ -230,8 +230,15 @@ priv fn visible(s: State, offset: f32, room: f32) -> ui.ListAt {
     ui.ListAt { first: lo, anchor: lo, end, top: s.rows[lo].top - offset, count: s.rows.len(), sticky: .None }
 }
 
+priv fn tab_pad(p: look.Palette, tight: bool) -> f32 { if p.sheet.on { 11.0 } else if tight { 6.0 } else { 9.0 } }
+
+/// How wide a list's button is with its name in it.
+priv fn tab_w(mut v: ui.View<Msg>, page: Page, p: look.Palette) -> f32 {
+    v.measure_text(page_name(page), ui.Font.sized(13.0, ui.FACE_MEDIUM)) + tab_pad(p, false) * 2.0 + 1.0
+}
+
 /// One of the lists in the switch. Where there is no room, only the open one shows its name.
-priv fn tab(mut v: ui.View<Msg>, s: State, page: Page, narrow: bool, p: look.Palette) {
+priv fn tab(mut v: ui.View<Msg>, s: State, page: Page, narrow: bool, tight: bool, p: look.Palette) {
     let name = page_name(page)
     let current = page == s.page || (page is .Projects && s.page is .Project)
     let named = !narrow || page == s.page
@@ -240,7 +247,7 @@ priv fn tab(mut v: ui.View<Msg>, s: State, page: Page, narrow: bool, p: look.Pal
         pressed_bg: .Some(p.active), radius: look.RADIUS
     }))
     let ink = if current { p.text } else { p.side_muted }
-    let pad = ui.Insets.xy(if p.sheet.on { 11.0 } else if narrow { 7.0 } else { 9.0 }, 0.0)
+    let pad = ui.Insets.xy(if narrow && !p.sheet.on { 7.0 } else { tab_pad(p, tight) }, 0.0)
     v.row(name, ui.Box { w: .Hug, h: .Fixed(if p.sheet.on { look.TOUCH } else { 30.0 }), align: .Center, gap: 6.0, pad, style: st }) { mut v =>
         if narrow {
             let icon = match page { .Upcoming => "calendar-days", .Inbox => "inbox", .Completed => "circle-check", _ => "folder" }
@@ -255,20 +262,43 @@ priv fn tab(mut v: ui.View<Msg>, s: State, page: Page, narrow: bool, p: look.Pal
 
 priv fn header(root: ui.Id, mut v: ui.View<Msg>, s: State, page_width: f32, p: look.Palette) {
     let width = look.page_room(page_width)
-    let narrow = width < 620.0
-    let title = if s.page is .Project(name) {
-        fit(mut v, name, ui.Font.sized(look.TITLE_PT, look.SERIF), width - (if narrow { 190.0 } else { 500.0 }))
-    } else { "Tasks" }
+    let serif = ui.Font.sized(look.TITLE_PT, look.SERIF)
+    let named = s.page is .Project
+    let whole = if s.page is .Project(name) { name.clone() } else { "Tasks" }
+    // A phone only has room for it beside the list it is about.
+    let more = s.finished > 0 && (!p.sheet.on || s.page is .Completed)
+    let menu: f32 = if !more { 0.0 } else if p.sheet.on { look.TOUCH } else { 32.0 }
+    let tabs: f32 = 20.0 + 6.0
+    for page in LISTS { tabs += tab_w(mut v, page, p) }
+    // A long project's name gives way before the names of the lists do.
+    let least = std.num.min(v.measure_text(whole, serif) + 2.0, if named { 120.0 } else { 400.0 })
+    let rest = menu + (if p.sheet.on { 0.0 } else { 34.0 })
+    // Names sit closer together before they become icons.
+    let tight = least + tabs + rest > width
+    if tight {
+        tabs -= 10.0 + (if p.sheet.on { 0.0 } else { 24.0 })
+        // One button is all that fits: the menu in the list it is about, adding a task elsewhere.
+        if !p.sheet.on { more = s.finished > 0 && s.page is .Completed; menu = 0.0; rest = 34.0 }
+    }
+    let narrow = least + tabs + rest > width
+    let add_w = v.measure_text("Add task", ui.Font.sized(13.0, ui.FACE_MEDIUM)) + 41.0
+    let small = narrow || least + tabs + menu + 8.0 + add_w > width
+    let title = if named { fit(mut v, whole, serif, std.num.max(60.0, width - menu - (if narrow { 190.0 } else { tabs + 10.0 + (if small { 30.0 } else { add_w }) }))) } else { whole }
     look.page_head(mut v, p, title, page_width, 0.0) { mut v =>
-        v.spacer("near", .Fixed(if narrow { 10.0 } else { 20.0 }), .Fixed(1.0))
+        v.spacer("near", .Fixed(if narrow || tight { 10.0 } else { 20.0 }), .Fixed(1.0))
         v.row("nav", ui.Box { w: .Hug, h: .Fixed(if p.sheet.on { look.TOUCH } else { 30.0 }), gap: 2.0 }) { mut v =>
-            for page in LISTS { tab(mut v, s, page, narrow, p) }
+            for page in LISTS { tab(mut v, s, page, narrow, tight, p) }
         }
         v.spacer("gap", .Fill, .Fill)
         // The round button on the phone already adds tasks.
-        if p.sheet.on {}
-        else if narrow { look.icon_button(mut v, "add", p, "plus", "Add task", .Add(root, false, "")) }
+        if p.sheet.on || tight && more {}
+        else if small { look.icon_button(mut v, "add", p, "plus", "Add task", .Add(root, false, "")) }
         else { look.page_button(mut v, "add", p, "plus", "Add task", .Add(root, false, "")) }
+        if more {
+            if !p.sheet.on { v.spacer("beside", .Fixed(4.0), .Fixed(1.0)) }
+            look.icon_button(mut v, "menu", p, "ellipsis", "More", .Menu(.Open, look.Spot {}))
+            v.on_input_masked(ui.InputMask.of(.Down)) { move ev => if ev.kind is .Down { button: .Left, .. } { .Send(.Menu(.Open, look.spot(ev))) } else { .Pass } }
+        }
     }
 }
 
@@ -282,7 +312,7 @@ priv fn toast(mut v: ui.View<Msg>, s: State, p: look.Palette) {
             shadow_blur: 16.0, shadow_dy: 4.0, shadow_alpha: if p.dark { 0.36 } else { 0.12 }
         })
         v.row("toast", ui.Box { w: .Hug, h: .Fixed(40.0), align: .Center, gap: 10.0, pad: ui.Insets { left: 14.0, right: 5.0 }, style: st }) { mut v =>
-            v.text("what", if last.deletion { "Task deleted" } else { "Task completed" }, v.style(font(p.text, 13.5)))
+            v.text("what", if last.batch.len() > 1 { "${last.batch.len()} tasks deleted" } else if last.deletion { "Task deleted" } else { "Task completed" }, v.style(font(p.text, 13.5)))
             look.text_button(mut v, "undo", look.on_raised(p), "Undo", .Plain, .Undo)
         }
     }
@@ -300,7 +330,7 @@ pub fn draw<M: std.Clone + std.Storable>(s: State, store: tasks.Store, today: st
         let bg = v.style(ui.Style { bg: .Some(p.bg), clip_children: true })
         v.stack("page", ui.Box { h: .Fill, style: bg }) { mut v =>
             let root = v.scope_id()
-            if s.quick.is_none() && s.detail.is_none() && s.picker.is_none() && s.more == "" { shortcuts(mut v, s, root, room) }
+            if s.quick.is_none() && s.detail.is_none() && s.picker.is_none() && s.more == "" && s.menu == .None { shortcuts(mut v, s, root, room) }
             v.col("frame", ui.Box { h: .Fill }) { mut v =>
                 header(root, mut v, s, page_width, p)
                 v.row("columns", ui.Box { h: .Fill, pad: ui.Insets { left: look.page_left(page_width) - BLEED } }) { mut v =>
@@ -325,6 +355,7 @@ pub fn draw<M: std.Clone + std.Storable>(s: State, store: tasks.Store, today: st
             if !s.pending.is_empty() { toast(mut v, s, p) }
             let up = look.on_raised(p)
             if s.more != "" { more_actions(mut v, s, up) }
+            if s.menu != .None { page_menu(mut v, s, up) }
             if s.picker is .Some(pick) {
                 date_picker(mut v, pick, today, s.inset_y, up)
             } else if s.detail is .Some(d) {

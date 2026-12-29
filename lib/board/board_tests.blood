@@ -176,7 +176,8 @@ test "details edit due and deadline independently without rewriting untouched me
     click(mut h, list_id().index(4).child("body"))
     assert h.w.focused() == form_id().child("title")
     click(mut h, form_id().child("facts").child("priority").child("P2"))
-    click(mut h, form_id().child("facts").child("repeat").child("weekly"))
+    click(mut h, form_id().child("facts").child("repeat").child("rule"))
+    event(mut h, .Commit { text: "weekly" })
     click(mut h, form_id().child("facts").child("due").child("value"))
     assert h.w.focused() == calendar_id().child("input")
     event(mut h, .Commit { text: "tomorrow" })
@@ -418,5 +419,109 @@ test "Suggestions open right by the field that is typed in, in the page, in wind
             assert beside(h, form_id().child("over").child("tips"), field)
             h.w.close()
         }
+    }
+}
+
+test "A repeat reads back as it was written, and what the text doesn't change stays" {
+    for text in ["every day", "every 3 days", "every weekday", "every 2 weeks on mon, thu", "every! 10 days", "every month on the 15th",
+        "every 3 months on the 31st", "every year on 29 feb", "every 2 years on 1 may", "every month", "every week on sun until 31 dec 2027", "every day for 5 times"] {
+        let .Some(.Some(r)) = heard(text, TODAY) else { assert text == "understood"; return }
+        assert spoken(r) == text
+    }
+    for text in ["soon", "every", "every day tomorrow", "every 2 weeks on", "every day on mon", "every 2 weeks on mon #Home", "every day until later", "every day for x times"] { assert heard(text, TODAY).is_none() }
+    let was = tasks.Repeat { frequency: "weekly", interval: 2, weekdays: [5, 1, 3], ends: "onDate", ends_date: "2027-03-01" }
+    assert reheard(spoken(was), .Some(was.clone()), TODAY) == .Some(.Some(was.clone()))
+    let edited = was.clone()
+    edited.interval = 3
+    assert reheard("every 3 weeks on fri, mon, wed until 1 mar 2027", .Some(was.clone()), TODAY) == .Some(.Some(edited))
+    assert reheard("", .Some(was), TODAY) == .Some(.None)
+}
+
+test "A repeat's interval, days and end survive other edits, and Enter saves from every field" {
+    let was = tasks.Repeat { frequency: "weekly", interval: 2, weekdays: [5, 1], ends: "onDate", ends_date: "2027-03-01" }
+    for field in ["title", "description", "name", "names", "rule", "child"] {
+        let store = example()
+        store.tasks[0].repeat = .Some(was.clone())
+        let h = harness(move store)
+        click(mut h, list_id().index(4).child("body"))
+        click(mut h, form_id().child("facts").child("priority").child("P2"))
+        let id = match field {
+            "name" => form_id().child("facts").child("project").child("name")
+            "names" => form_id().child("facts").child("labels").child("names")
+            "rule" => form_id().child("facts").child("repeat").child("rule")
+            "child" => form_id().child("new").child("child")
+            _ => form_id().child(field)
+        }
+        click(mut h, id)
+        event(mut h, .Key { key: .Enter })
+        let .Change(.Edit(_, patch)) = h.m.out[h.m.out.len() - 1] else { assert field == "saved"; return }
+        assert patch.priority == .Some("P2") && patch.repeat.is_none() && h.m.state.detail.is_none()
+        h.w.close()
+    }
+    let h = harness(example())
+    click(mut h, list_id().index(4).child("body"))
+    click(mut h, form_id().child("facts").child("repeat").child("rule"))
+    event(mut h, .Commit { text: "every we" })
+    // Escape closes the suggestions, a bad rule isn't saved, then Escape closes the window.
+    event(mut h, .Key { key: .Escape })
+    assert h.m.state.detail is .Some(d) && d.tips.names.is_empty()
+    event(mut h, .Key { key: .Enter })
+    assert h.m.state.detail is .Some(d) && d.error != ""
+    event(mut h, .Commit { text: "ek" })
+    event(mut h, .Key { key: .Escape })
+    event(mut h, .Key { key: .Escape })
+    assert h.m.state.detail.is_none()
+    h.w.close()
+}
+
+test "The usual repeats open on the one there is, on a phone too, and Enter keeps it" {
+    for touch in [false, true] {
+        let store = example()
+        store.tasks[0].repeat = .Some(tasks.Repeat { frequency: "daily", interval: 3 })
+        let h = harness(move store)
+        h.m.touch = touch
+        click(mut h, list_id().index(4).child("body"))
+        click(mut h, form_id().child("facts").child("repeat").child("pick"))
+        assert h.w.focused() == form_id().child("facts").child("repeat").child("rule")
+        event(mut h, .Key { key: .Enter })
+        assert h.m.state.detail is .Some(d) && d.repeat.value == "every 3 days" && d.tips.names.is_empty()
+        h.w.close()
+    }
+}
+
+test "Deleting the completed tasks asks once and is undone as one" {
+    let store = example()
+    for t in mut store.tasks { if t.id != "a" { t.completed = true; t.completed_date = TODAY } }
+    let h = harness(move store)
+    let n = h.m.state.finished
+    assert n > 1
+    let menu = page_id().child("menu").child("frame").child("card").child("commands").child("clear")
+    let yes = card_id(page_id(), "clear").child("ask").child("answer").child("yes")
+    for undone in [true, false] {
+        click(mut h, page_id().child("frame").child("head").child("bar").child("menu"))
+        click(mut h, menu)
+        assert h.m.state.pending.is_empty()
+        click(mut h, yes)
+        assert h.m.state.pending.len() == 1 && h.m.state.finished == 0
+        if undone { click(mut h, undo_id()); assert h.m.state.pending.is_empty() && h.m.state.finished == n }
+    }
+    h.m.out.clear()
+    flush(mut h.m.state, h.m.store, TODAY, mut h.m.out)
+    assert h.m.out.len() == n && h.m.out.all { a => a is .Change(.Delete(id, false)) && id != "a" }
+    h.w.close()
+}
+
+test "The lists keep their names at 760 points and only become icons where they don't fit" {
+    for (wide, named) in [(760.0f32, true), (560.0, true), (360.0, false)] {
+        let h = harness(example())
+        h.w.close()
+        h.w = ui.Scene.open<Msg>(512, wide, 750.0)
+        h.w.prefer(.Instant)
+        let _ = h.w.step_with(h.m, mut h.sh, ui.OutlineText {}, paint)
+        assert h.w.rect_of(nav_id().child("Inbox").child("label")).is_some() == named
+        let .Some(tab) = h.w.rect_of(nav_id().child("Completed")) else { assert false; return }
+        let .Some(add) = h.w.rect_of(page_id().child("frame").child("head").child("bar").child("add")) else { assert false; return }
+        assert tab.x + tab.w <= add.x && add.x + add.w <= wide - 16.0
+        h.w.close()
     }
 }

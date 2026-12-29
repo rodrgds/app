@@ -1,0 +1,136 @@
+/// A repeat as text, "every 2 weeks on mon, thu until 31 dec 2027", and back. `lib/tasks` reads the
+/// short forms, this file puts longer ones together from them.
+namespace board
+
+priv const COMMON: [str; 5] = ["every day", "every weekday", "every week", "every month", "every year"]
+priv const DAYS: [str; 7] = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"]
+
+priv fn nth(n: u64) -> str {
+    let end = if n % 100 > 10 && n % 100 < 14 { "th" } else { match n % 10 { 1 => "st", 2 => "nd", 3 => "rd", _ => "th" } }
+    "$n$end"
+}
+
+priv fn spoken(r: tasks.Repeat) -> str {
+    let unit = match r.frequency { "daily" => "day", "weekdays" => "weekday", "weekly" => "week", "monthly" => "month", "yearly" => "year", _ => r.frequency.clone() }
+    let text = if r.mode == "completedDate" { "every! " } else { "every " }
+    text = if r.interval > 1 { "$text${r.interval} ${unit}s" } else { "$text$unit" }
+    match r.frequency {
+        "weekly" => if !r.weekdays.is_empty() {
+            let names = r.weekdays.filter { d => d < 7 }.map { d => DAYS[d].clone() }
+            text = "$text on ${std.text.join(names, ", ")}"
+        }
+        "monthly" => if r.day_of_month > 0 { text = "$text on the ${nth(r.day_of_month)}" }
+        "yearly" => if r.day_of_month > 0 && r.month > 0 && r.month < 13 { text = "$text on ${r.day_of_month} ${std.time.month_short(std.time.Month(r.month.to_u8())).lower()}" }
+        _ => {}
+    }
+    if r.ends == "onDate" && (try std.time.parse_date(r.ends_date)).ok() is .Some(d) {
+        text = "$text until ${d.day.to_u64()} ${std.time.month_short(d.month).lower()} ${d.year}"
+    } else if r.ends == "afterOccurrences" { text = "$text for ${r.ends_count} times" }
+    text
+}
+
+/// What `lib/tasks` makes of the text, when it understands all of it.
+priv fn short(text: str, today: str) -> Option<tasks.Repeat> {
+    let line = "x $text"
+    let read = tasks.quick_add(line, today, [])
+    if read.ranges.len() != 1 || read.ranges[0].kind != "repeat" || read.ranges[0].start != 2 || read.ranges[0].end != line.len() { return .None }
+    read.task.repeat.clone()
+}
+
+/// Like `short`, but a day the text doesn't name isn't filled in with today's.
+priv fn exact(text: str) -> Option<tasks.Repeat> {
+    let .Some(r) = short(text, "2028-01-10") else { return .None }
+    let .Some(other) = short(text, "2028-02-11") else { return .None }
+    if other.day_of_month != r.day_of_month { r.day_of_month = 0; r.month = 0 }
+    .Some(move r)
+}
+
+/// How often, without an end. "every 2 weeks on mon, thu" is two short forms in one.
+priv fn often(text: str) -> Option<tasks.Repeat> {
+    if exact(text) is .Some(r) { return .Some(r.clone()) }
+    let at = text.find(" on ") ?? return .None
+    let .Some(r) = exact(text[..at].clone()) else { return .None }
+    let rest = text[at + 4..].trim()
+    if r.frequency == "yearly" {
+        // Nothing has passed yet on the first day of a leap year.
+        let d = std.time.parse_date(tasks.natural_date(rest, "2028-01-01")) ?? return .None
+        r.month = d.month.to_u64()
+        r.day_of_month = d.day.to_u64()
+        return .Some(move r)
+    }
+    let .Some(days) = exact("every ${rest.strip_prefix("the ") ?? rest.clone()}") else { return .None }
+    if days.frequency != r.frequency || days.interval != 1 { return .None }
+    if r.frequency == "weekly" && !days.weekdays.is_empty() { r.weekdays = days.weekdays.clone() }
+    else if r.frequency == "monthly" && days.day_of_month > 0 { r.day_of_month = days.day_of_month }
+    else { return .None }
+    .Some(move r)
+}
+
+/// Read a repeat. The outer option is empty when the text makes no sense, the inner one when it says never.
+priv fn heard(raw: str, today: str) -> Option<Option<tasks.Repeat>> {
+    let text = raw.trim().lower()
+    match text {
+        "" | "never" | "no" => return .Some(.None)
+        "daily" => text = "every day"
+        "weekdays" => text = "every weekday"
+        "weekly" => text = "every week"
+        "monthly" => text = "every month"
+        "yearly" => text = "every year"
+        _ => {}
+    }
+    let (ends, date, count): (str, str, u64) = ("never", "", 0)
+    for word in [" until ", " até ", " ate "] {
+        let at = text.rfind(word) ?? continue
+        date = tasks.natural_date(text[at + word.len()..].clone(), today)
+        if date == "" { return .None }
+        ends = "onDate"
+        text = text[..at].clone()
+        break
+    }
+    for word in [" times", " vezes"] {
+        if ends != "never" || !text.ends_with(word) { continue }
+        text = text[..text.len() - word.len()].clone()
+        let at = text.rfind(" ") ?? return .None
+        count = std.num.parse_u64(text[at + 1..]) ?? return .None
+        if count == 0 { return .None }
+        ends = "afterOccurrences"
+        text = text[..at].clone()
+        text = text.strip_suffix(" for") ?? text.clone()
+    }
+    let done = text.starts_with("every! ")
+    if done { text = "every ${text[7..]}" }
+    let .Some(r) = often(text) else { return .None }
+    if done { r.mode = "completedDate" }
+    r.ends = ends
+    r.ends_date = date
+    r.ends_count = count
+    .Some(.Some(move r))
+}
+
+/// The repeat typed over the one there was. What the text still says the same keeps what it was,
+/// also what text can't say.
+priv fn reheard(raw: str, was: Option<tasks.Repeat>, today: str) -> Option<Option<tasks.Repeat>> {
+    let .Some(old) = was else { return heard(raw, today) }
+    if raw.trim() == spoken(old) { return .Some(was.clone()) }
+    let .Some(next) = heard(raw, today) else { return .None }
+    let .Some(r) = next else { return .Some(.None) }
+    let .Some(.Some(same)) = heard(spoken(old), today) else { return .Some(.Some(r.clone())) }
+    let r = r.clone()
+    if r.frequency == same.frequency {
+        if r.weekdays == same.weekdays { r.weekdays = old.weekdays.clone() }
+        if r.day_of_month == same.day_of_month && r.month == same.month { r.day_of_month = old.day_of_month; r.month = old.month }
+    }
+    if r.ends == same.ends && r.ends_date == same.ends_date && r.ends_count == same.ends_count {
+        r.ends_date = old.ends_date.clone()
+        r.ends_count = old.ends_count
+    }
+    .Some(.Some(move r))
+}
+
+/// The usual ones that fit what is typed. All of them, and never, for an empty field.
+priv fn usual(typed: str) -> Tips {
+    let q = typed.trim().lower()
+    let names: Vec<str> = []
+    for name in COMMON { if name == q { return Tips {} }; if name.contains(q) { names.push(name.clone()) } }
+    Tips { names, repeat: true, end: typed.len() }
+}

@@ -23,12 +23,22 @@ pub struct State {
     priv offset: f32 = 0.0
     priv serial: u64 = 0
     priv pending: Vec<Pending> = []
+    priv menu: Menu = .None
+    /// How many tasks the Completed list has.
+    priv finished: u64 = 0
 }
+
+/// The menu of the whole page. Deleting many tasks asks first.
+@derive(Copy, Eq)
+pub enum Menu { None, Open, Sure }
 
 pub enum Msg {
     Show(Page)
     Key(ui.Id, ui.KeyIn, f32)
     More(str, look.Spot)
+    Menu(Menu, look.Spot)
+    /// Delete everything in the Completed list.
+    Clear
     Command(Command)
     Drag(u64, ui.DragEvent)
     Add(ui.Id, bool, str)
@@ -66,11 +76,13 @@ priv struct Pending {
     token: u64
     deferred: bool
     deletion: bool = false
+    /// Deleted together, and brought back together.
+    batch: Vec<str> = []
     settled: bool = false
 }
 
 priv fn toggle(mut s: State, store: tasks.Store, today: str, id: str, mut out: Vec<Action>) {
-    if (s.pending.find_index { x => x.id == id }) is .Some(i) {
+    if (s.pending.find_index { x => x.id == id || x.batch.contains(id) }) is .Some(i) {
         undo(mut s, store, today, i, mut out)
         return
     }
@@ -98,6 +110,8 @@ pub fn on(mut s: State, store: tasks.Store, today: str, move msg: Msg, mut out: 
     match move msg {
         .Key(root, key, room) => navigate(mut s, store, today, root, key, room, mut out)
         .More(id, at) => { s.more = id.clone(); if at.y > 0.0 { s.more_at = at } }
+        .Menu(menu, at) => { s.menu = menu; if at.y > 0.0 { s.more_at = at } }
+        .Clear => clear(mut s, store, today, mut out)
         .Command(command) => command_task(mut s, store, today, command, mut out)
         .Drag(i, ev) => drag_task(mut s, store, today, i, ev, mut out)
         .Open(root, id) => open_detail(mut s, store, root, id, mut out)
@@ -120,6 +134,7 @@ pub fn on(mut s: State, store: tasks.Store, today: str, move msg: Msg, mut out: 
         .Dismiss => {
             if s.picker.is_some() { s.picker = .None }
             else if s.more != "" { s.more = "" }
+            else if s.menu != .None { s.menu = .None }
             else { s.detail = .None; s.quick = .None }
         }
         .Show(page) => {
@@ -142,7 +157,12 @@ pub fn on(mut s: State, store: tasks.Store, today: str, move msg: Msg, mut out: 
         .Expire(token) => {
             let i = s.pending.find_index { x => x.token == token } ?? return
             let entry = s.pending.remove(i) catch { std.NotFound {} => return }
-            if entry.deletion { out.push(.Change(.Delete(entry.id, false))) }
+            if !entry.batch.is_empty() {
+                // One that was reopened meanwhile stays.
+                let gone: Set<str> = Set.new()
+                for id in entry.batch { let _ = gone.insert(id.clone()) }
+                for t in store.tasks { if t.completed && gone.contains(t.id) { out.push(.Change(.Delete(t.id.clone(), false))) } }
+            } else if entry.deletion { out.push(.Change(.Delete(entry.id, false))) }
             else if entry.deferred || !entry.settled { out.push(.Change(.Complete(entry.id))) }
         }
         .Undo => {

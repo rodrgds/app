@@ -1,7 +1,7 @@
 namespace board
 
 @derive(Copy, Eq)
-pub enum Field { Title, Description, Project, Labels, Child }
+pub enum Field { Title, Description, Project, Repeat, Labels, Child }
 
 pub enum EditMsg {
     Input(Field, ui.FieldChange)
@@ -11,7 +11,8 @@ pub enum EditMsg {
     Page(i64)
     /// Move the keyboard to this project in the list.
     Option(u64)
-    Frequency(str)
+    /// Show the usual repeats, or hide them.
+    Repeats
     AddChild
     Children(i64)
     Save
@@ -36,7 +37,7 @@ priv struct Detail {
     due: str
     deadline: str
     priority: str
-    repeat: Option<tasks.Repeat>
+    repeat: ui.TextField = ui.TextField {}
     error: str = ""
     tips: Tips = Tips {}
     /// The field the suggestions are for.
@@ -52,12 +53,13 @@ priv fn open_detail(mut s: State, store: tasks.Store, root: ui.Id, id: str, mut 
     let t = store.tasks[i]
     let d = Detail {
         root, original: t.clone(), children: tasks.subtasks(store, id), due: t.due.clone()
-        deadline: t.deadline.clone(), priority: t.priority.clone(), repeat: t.repeat.clone()
+        deadline: t.deadline.clone(), priority: t.priority.clone()
     }
     d.title.set(t.title)
     d.description.set(t.description)
     d.project.set(t.project)
     d.labels.set(std.text.join(t.labels, ", "))
+    if t.repeat is .Some(r) { d.repeat.set(spoken(r)) }
     s.detail = .Some(move d)
     s.drop = .None
     s.quick = .None
@@ -96,7 +98,6 @@ priv fn patch(d: Detail) -> tasks.Patch {
     if d.priority != t.priority { change.priority = .Some(d.priority.clone()) }
     if d.due != t.due { change.due = .Some(d.due.clone()) }
     if d.deadline != t.deadline { change.deadline = .Some(d.deadline.clone()) }
-    if d.repeat != t.repeat { change.repeat = .Some(d.repeat.clone()) }
     change
 }
 
@@ -109,6 +110,7 @@ priv fn edit_task(mut s: State, store: tasks.Store, today: str, msg: EditMsg, mu
                 .Title => d.title.apply_change(change)
                 .Description => d.description.apply_change(change)
                 .Project => d.project.apply_change(change)
+                .Repeat => d.repeat.apply_change(change)
                 .Labels => d.labels.apply_change(change)
                 .Child => d.child.apply_change(change)
             }
@@ -118,6 +120,7 @@ priv fn edit_task(mut s: State, store: tasks.Store, today: str, msg: EditMsg, mu
                 .Child => tagged(store, d.child)
                 .Labels => listed(store, d.labels)
                 .Project => Tips { names: if d.project.value.trim() == "" { [] } else { named(store, d.project.value.trim(), true) }, project: true, end: d.project.value.len() }
+                .Repeat => if d.repeat.value.trim() == "" { Tips {} } else { usual(d.repeat.value) }
                 .Description => Tips {}
             }
         }
@@ -145,31 +148,36 @@ priv fn edit_task(mut s: State, store: tasks.Store, today: str, msg: EditMsg, mu
             d.browse = false
         }
         .Priority(priority) => d.priority = priority.clone()
-        .Frequency(name) => {
-            if name == "never" { d.repeat = .None }
-            else if d.original.repeat is .Some(r) && r.frequency == name { d.repeat = d.original.repeat.clone() }
-            else { d.repeat = .Some(tasks.Repeat { frequency: name.clone() }) }
+        .Repeats => {
+            let shown = d.tips.repeat && !d.tips.names.is_empty()
+            d.tips = if shown { Tips {} } else { usual("") }
+            d.tips.end = d.repeat.value.len()
+            let now = d.repeat.value.trim()
+            if !shown && now != "" {
+                // Enter alone never changes the one there is.
+                if !d.tips.names.contains(now) {
+                    let names: Vec<str> = [now.clone()]
+                    for name in d.tips.names { names.push(name.clone()) }
+                    d.tips.names = move names
+                }
+                d.tips.pick = d.tips.names.find_index { name => name == now } ?? 0
+                d.tips.names.push("never")
+            }
+            d.tipped = .Repeat
+            out.push(.Focus(card_id(d.root, "detail").child("form").child("facts").child("repeat").child("rule")))
         }
         .Children(step) => d.start = std.num.clamp(d.start.to_i64() + step, 0, d.children.len().saturating_sub(3).to_i64()).to_u64()
-        .AddChild => {
-            let text = d.child.value.trim()
-            if text != "" && d.original.parent_id == "" {
-                let t = tasks.quick_add(text, today, store.projects).task
-                if t.title != "" {
-                    t.parent_id = d.original.id.clone()
-                    if t.project == "" { t.project = d.project.value.trim() }
-                    out.push(.Change(.Create(move t)))
-                    d.child.set("")
-                    d.start = d.children.len().saturating_sub(2)
-                }
-            }
-        }
+        .AddChild => add_child(mut d, store, today, mut out)
         .Save => {
             if d.title.value.trim() == "" { d.error = "Enter a title" }
-            else {
-                out.push(.Change(.Edit(d.original.id.clone(), patch(d))))
+            else if reheard(d.repeat.value, d.original.repeat, today) is .Some(repeat) {
+                // A subtask still being typed isn't lost.
+                add_child(mut d, store, today, mut out)
+                let change = patch(d)
+                if repeat != d.original.repeat { change.repeat = .Some(repeat.clone()) }
+                out.push(.Change(.Edit(d.original.id.clone(), move change)))
                 return
-            }
+            } else { d.error = "Repeat like “every 2 weeks on mon, thu”" }
         }
         .Delete => {
             delete_task(mut s, store, today, d.original.id, mut out)
@@ -177,6 +185,18 @@ priv fn edit_task(mut s: State, store: tasks.Store, today: str, msg: EditMsg, mu
         }
     }
     s.detail = .Some(move d)
+}
+
+priv fn add_child(mut d: Detail, store: tasks.Store, today: str, mut out: Vec<Action>) {
+    let text = d.child.value.trim()
+    if text == "" || d.original.parent_id != "" { return }
+    let t = tasks.quick_add(text, today, store.projects).task
+    if t.title == "" { return }
+    t.parent_id = d.original.id.clone()
+    if t.project == "" { t.project = d.project.value.trim() }
+    out.push(.Change(.Create(move t)))
+    d.child.set("")
+    d.start = d.children.len().saturating_sub(2)
 }
 
 /// Put a suggestion where it belongs. A label or project typed in the title moves to its own field.
@@ -208,6 +228,10 @@ priv fn take(mut d: Detail, i: u64, mut out: Vec<Action>) {
             d.project.set(name)
             out.push(.Focus(form.child("facts").child("project").child("name")))
         }
+        .Repeat => {
+            d.repeat.set(if name == "never" { "" } else { name })
+            out.push(.Focus(form.child("facts").child("repeat").child("rule")))
+        }
         .Description => {}
     }
 }
@@ -223,7 +247,7 @@ priv fn detail_tips(mut v: ui.View<Msg>, s: State, d: Detail, width: f32, p: loo
     // Where the rows of the form are, from its top.
     let row = line_height(p) + 2.0
     let facts = 36.0 + (FIELD_H + 8.0) * 2.0
-    let end = facts + row * 6.0 - 2.0 + (if p.sheet.on { look.TOUCH } else { 0.0 })
+    let end = facts + row * 6.0 - 2.0
     let kids = std.num.min(3, d.children.len()).to_f32() * (if p.sheet.on { 44.0 } else { 34.0 })
     let whole = end + (if d.original.parent_id == "" { 44.0 + kids + FIELD_H } else { 0.0 }) + 56.0
     let room = width - 40.0
@@ -233,6 +257,7 @@ priv fn detail_tips(mut v: ui.View<Msg>, s: State, d: Detail, width: f32, p: loo
             .Title => (0.0, 36.0, FIELD_H)
             .Description => (0.0, 78.0, FIELD_H)
             .Project => (106.0, facts, row - 2.0)
+            .Repeat => (80.0, end - row * 2.0 + 2.0, row - 2.0)
             .Labels => (80.0, end - row + 2.0, row - 2.0)
             .Child => (0.0, end + 44.0 + kids, FIELD_H)
         }
@@ -242,7 +267,7 @@ priv fn detail_tips(mut v: ui.View<Msg>, s: State, d: Detail, width: f32, p: loo
             .Child => (d.child.value.clone(), look.input_style(p).font)
             _ => ("", look.input_style(p).font)
         }
-        let typed = v.measure_text(text[..std.num.min(d.tips.start, text.len())], face)
+        let typed = if d.tips.repeat { 0.0 } else { v.measure_text(text[..std.num.min(d.tips.start, text.len())], face) }
         let area = ui.Rect { x: 0.0, y: 0.0, w: room, h: whole }
         tips_popup(mut v, s, d.tips, ui.Rect { x: x + 10.0 + typed, y, w: 1.0, h }, area, p)
     } }
@@ -256,7 +281,7 @@ priv fn edit_field(mut v: ui.View<Msg>, tips: Tips, key: str, name: str, value: 
         Msg.Edit(.Input(kind, move change))
     }
     tip_keys(mut v, tips)
-    v.on_key(.Enter, ui.Mods {}, if kind is .Child { Msg.Edit(.AddChild) } else { Msg.Edit(.Save) })
+    v.on_key(.Enter, ui.Mods {}, if kind is .Child && value.value.trim() != "" { Msg.Edit(.AddChild) } else { Msg.Edit(.Save) })
 }
 
 priv fn choice_button(mut v: ui.View<Msg>, key: str, name: str, selected: bool, ink: ui.Color, p: look.Palette, move msg: Msg) {
@@ -300,7 +325,7 @@ priv fn line_height(p: look.Palette) -> f32 { if p.sheet.on { look.TOUCH } else 
 
 /// One line of the form: what it is, then its value.
 priv fn entry(mut v: ui.View<Msg>, key: str, name: str, p: look.Palette, body: |mut ui.View<Msg>| -> ()) {
-    let h = ui.Sizing.Fixed(line_height(p) * (if p.sheet.on && key == "repeat" { 2.0 } else { 1.0 }))
+    let h = ui.Sizing.Fixed(line_height(p))
     v.row(key, ui.Box { h, align: .Center, gap: 4.0 }) { mut v =>
         let st = v.style(font(p.side_muted, 13.0, ui.FACE_MEDIUM))
         v.text_box("label", name, .Fixed(76.0), h, st)
@@ -314,27 +339,6 @@ priv fn date_entry(mut v: ui.View<Msg>, d: Detail, deadline: bool, today: str, p
         let value = if date == "" { "None" } else { day_title(date, today) }
         let ink = if !deadline && date != "" && date < today { p.red } else if deadline { p.accent } else { p.cyan }
         choice_button(mut v, "value", value, date != "", ink, p, .Date(.Pick(d.root, deadline)))
-    }
-}
-
-priv const REPEATS: [str; 6] = ["Never", "Daily", "Weekdays", "Weekly", "Monthly", "Yearly"]
-
-priv fn repeat_options(mut v: ui.View<Msg>, d: Detail, p: look.Palette) {
-    let selected = if d.repeat is .Some(r) { r.frequency.clone() } else { "never" }
-    if p.sheet.on {
-        // They don't fit side by side on a phone.
-        v.col("lines", ui.Box { h: .Fill }) { mut v =>
-            for line in 0..2 {
-                v.row_ix(line, ui.Box { h: .Fixed(look.TOUCH), gap: 4.0, align: .Center }) { mut v =>
-                    for name in REPEATS[line * 3..line * 3 + 3] { choice_button(mut v, name, name, name.lower() == selected, p.cyan, p, .Edit(.Frequency(name.lower()))) }
-                }
-            }
-        }
-        return
-    }
-    for name in REPEATS {
-        let key = name.lower()
-        choice_button(mut v, key, name, key == selected, p.cyan, p, .Edit(.Frequency(key.clone())))
     }
 }
 
@@ -352,14 +356,14 @@ priv fn modal_body(mut v: ui.View<Msg>, key: str, box: ui.Box, inset: f32, neede
 
 priv fn detail_height(d: Detail, touch: bool) -> f32 {
     let children = if d.original.parent_id == "" { 78.0 + (if touch { 44.0 } else { 34.0 }) * std.num.min(3, d.children.len()).to_f32() } else { 0.0 }
-    children + (if touch { 540.0 } else { 422.0 })
+    children + (if touch { 496.0 } else { 422.0 })
 }
 
 /// How high the sheet a phone shows over the page wants to be, without its grabber.
 pub fn sheet_height(s: State) -> f32 {
     if s.picker is .Some { return 424.0 }
     if s.detail is .Some(d) { return if d.browse { 56.0 + 47.0 * 7.0 } else { detail_height(d, true) } }
-    if s.more != "" { 200.0 } else { 130.0 }
+    if s.menu == .Sure { 118.0 } else if s.menu == .Open { look.TOUCH } else if s.more != "" { 200.0 } else { 130.0 }
 }
 
 priv fn detail_modal(mut v: ui.View<Msg>, s: State, d: Detail, today: str, width: f32, p: look.Palette) {
@@ -389,7 +393,10 @@ priv fn detail_modal(mut v: ui.View<Msg>, s: State, d: Detail, today: str, width
                 }
                 date_entry(mut v, d, false, today, p)
                 date_entry(mut v, d, true, today, p)
-                entry(mut v, "repeat", "Repeat", p) { mut v => repeat_options(mut v, d, p) }
+                entry(mut v, "repeat", "Repeat", p) { mut v =>
+                    edit_field(mut v, on_offer(d, .Repeat), "rule", "Never", d.repeat, .Repeat, p)
+                    look.icon_button(mut v, "pick", p, "chevron-down", "Choose how often", .Edit(.Repeats))
+                }
                 entry(mut v, "labels", "Labels", p) { mut v => edit_field(mut v, on_offer(d, .Labels), "names", "home, errands", d.labels, .Labels, p) }
             }
             if d.original.parent_id == "" { sublist(mut v, d, width, p) }

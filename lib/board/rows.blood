@@ -83,7 +83,7 @@ priv struct Index {
 priv fn index_of(s: State, store: tasks.Store) -> Index {
     let idx = Index {}
     for entry in s.pending {
-        if entry.settled && entry.deferred { let _ = idx.hidden.insert(entry.id.clone()) }
+        if entry.settled && entry.deferred { let _ = idx.hidden.insert(entry.id.clone()); for id in entry.batch { let _ = idx.hidden.insert(id.clone()) } }
     }
     for i in 0..store.tasks.len() {
         let t = store.tasks[i]
@@ -187,6 +187,8 @@ pub fn refresh(mut s: State, store: tasks.Store, today: str) {
     s.rows.clear()
     s.height = 0.0
     let idx = index_of(s, store)
+    s.finished = 0
+    for t in store.tasks { if t.completed && !store.archived_projects.contains(t.project) && !idx.hidden.contains(t.id) { s.finished += 1 } }
     match s.page {
         .Upcoming => upcoming(mut s, store, today, idx)
         .Projects => projects(mut s, idx, store, today)

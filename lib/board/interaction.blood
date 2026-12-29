@@ -13,6 +13,39 @@ priv fn delete_task(mut s: State, store: tasks.Store, today: str, id: str, mut o
     refresh(mut s, store, today)
 }
 
+/// Delete the Completed list, with one way back for all of it.
+priv fn clear(mut s: State, store: tasks.Store, today: str, mut out: Vec<Action>) {
+    s.menu = .None
+    let idx = index_of(s, store)
+    let batch: Vec<str> = []
+    for t in tasks.completed(store) { if !idx.hidden.contains(t.id) { batch.push(t.id.clone()) } }
+    if batch.is_empty() { return }
+    s.serial += 1
+    s.pending.push(Pending { token: s.serial, id: "", deferred: true, settled: true, deletion: true, batch })
+    out.push(.After(4500, .Expire(s.serial)))
+    refresh(mut s, store, today)
+}
+
+priv fn page_menu(mut v: ui.View<Msg>, s: State, p: look.Palette) {
+    if s.menu == .Sure {
+        look.modal(mut v, "clear", p, 360.0, .Dismiss) { mut v =>
+            v.col("ask", ui.Box { gap: 6.0, pad: ui.Insets { left: 20.0, top: 18.0, right: 14.0, bottom: 12.0 } }) { mut v =>
+                v.text("question", if s.finished == 1 { "Delete the completed task?" } else { "Delete ${s.finished} completed tasks?" }, v.style(font(p.text, look.UI_PT, ui.FACE_SEMIBOLD)))
+                v.text("detail", "Subtasks that are still open stay.", v.style(font(p.side_muted, 13.0)))
+                v.row("answer", ui.Box { h: .Fixed(if p.sheet.on { look.TOUCH } else { 36.0 }), align: .Center, justify: .End, gap: 8.0 }) { mut v =>
+                    look.text_button(mut v, "no", p, "Cancel", .Plain, .Dismiss)
+                    look.text_button(mut v, "yes", p, "Delete", .Primary, .Clear)
+                }
+            }
+        }
+        return
+    }
+    let at = look.Spot { x: s.more_at.x - s.inset_x, y: s.more_at.y - s.inset_y }
+    look.menu(mut v, "menu", p, at, 1, 0, .Dismiss, .Some(ui.Size { w: v.width() - s.inset_x, h: v.height() - s.inset_y })) { mut v =>
+        look.menu_row(mut v, "clear", p, "trash-2", "Delete completed", "${s.finished}", .Menu(.Sure, look.Spot {}), true)
+    }
+}
+
 priv fn command_task(mut s: State, store: tasks.Store, today: str, command: Command, mut out: Vec<Action>) {
     let id = std.mem.replace(mut s.more, "")
     if id == "" { return }
