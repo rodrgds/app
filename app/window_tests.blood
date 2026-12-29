@@ -171,3 +171,30 @@ test "find and a new task work from the keyboard" {
         assert pl.store.tasks.any { task => task.title == "Buy bread" }
     }
 }
+
+test "the palette hands the keyboard to what it opened, or back to the find bar" {
+    provide { std.sys.Host, ui.WindowHost, Chooser.Nothing } {
+        let t = std.r#test.TempDir.with_prefix("rgo-app")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let r = rig(fixture(t.path())?)
+        r.s.show(.Note("notes/B.md"), false)
+        key(mut r, 'f')
+        send(mut r, .Commit { text: "ol" })
+        key(mut r, 'p', true)
+        send(mut r, .Key { key: .Escape })
+        send(mut r, .Commit { text: "d" })
+        assert r.s.notes[0].e.doc.text() == "old\n"
+        assert r.s.seek is .Some(f) && f.value.ends_with("d")
+        send(mut r, .Key { key: .Escape })
+        assert r.s.seek is .None
+        key(mut r, 'p', true)
+        send(mut r, .Commit { text: "add a property" })
+        send(mut r, .Key { key: .Enter })
+        send(mut r, .Commit { text: "mood" })
+        assert r.s.notes[0].e.doc.text() == "old\n"
+        key(mut r, 'p', true)
+        send(mut r, .Commit { text: "new canvas" })
+        send(mut r, .Key { key: .Enter })
+        assert r.s.tabs[r.s.at].page == Page.Note("notes/Untitled.canvas")
+    }
+}

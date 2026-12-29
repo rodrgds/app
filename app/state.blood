@@ -116,6 +116,8 @@ pub struct State {
     pub recent: Vec<str> = []
     /// The keyboard should go back to the page once this message is handled.
     pub refocus: bool = false
+    /// The message gave the keyboard to a field of its own, so it stays there.
+    pub placed: bool = false
     /// Where a picked `[[` or `#` suggestion goes in the current note.
     pub completing: edit.Pos = edit.Pos {}
     /// What the phone around the page looks like, and what a finger is doing to it.

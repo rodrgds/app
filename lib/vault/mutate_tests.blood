@@ -62,3 +62,12 @@ test "moving the linking note keeps Markdown destinations relative even with one
         assert read(root, "n.md")?.text == "[pic](docs/pic.png) [[pic.png]] [ref](docs/sub/Other.md)"
     }
 }
+
+test "a new canvas keeps its own kind of file" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("vault")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert create_note(t.path(), "Plan.canvas")? == "Plan.canvas"
+        assert create_note(t.path(), "Plan.canvas")? == "Plan 1.canvas"
+    }
+}

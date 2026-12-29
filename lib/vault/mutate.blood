@@ -66,7 +66,8 @@ priv fn numbered(path: str, n: u64) -> str {
 pub fn create_note(root: str, desired: str, text: str = "") -> str needs { std.sys.Fs } fails { Error } {
     if desired != "" && !valid(desired) { fail .InvalidPath }
     let stem = if desired == "" { "Untitled" } else { desired.clone() }
-    let path = if std.text.lower(stem).ends_with(".md") { stem.clone() } else { "$stem.md" }
+    let named = std.text.lower(stem)
+    let path = if named.ends_with(".md") || named.ends_with(".canvas") { stem.clone() } else { "$stem.md" }
     let n: u64 = 0
     loop {
         let candidate = numbered(path, n)

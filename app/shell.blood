@@ -177,6 +177,7 @@ fn blank(heading: str, hint: str, p: look.Palette, mut v: ui.View<Msg>) {
 pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
     needs { std.sys.Fs, std.sys.Clock, std.sys.Process, ui.WindowHost, Chooser } {
     let searching = s.finding()
+    s.placed = false
     if s.dismisses(msg) { s.leave_sheet(); cmds.focus(ui.NO_KEY); return }
     // Doing something else keeps the name typed so far.
     if s.naming is .Some(n) && n.here && (msg is .Edit(.Down { .. }) || msg is .PickTab(_) || msg is .Side(_) || msg is .Run(_)) { handle(mut s, .Rename, mut cmds) }
@@ -210,6 +211,9 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
     } else if s.refocus || searching || naming || (seeking && s.seek is .None) || (capturing && !s.capturing()) {
         s.refocus = false
         let main = s.page_id()
+        if s.placed { s.hand.write = false; return }
+        // A search in the note goes on after another window closed over it.
+        if s.seek is .Some && seeking && searching { cmds.focus(main.child("note").child("seek").child("bar").child("query")); s.hand.write = false; return }
         if s.current() is .Some(i) { cmds.focus(if s.notes[i].board is .Some { main.child("canvas") } else { main.child("note").child("editor") }) }
     }
     s.hand.write = false
@@ -315,7 +319,7 @@ fn handle(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
         .Settle => if std.mem.replace(mut s.hand.due, .None) is .Some(m) { s.refocus = false; handle(mut s, m.clone(), mut cmds) }
         .Run(cmd) => match cmd {
             .AddTask => handle(mut s, .AddTask, mut cmds)
-            .AddProperty => handle(mut s, .AddProperty, mut cmds)
+            .AddProperty => { handle(mut s, .AddProperty, mut cmds); s.placed = true }
             _ => run(mut s, cmd)
         }
         .PickTab(i) => s.pick_tab(i)
