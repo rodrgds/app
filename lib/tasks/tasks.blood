@@ -169,11 +169,11 @@ pub fn subtasks(s: Store, id: str) -> Vec<Task> {
 }
 
 pub fn search(s: Store, text: str) -> Vec<Task> {
-    let query = text.trim().lower()
+    let query = text.trim().lower().replace("ı", "i")
     if query == "" { return [] }
     sorted(s, s.tasks.filter { t =>
         let parts: Vec<str> = [t.title.clone(), t.description.clone(), display(t.project), std.text.join(t.labels, " ")]
-        std.text.join(parts.filter { x => x != "" }, " ").lower().contains(query)
+        std.text.join(parts.filter { x => x != "" }, " ").lower().replace("ı", "i").contains(query)
     })
 }
 

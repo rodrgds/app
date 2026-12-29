@@ -66,3 +66,19 @@ test "BOM and YAML document end delimit tasks and goals on physical lines" {
         assert s.goals.len() == 1 && s.goals[0].line == 4
     }
 }
+
+test "legacy labels and their colors match new quick adds" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("tinta-labels")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let root = temp.path()
+        let day = "2027-01-03"
+        let _ = vault.create(root, INBOX, "- [ ] Old #ımportant ^old\n")?
+        let _ = vault.create(root, SETTINGS, r#"{"labelRegistry":["ımportant"],"labelColors":{"ımportant":"red"}}"#)?
+        apply(root, day, .Create(quick_add("New @Important", day, []).task))?
+        let s = load(root, day)?
+        assert vault.read(root, INBOX)?.text.starts_with("- [ ] Old #ımportant ^old\n- [ ] New #important ^")
+        assert s.labels == ["important"] && s.label_colors.get("important")? == "red"
+        assert search(s, "Important").len() == 2 && search(s, "ımportant").len() == 2
+    }
+}

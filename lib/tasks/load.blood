@@ -157,15 +157,19 @@ priv fn read_settings(mut s: Store, raw: str) {
     let data = std.json.Value.parse(raw) ?? .Null
     let v = data.get("settings") ?? data
     s.projects = strings(v, "projectRegistry")
-    s.labels = strings(v, "labelRegistry")
+    for label in strings(v, "labelRegistry") { add_label(mut s.labels, label) }
     s.archived_projects = strings(v, "archivedProjects")
     s.project_colors = std.json.decode<Map<str, str>>((v.get("projectColors") ?? .Null).encode()) ?? Map.new()
     s.project_icons = std.json.decode<Map<str, str>>((v.get("projectIcons") ?? .Null).encode()) ?? Map.new()
-    s.label_colors = std.json.decode<Map<str, str>>((v.get("labelColors") ?? .Null).encode()) ?? Map.new()
+    let colors = std.json.decode<Map<str, str>>((v.get("labelColors") ?? .Null).encode()) ?? Map.new()
+    for key in colors.keys_view() {
+        let name = label_name(key)
+        if name == key || !s.label_colors.contains(name) { s.label_colors.insert(move name, colors.get(key) ?? "") }
+    }
     if field(v, "sortMode") != "" { s.sort_mode = field(v, "sortMode") }
     for task in s.tasks {
         if task.project != "" && !s.projects.contains(task.project) { s.projects.push(task.project.clone()) }
-        for label in task.labels { add_label(mut s.labels, label) }
+        for label in task.labels { if !s.labels.contains(label) { s.labels.push(label.clone()) } }
     }
 }
 

@@ -72,11 +72,16 @@ priv fn tag_end(s: str, start: u64) -> u64 {
     pos
 }
 
-priv fn add_label(mut labels: Vec<str>, raw: str) {
-    let text = raw.trim().replace("İ", "i").replace("I", "ı").lower()
+// Older Belki notes and settings used Turkish casing for ASCII I.
+priv fn label_name(raw: str) -> str {
+    let text = raw.trim().replace("İ", "i").replace("ı", "i").lower()
     let pos: u64 = 0
     while pos < text.len() && (text.byte(pos) == '@' || text.byte(pos) == '#') { pos += 1 }
-    let name = std.text.join(text[pos..].clone().replace("-", " ").split_whitespace(), "-")
+    std.text.join(text[pos..].clone().replace("-", " ").split_whitespace(), "-")
+}
+
+priv fn add_label(mut labels: Vec<str>, raw: str) {
+    let name = label_name(raw)
     if name != "" && !labels.contains(name) { labels.push(name) }
 }
 
