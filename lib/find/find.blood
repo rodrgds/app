@@ -27,7 +27,12 @@ pub struct State {
     priv selected: u64 = 0
     priv top: u64 = 0
     priv wheel: f32 = 0.0
+    /// How far a finger scrolled the list, in points.
+    priv slid: f32 = 0.0
 }
+
+/// Pulling down has nothing left to scroll back to.
+pub fn at_top(s: State) -> bool { s.slid <= 0.0 }
 
 pub fn new() -> State { State {} }
 
@@ -35,6 +40,7 @@ pub enum Msg {
     Change(ui.FieldChange)
     Navigate(ui.KeyIn, u64)
     Scroll(f32, u64)
+    Slide(f32)
     /// Start the list at this row.
     Jump(u64)
     Hover(u64, u64)
@@ -62,6 +68,7 @@ priv fn refresh(mut s: State, index: vault.Index) {
     s.selected = 0
     s.top = 0
     s.wheel = 0.0
+    s.slid = 0.0
     let q = fold(s.field.value.trim_view())
     match s.mode {
         .Closed => {}
@@ -179,6 +186,7 @@ pub fn on(mut s: State, index: vault.Index, move msg: Msg, mut out: Vec<Action>)
             }
         }
         .Jump(row) => s.top = row
+        .Slide(to) => s.slid = to
         .Hover(i, pick) => if i < s.rows.len() && (i != s.selected || pick != s.pick) {
             s.pinned = true
             s.selected = i

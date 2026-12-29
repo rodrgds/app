@@ -6,6 +6,9 @@ priv const TOP: f32 = 38.0
 pub const BUTTONS: f32 = 78.0
 priv const HEADING: f32 = 38.0
 
+/// A finger needs higher rows than a pointer.
+priv fn row_height(p: look.Palette) -> f32 { if p.sheet.on { look.TOUCH } else { look.ROW_HEIGHT } }
+
 priv fn place(s: State, item: Place, i: u64, last: u64, p: look.Palette, mut v: ui.View<Msg>) {
     let active = s.active == item.id
     let list = v.scope_id()
@@ -13,9 +16,9 @@ priv fn place(s: State, item: Place, i: u64, last: u64, p: look.Palette, mut v: 
         bg: .Some(if active { p.active } else { p.bg }), hover_bg: .Some(if active { p.active } else { p.hover })
         pressed_bg: .Some(p.active), radius: look.RADIUS
     }))
-    v.row_ix(i, ui.Box { h: .Fixed(look.ROW_HEIGHT), align: .Center, gap: 8.0, pad: ui.Insets.xy(9.0, 0.0), style }) { mut v =>
-        look.icon(mut v, "icon", item.icon, look.ICON_PT, if active { p.accent } else { p.side_muted })
-        v.text("label", item.label, v.style(text_style(p.text, look.UI_PT, if active { ui.FACE_MEDIUM } else { ui.FACE_REGULAR })))
+    v.row_ix(i, ui.Box { h: .Fixed(row_height(p)), align: .Center, gap: if p.sheet.on { 14.0 } else { 8.0 }, pad: ui.Insets.xy(9.0, 0.0), style }) { mut v =>
+        look.icon(mut v, "icon", item.icon, if p.sheet.on { 20.0 } else { look.ICON_PT }, if active { p.accent } else { p.side_muted })
+        v.text("label", item.label, v.style(text_style(p.text, if p.sheet.on { 16.0 } else { look.UI_PT }, if active { ui.FACE_MEDIUM } else { ui.FACE_REGULAR })))
     }
     v.on_click(.Open(item.id.clone()))
     v.describe(if active { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, item.label)
@@ -24,7 +27,7 @@ priv fn place(s: State, item: Place, i: u64, last: u64, p: look.Palette, mut v: 
 }
 
 priv fn places(s: State, p: look.Palette, mut v: ui.View<Msg>) {
-    v.col("places", ui.Box { h: .Fill, pad: ui.Insets { left: 8.0, right: 9.0 } }) { mut v =>
+    v.col("places", ui.Box { h: if p.sheet.on { .Hug } else { .Fill }, pad: ui.Insets { left: 8.0, right: 9.0 } }) { mut v =>
         let last = s.groups.fold(0) { n, g => n + g.places.len() }.saturating_sub(1)
         let i: u64 = 0
         for g in s.groups {
@@ -60,13 +63,18 @@ pub fn draw<M: std.Clone + std.Storable>(s: State, p: look.Palette, mut v: ui.Vi
         let base = v.style(ui.Style { bg: .Some(p.bg) })
         v.stack("panel", ui.Box { w: .Fixed(s.width), h: .Fill, style: base }) { mut v =>
             v.col("content", ui.Box.fill()) { mut v =>
-                v.row("top", ui.Box { h: .Fixed(TOP), align: .Center, pad: ui.Insets { left: BUTTONS } }) { mut v =>
-                    look.icon_button(mut v, "toggle", p, "panel-left", "Hide sidebar", .Toggle)
+                if p.sheet.on {
+                    // A drawer has no window buttons, and a low phone doesn't fit every place.
+                    v.scroll("scroll", ui.Box { h: .Fill }) { mut v => places(s, p, mut v) }
+                } else {
+                    v.row("top", ui.Box { h: .Fixed(TOP), align: .Center, pad: ui.Insets { left: BUTTONS } }) { mut v =>
+                        look.icon_button(mut v, "toggle", p, "panel-left", "Hide sidebar", .Toggle)
+                    }
+                    places(s, p, mut v)
                 }
-                places(s, p, mut v)
                 draw_calendar(s.calendar, s.width, p, mut v)
             }
-            v.row("edge", ui.Box { h: .Fill, justify: .End }) { mut v => handle(p, mut v) }
+            if !p.sheet.on { v.row("edge", ui.Box { h: .Fill, justify: .End }) { mut v => handle(p, mut v) } }
         }
     }
 }

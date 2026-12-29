@@ -90,6 +90,7 @@ fn phone(s: State, p: look.Palette, mut v: ui.View<Msg>) {
         }
         shade(mut v, "behind", 0.0, 0.3 * (1.0 - back / s.w), .None)
     }
+    let sheet = p.sheet
     let x = drawer + back
     v.row("root", ui.Box { w: .Fixed(s.w + x), h: .Fill, pad: ui.Insets { left: x } }) { mut v =>
         let st = v.style(ui.Style { bg: .Some(p.bg), overlay: back > 0.0, blocks_input: false, clip_children: true, shadow_blur: if sliding { 24.0 } else { 0.0 }, shadow_alpha: if sliding { 0.4 } else { 0.0 } })
@@ -100,6 +101,13 @@ fn phone(s: State, p: look.Palette, mut v: ui.View<Msg>) {
             if s.tooling() { toolbar(s, p, mut v) }
             if s.mobile.keyboard > 0.0 { v.spacer("keyboard", .Fill, .Fixed(s.mobile.keyboard)) }
         }
+    }
+    if sheet.inset > 0.0 {
+        // The sheet of a page doesn't reach over the header, so its shade ends here.
+        let st = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.from_rgb(0x000000, (if p.dark { 0.56 } else { 0.32 }) * sheet.shade)) })
+        v.rect("lid", ui.Box { h: .Fixed(sheet.inset), style: st })
+        v.on_click(s.closing())
+        v.decorative()
     }
     if s.fab_shown() && s.hand.fab.x < 0.99 { round(s, x, p, mut v) }
     if drawer > 0.0 {
@@ -232,10 +240,7 @@ fn phone_start(s: State, p: look.Palette, mut v: ui.View<Msg>) {
 fn State.offer(mut s: State, i: u64, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, ui.WindowHost, Chooser } {
     s.hand.write = true
     match i {
-        0 => {
-            s.show(.View(TASKS), false)
-            handle(mut s, .Board(.Add(ui.key("window").child("root").child("main").child("board").child("page"), true, "")), mut cmds)
-        }
+        0 => handle(mut s, .AddTask, mut cmds)
         1 => run(mut s, .NewNote)
         2 => run(mut s, .Today)
         3 => s.open_link("?new=posts", mut cmds)

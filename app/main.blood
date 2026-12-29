@@ -40,8 +40,6 @@ pub fn main() -> u8 {
         s.schedule_day()
         if !dir.is_empty() { s.restore(dir) }
         let shot = if args.len() > 2 && args[args.len() - 2] == "--shot" { args[args.len() - 1].clone() } else { "" }
-        if args.len() > 1 && args[1] != "--shot" { s.show(page_for(args[1]), false) }
-
         if std.sys.Env.var("RGO_LIGHT") is .Some { s.dark = false }
         let press = std.sys.Env.var("RGO_KEYS") ?? ""
         let finger = script(std.sys.Env.var("RGO_TOUCH") ?? "")
@@ -52,6 +50,7 @@ pub fn main() -> u8 {
             s.mobile = Mobile { top: 47.0, bottom: 34.0, touch: true }
             s.side.collapsed = true
         }
+        if args.len() > 1 && args[1] != "--shot" { s.show(page_for(args[1]), false) }
 
         mac.keep_own_session()
         mac.listen_for_links()

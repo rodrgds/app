@@ -133,6 +133,12 @@ priv fn task(root: ui.Id, mut v: ui.View<Msg>, s: State, row: Row, t: tasks.Task
                 v.on_click(.Show(.Project(t.project.clone())))
             }
         }
+        if p.sheet.on {
+            // Everything left of the text checks the task, so a finger doesn't have to aim.
+            v.spacer("hit", .Fixed(BLEED + TEXT_X - 4.0), .Fill)
+            v.on_click(.Toggle(t.id.clone()))
+            v.decorative()
+        }
         if hovered { tools(mut v, root, t, tag, p) }
     }
 }
@@ -232,8 +238,8 @@ priv fn tab(mut v: ui.View<Msg>, s: State, page: Page, narrow: bool, p: look.Pal
         pressed_bg: .Some(p.active), radius: look.RADIUS
     }))
     let ink = if current { p.text } else { p.side_muted }
-    let pad = ui.Insets.xy(if narrow { 7.0 } else { 9.0 }, 0.0)
-    v.row(name, ui.Box { w: .Hug, h: .Fixed(30.0), align: .Center, pad, style: st }) { mut v =>
+    let pad = ui.Insets.xy(if p.sheet.on { 11.0 } else if narrow { 7.0 } else { 9.0 }, 0.0)
+    v.row(name, ui.Box { w: .Hug, h: .Fixed(if p.sheet.on { look.TOUCH } else { 30.0 }), align: .Center, pad, style: st }) { mut v =>
         if narrow {
             let icon = match page { .Upcoming => "calendar-days", .Inbox => "inbox", .Completed => "circle-check", _ => "folder" }
             look.icon(mut v, "icon", icon, look.ICON_PT, if current { p.accent } else { ink })
@@ -252,7 +258,7 @@ priv fn header(root: ui.Id, mut v: ui.View<Msg>, s: State, page_width: f32, p: l
     } else { "Tasks" }
     look.page_head(mut v, p, title, page_width, 0.0) { mut v =>
         v.spacer("near", .Fixed(if narrow { 10.0 } else { 20.0 }), .Fixed(1.0))
-        v.row("nav", ui.Box { w: .Hug, h: .Fixed(30.0), gap: 2.0 }) { mut v =>
+        v.row("nav", ui.Box { w: .Hug, h: .Fixed(if p.sheet.on { look.TOUCH } else { 30.0 }), gap: 2.0 }) { mut v =>
             for page in LISTS { tab(mut v, s, page, narrow, p) }
         }
         v.spacer("gap", .Fill, .Fill)

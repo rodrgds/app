@@ -1,0 +1,100 @@
+/// The phone's gestures, from the finger to what ends up in the vault.
+namespace app
+
+struct Phone { r: Rig, now: f64 = 1000.0 }
+
+fn phone_rig(move s: State) -> Phone {
+    s.w = 390.0
+    s.h = 844.0
+    s.mobile = Mobile { top: 47.0, bottom: 34.0, touch: true }
+    s.side.collapsed = true
+    let r = Rig { s: move s, w: ui.Scene.open<Msg>(256, 390.0, 844.0) }
+    let _ = r.w.step_with(r.s, mut r.sh, ui.OutlineText {}, paint)
+    Phone { r: move r }
+}
+
+fn Phone.finger(mut f: Phone, kind: u32, x: f32, y: f32, after: f64) -> bool { f.now += after; touch(mut f.r.s, 1, kind, x, y, f.now) }
+
+/// Let everything come to rest, doing what the browser host does between frames.
+fn Phone.rest(mut f: Phone) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, ui.WindowHost, Chooser } {
+    for _ in 0..200 {
+        f.now += 16.0
+        let more = animate(mut f.r.s, f.now)
+        if f.r.s.refocus { dispatch(mut f.r, .Settle) } else if !more { return }
+    }
+    assert false
+}
+
+fn dispatch(mut r: Rig, move msg: Msg) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, ui.WindowHost, Chooser } {
+    let cmds = ui.Cmds.new<Msg>()
+    on(mut r.s, move msg, mut cmds)
+    let focus: Option<ui.Id> = .None
+    cmds.drain { move e => if move e is .Focus { key } { focus = .Some(key) } }
+    r.w.invalidate()
+    let _ = r.w.step_with(r.s, mut r.sh, ui.OutlineText {}, paint)
+    if focus is .Some(id) { send(mut r, .Focus { id }) }
+}
+
+test "the drawer moves exactly as far as the finger, and a slow short pull lets it go back" {
+    provide { std.sys.Host, ui.WindowHost, Chooser.Nothing } {
+        let t = std.r#test.TempDir.with_prefix("rgo-app")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let f = phone_rig(fixture(t.path())?)
+        assert !f.finger(1, 200.0, 400.0, 0.0)
+        // Going sideways is only certain after a few points. The drawer starts from there, without a jump.
+        assert f.finger(2, 212.0, 401.0, 16.0)
+        assert f.r.s.hand.drawer.x == 0.0
+        assert f.finger(2, 262.0, 420.0, 16.0)
+        assert f.r.s.hand.drawer.x == 50.0
+        assert f.finger(2, 239.0, 420.0, 16.0)
+        assert f.r.s.hand.drawer.x == 27.0
+        assert f.finger(3, 239.0, 420.0, 200.0)
+        f.rest()
+        assert f.r.s.hand.drawer.x == 0.0 && f.r.s.side.collapsed
+        // The same distance thrown opens it.
+        let _ = f.finger(1, 200.0, 400.0, 500.0)
+        for x in [212.0f32, 240.0, 270.0] { let _ = f.finger(2, x, 400.0, 16.0) }
+        let _ = f.finger(3, 270.0, 400.0, 8.0)
+        f.rest()
+        assert f.r.s.hand.drawer.x == f.r.s.drawer_width() && !f.r.s.side.collapsed
+    }
+}
+
+test "a slow small pull gives a sheet back, a flick closes it" {
+    provide { std.sys.Host, ui.WindowHost, Chooser.Nothing } {
+        let t = std.r#test.TempDir.with_prefix("rgo-app")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let f = phone_rig(fixture(t.path())?)
+        dispatch(mut f.r, .Panel(.Menu))
+        f.rest()
+        let _ = f.finger(1, 200.0, 520.0, 100.0)
+        for y in [532.0f32, 552.0, 572.0] { let _ = f.finger(2, 200.0, y, 50.0) }
+        assert f.r.s.hand.sheet.x == 40.0
+        let _ = f.finger(3, 200.0, 572.0, 200.0)
+        f.rest()
+        assert f.r.s.hand.sheet.x == 0.0 && f.r.s.hand.panel == Panel.Menu
+        let _ = f.finger(1, 200.0, 520.0, 100.0)
+        for y in [532.0f32, 552.0, 572.0] { let _ = f.finger(2, 200.0, y, 8.0) }
+        let _ = f.finger(3, 200.0, 572.0, 8.0)
+        f.rest()
+        assert f.r.s.hand.panel == Panel.None
+    }
+}
+
+test "sliding from the round button to New note opens one that takes typing" {
+    provide { std.sys.Host, ui.WindowHost, Chooser.Nothing } {
+        let t = std.r#test.TempDir.with_prefix("rgo-app")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let f = phone_rig(fixture(t.path())?)
+        assert f.finger(1, 44.0, 766.0, 0.0)
+        // The menu ends at 810 and has six rows of 52, so the second one is around 576.
+        for y in [740.0f32, 660.0, 576.0] { assert f.finger(2, 60.0, y, 16.0) }
+        assert f.r.s.hand.panel == Panel.Menu && f.r.s.hand.pick == .Some(1)
+        assert f.finger(3, 60.0, 576.0, 16.0)
+        f.rest()
+        assert f.r.s.tabs[f.r.s.at].page == Page.Note("inbox/Untitled.md")
+        assert f.r.s.hand.panel == Panel.None && f.r.s.typing()
+        send(mut f.r, .Commit { text: "Olá" })
+        assert f.r.s.notes[0].e.doc.text() == "Olá"
+    }
+}

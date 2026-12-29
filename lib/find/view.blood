@@ -1,5 +1,7 @@
 namespace find
 
+priv const HEADER: f32 = 54.0
+
 priv fn ink(color: ui.Color, size: f32, face: u8 = ui.FACE_REGULAR) -> ui.Style {
     ui.Style { color: .Some(color), font: ui.Font.sized(size, face), text_trim: .Cap }
 }
@@ -54,7 +56,7 @@ priv fn row_view(s: State, i: u64, width: f32, p: look.Palette, mut v: ui.View<M
     let row = s.rows[i]
     let selected = s.selected == i
     let st = v.style(ui.Style { bg: .Some(if selected { p.edge } else { ui.Color.clear() }), radius: look.RADIUS })
-    v.row_ix(i, ui.Box { h: .Fixed(look.ROW_HEIGHT), gap: 9.0, pad: ui.Insets.xy(10.0, 0.0), align: .Center, style: st }) { mut v =>
+    v.row_ix(i, ui.Box { h: .Fixed(if s.mode == .Suggest { look.ROW_HEIGHT } else { row_height(s, i, p) }), gap: 9.0, pad: ui.Insets.xy(10.0, 0.0), align: .Center, style: st }) { mut v =>
         let icon = if s.mode == .Suggest && s.tag { "hash" } else if !row.icon.is_empty() { row.icon.clone() } else { icon_of(row.path) }
         look.icon(mut v, "icon", icon, look.ICON_PT, if selected { p.accent } else { p.side_muted })
         let font = ui.Font.sized(12.0, ui.FACE_REGULAR)
@@ -80,16 +82,17 @@ priv fn keys(mut v: ui.View<Msg>, page: u64) {
 }
 
 priv fn header(s: State, page: u64, p: look.Palette, mut v: ui.View<Msg>) {
-    v.row("header", ui.Box { h: .Fixed(54.0), gap: 9.0, pad: ui.Insets { left: 17.0, right: 12.0 }, align: .Center }) { mut v =>
+    v.row("header", ui.Box { h: .Fixed(HEADER), gap: 9.0, pad: ui.Insets { left: 17.0, right: if p.sheet.on { 6.0 } else { 12.0 } }, align: .Center }) { mut v =>
         look.icon(mut v, "icon", if s.mode == .Palette { "command" } else { "search" }, look.ICON_PT, p.side_muted)
         let st = v.style(ui.Style { bg: .Some(p.raised), caret_ink: .Some(p.accent), color: .Some(if s.field.value.is_empty() { p.muted } else { p.text }), font: ui.Font.sized(16.0, ui.FACE_REGULAR), pad: ui.Insets {} })
-        v.text_field("query", if s.mode == .Palette { "Run a command" } else if s.mode == .Search { "Search all notes" } else { "Find a note" }, s.field, ui.FieldSpec { h: .Fixed(24.0), style: st }) { move change => .Change(move change) }
+        v.text_field("query", if s.mode == .Palette { "Run a command" } else if s.mode == .Search { "Search all notes" } else { "Find a note" }, s.field, ui.FieldSpec { h: .Fixed(if p.sheet.on { 36.0 } else { 24.0 }), style: st }) { move change => .Change(move change) }
         keys(mut v, page)
         look.icon_button(mut v, "close", look.on_raised(p), "x", "Close", .Dismiss)
     }
 }
 
 priv fn results(s: State, page: u64, width: f32, p: look.Palette, mut v: ui.View<Msg>) {
+    if p.sheet.on && s.mode != .Suggest && !s.rows.is_empty() { slide(s, width, p, mut v) { i, mut v => row_view(s, i, width, p, mut v) }; return }
     let start = std.num.min(s.top, s.rows.len().saturating_sub(page))
     let shown = std.num.min(page, s.rows.len())
     v.stack("list", ui.Box { h: .Fixed(14.0 + look.ROW_HEIGHT * std.num.max(shown, 1).to_f32()) }) { mut v =>
@@ -114,6 +117,33 @@ priv fn more_below(s: State, start: u64, shown: u64, page: u64, p: look.Palette,
     look.scrollbar(mut v, p, start.to_f32() * row, h, s.rows.len().to_f32() * row, { to => .Jump(std.num.min((to / row + 0.5).to_u64(), last)) }, true)
 }
 
+priv fn row_height(s: State, i: u64, p: look.Palette) -> f32 {
+    if !p.sheet.on { look.ROW_HEIGHT } else if s.mode == .Search { line_height(p) * (s.rows[i].excerpts.len() + 1).to_f32() } else { look.TOUCH }
+}
+
+/// The results on a sheet, which follow the finger instead of stepping from row to row.
+priv fn slide(s: State, width: f32, p: look.Palette, mut v: ui.View<Msg>, row: |u64, mut ui.View<Msg>| -> ()) {
+    let room = p.sheet.room(v.height()) - HEADER - 1.0
+    let total: f32 = 16.0
+    for i in 0..s.rows.len() { total += row_height(s, i, p) }
+    let limit = std.num.max(total - room, 0.0)
+    let off = std.num.clamp(s.slid, 0.0, limit)
+    let first: u64 = 0
+    let y: f32 = 8.0 - off
+    while first + 1 < s.rows.len() && y + row_height(s, first, p) < 0.0 { y += row_height(s, first, p); first += 1 }
+    let clip = v.style(ui.Style { clip_children: true })
+    v.col("slide", ui.Box { h: .Fill, pad: ui.Insets { left: 8.0, right: 8.0, top: y }, style: clip }) { mut v =>
+        let i = first
+        while i < s.rows.len() && y < room { row(i, mut v); y += row_height(s, i, p); i += 1 }
+    }
+    v.on_input_masked(ui.InputMask.of(.Wheel)) { move ev =>
+        match ev.kind {
+            .Wheel { dy, .. } => .Send(.Slide(std.num.clamp(off + dy, 0.0, limit)))
+            _ => .Pass
+        }
+    }
+}
+
 priv fn wheel(mut v: ui.View<Msg>, page: u64) {
     v.on_input_masked(ui.InputMask.of(.Wheel)) { move ev =>
         match ev.kind {
@@ -125,7 +155,7 @@ priv fn wheel(mut v: ui.View<Msg>, page: u64) {
 
 pub fn draw<M: std.Clone + std.Storable>(s: State, p: look.Palette, mut v: ui.View<M>, wrap: |move Msg| -> M) {
     if s.mode == .Closed { return }
-    let width = std.num.min(if s.mode == .Search && !s.rows.is_empty() && v.width() >= 852.0 { 1030.0 } else { 620.0 }, v.width() - 32.0)
+    let width = std.num.min(if s.mode == .Search && !s.rows.is_empty() && v.width() >= 852.0 { 1030.0 } else { 620.0 }, v.width() - (if p.sheet.on { 0.0 } else { 32.0 }))
     let room = std.num.max(look.ROW_HEIGHT, v.height() * 0.85 - 124.0)
     let page = if s.mode == .Search { std.num.clamp((room / LINE).to_u64(), 4, 17) }
         else { std.num.min(12u64, (room / look.ROW_HEIGHT).to_u64()) }
@@ -135,6 +165,8 @@ pub fn draw<M: std.Clone + std.Storable>(s: State, p: look.Palette, mut v: ui.Vi
             header(s, page, p, mut v)
             look.divider(mut v, "rule", p)
             if s.mode == .Search { search_view(s, page, width, p, mut v) } else { results(s, page, width, p, mut v) }
+            // There are no keys to explain on a phone.
+            if p.sheet.on { return }
             look.divider(mut v, "line", p)
             v.row("hints", ui.Box { h: .Fixed(36.0), pad: ui.Insets.xy(17.0, 0.0), align: .Center, gap: 18.0 }) { mut v =>
                 if s.mode == .Palette {

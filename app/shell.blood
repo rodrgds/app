@@ -57,7 +57,8 @@ fn State.restart_blink(mut s: State) {
 pub fn shell(s: State, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
     let size = ui.Size { w: s.w, h: s.h }
     sh.window_with(ui.app.MAIN, "rgo-app", ui.app.WindowSpec {
-        kind: .Standard { initial_size: size, min: .Some(if s.mobile.touch { ui.Size { w: 320.0, h: 480.0 } } else { ui.Size { w: 560.0, h: MIN_HEIGHT } }), toolbar: .Unified {} }
+        // The pretend phone floats, so a tiling window manager leaves its size alone.
+        kind: if s.mobile.touch { .FloatingPanel { size, close: .Close } } else { .Standard { initial_size: size, min: .Some(ui.Size { w: 560.0, h: MIN_HEIGHT }), toolbar: .Unified {} } }
         theme: if s.dark { .Dark } else { .Light }
     })
     // Closing the window asks too, so an unsaved note is never lost behind a closed window.
@@ -177,7 +178,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
     } else if s.phone() && !s.hand.write {
         // Opening a note to read it doesn't bring up the keyboard.
         s.refocus = false
-        if !(covered is .None) && s.cover() is .None { cmds.focus(ui.NO_KEY) }
+        if !(covered is .None) && s.cover() is .None { cmds.focus(if s.typing() { s.page_id().child("note").child("editor") } else { ui.NO_KEY }) }
     } else if s.refocus || searching || naming || (seeking && s.seek is .None) || (capturing && !s.capturing()) {
         s.refocus = false
         let main = s.page_id()

@@ -13,6 +13,8 @@ pub struct Sheet {
     /// What the notch and the status bar take from the window, and the keyboard or the home bar.
     pub top: f32 = 0.0
     pub bottom: f32 = 0.0
+    /// Where the page starts that draws it, when that isn't the top of the window.
+    pub inset: f32 = 0.0
     /// As high as the window allows whatever is in it, for contents that come and go.
     pub tall: bool = false
 }
@@ -26,11 +28,11 @@ pub const SHEET_GAP: f32 = 12.0
 const SHEET_RADIUS: f32 = 20.0
 
 /// The room a sheet's contents have in a window this high.
-pub fn Sheet.room(s: Sheet, height: f32) -> f32 { std.num.max(120.0, height - s.top - SHEET_GAP - GRABBER - s.bottom) }
+pub fn Sheet.room(s: Sheet, height: f32) -> f32 { std.num.max(120.0, height - std.num.max(s.top, s.inset) - SHEET_GAP - GRABBER - s.bottom) }
 
 fn sheet<M: std.Clone>(mut v: ui.View<M>, key: str, p: Palette, move close: M, body: |mut ui.View<M>| -> ()) {
     let at = p.sheet
-    let height = v.height()
+    let height = v.height() - at.inset
     let below = std.num.max(at.y, 0.0)
     // Pulled up, it grows instead of leaving the bottom of the screen.
     let foot = at.bottom + std.num.max(-at.y, 0.0)
@@ -38,7 +40,6 @@ fn sheet<M: std.Clone>(mut v: ui.View<M>, key: str, p: Palette, move close: M, b
         overlay: true
         blocks_input: true
         bg: .Some(ui.Color.from_rgb(0x000000, (if p.dark { 0.56 } else { 0.32 }) * at.shade))
-        clip_children: true
     })
     let panel = v.style(ui.Style {
         overlay: true
@@ -55,7 +56,7 @@ fn sheet<M: std.Clone>(mut v: ui.View<M>, key: str, p: Palette, move close: M, b
     // The same path as on the desktop, so what gets the keyboard has the same name.
     let frame = v.open_col("frame", ui.Box { h: .Fixed(height + below), justify: .End })
     defer v.end(move frame)
-    let room = at.room(height) + GRABBER + foot
+    let room = at.room(v.height()) + GRABBER + foot
     let card = v.open_col("card", ui.Box { h: if at.tall { .Fixed(room) } else { .Hug }, max_h: room, style: panel, pad: ui.Insets { bottom: foot } })
     defer v.end(move card)
     v.describe_dialog()

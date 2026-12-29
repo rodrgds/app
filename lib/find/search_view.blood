@@ -2,6 +2,8 @@ namespace find
 
 priv const LINE: f32 = 26.0
 
+priv fn line_height(p: look.Palette) -> f32 { if p.sheet.on { 40.0 } else { LINE } }
+
 priv fn hit_target(mut v: ui.View<Msg>, i: u64, pick: u64, label: str, selected: bool) {
     v.on_click(.Click(i, pick))
     v.describe_click_label(label)
@@ -19,7 +21,7 @@ priv fn group_view(s: State, i: u64, width: f32, p: look.Palette, mut v: ui.View
     let selected = active && row.excerpts.is_empty()
     v.col_ix(i, ui.Box {}) { mut v =>
         let st = match_style(mut v, p, selected)
-        v.row("note", ui.Box { h: .Fixed(LINE), gap: 7.0, pad: ui.Insets.xy(9.0, 0.0), align: .Center, style: st }) { mut v =>
+        v.row("note", ui.Box { h: .Fixed(line_height(p)), gap: 7.0, pad: ui.Insets.xy(9.0, 0.0), align: .Center, style: st }) { mut v =>
             look.icon(mut v, "icon", icon_of(row.path), look.UI_PT, if active { p.accent } else { p.side_muted })
             marked(mut v, "title", row.title, row.marks, p.text, look.UI_PT, p, width - 94.0)
             if row.count > 0 { look.shortcut(mut v, "count", p, "${row.count}") }
@@ -29,7 +31,7 @@ priv fn group_view(s: State, i: u64, width: f32, p: look.Palette, mut v: ui.View
             let item = row.excerpts[j]
             let chosen = active && s.pick == j
             let style = match_style(mut v, p, chosen)
-            v.row_ix(j, ui.Box { h: .Fixed(LINE), gap: 8.0, pad: ui.Insets.xy(9.0, 0.0), align: .Center, style }) { mut v =>
+            v.row_ix(j, ui.Box { h: .Fixed(line_height(p)), gap: 8.0, pad: ui.Insets.xy(9.0, 0.0), align: .Center, style }) { mut v =>
                 let number = v.style(ink(p.muted, 11.0))
                 v.text_box("line", "${item.line + 1}", .Fixed(24.0), .Hug, number)
                 marked(mut v, "snippet", item.text, item.marks, if chosen { p.text } else { p.side_muted }, 13.0, p, width - 64.0)
@@ -69,6 +71,7 @@ priv fn search_view(s: State, page: u64, width: f32, p: look.Palette, mut v: ui.
         v.col("empty", ui.Box { pad: ui.Insets.xy(17.0, 7.0) }) { mut v => v.text_box("prompt", prompt, .Fill, .Fixed(look.ROW_HEIGHT), v.style(ink(p.muted, 13.0))) }
         return
     }
+    if p.sheet.on { slide(s, width, p, mut v) { i, mut v => group_view(s, i, width, p, mut v) }; return }
     let wide = width >= 820.0
     let h = LINE * page.to_f32() + 14.0
     let start = std.num.min(s.top, first_page_row(s, s.rows.len() - 1, page))

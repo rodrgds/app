@@ -65,7 +65,7 @@ pub fn section_label<M>(mut v: ui.View<M>, key: str, p: Palette, label: str) {
 /// `rest` below 1 keeps a button quiet until the pointer or the keyboard is on it.
 pub fn icon_button<M>(mut v: ui.View<M>, key: str, p: Palette, name: str, label: str, move msg: M, rest: f32 = 1.0) {
     let st = v.style(ui.Style { opacity: rest, hover_opacity: .Some(1.0), ..plain(p) })
-    let size = ui.Sizing.Fixed(28.0)
+    let size = ui.Sizing.Fixed(if p.sheet.on { TOUCH } else { 28.0 })
     v.row(key, ui.Box { w: size, h: size, align: .Center, justify: .Center, style: st }) { mut v =>
         icon(mut v, "icon", name, ICON_PT, p.side_muted)
     }
@@ -96,7 +96,7 @@ pub fn text_button<M>(mut v: ui.View<M>, key: str, p: Palette, label: str, kind:
         pad: ui.Insets.xy(12.0, 0.0)
         ..base
     })
-    v.button_box(key, label, .Hug, .Fixed(ROW_HEIGHT), st, move msg)
+    v.button_box(key, label, .Hug, .Fixed(if p.sheet.on { TOUCH } else { ROW_HEIGHT }), st, move msg)
 }
 
 /// A quiet tag by default. Attach v.on_click after the chip to make it interactive.

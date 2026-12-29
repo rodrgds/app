@@ -38,7 +38,7 @@ pub fn page_button<M>(mut v: ui.View<M>, key: str, p: Palette, name: str, label:
         border: .Some(p.edge), border_w: 1.0, radius: RADIUS
     }))
     let pad = ui.Insets { left: if name.is_empty() { 11.0 } else { 9.0 }, right: 11.0 }
-    v.row(key, ui.Box { w: .Hug, h: .Fixed(30.0), gap: 6.0, align: .Center, pad, style: st }) { mut v =>
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(if p.sheet.on { TOUCH } else { 30.0 }), gap: 6.0, align: .Center, pad, style: st }) { mut v =>
         if !name.is_empty() { icon(mut v, "icon", name, 14.0, p.side_muted) }
         let text = v.style(ui.Style { color: .Some(p.text), font: ui.Font.sized(13.0, ui.FACE_MEDIUM), text_trim: .Cap })
         v.text("label", label, text)

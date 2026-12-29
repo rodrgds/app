@@ -1,0 +1,13 @@
+namespace edit
+
+test "a list button turns a line into an item and back, and swaps one kind for the other" {
+    provide { look.Metrics.Fixed } {
+        let s = at("one\n", 0, 3)
+        s.toggle_list("- [ ] ")
+        assert s.doc.text() == "- [ ] one\n"
+        s.toggle_list("- ")
+        assert s.doc.text() == "- one\n"
+        s.toggle_list("- ")
+        assert s.doc.text() == "one\n"
+    }
+}

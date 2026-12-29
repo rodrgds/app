@@ -169,6 +169,7 @@ pub fn ends_in(path: str, ext: str) -> bool { std.text.lower(std.path.extension(
 /// Lay the current note out for the window's size.
 pub fn State.fit(mut s: State) needs { std.sys.Fs, ui.WindowHost } {
     if s.host == 0 { return }
+    if s.phone() { s.side.width = s.drawer_width() }
     s.fit_place()
     let .Some(i) = s.current() else { return }
     let room = s.page_width()

@@ -59,7 +59,7 @@ pub enum Panel { None, Menu, Tabs }
 
 /// Whose sheet is on screen.
 @derive(Copy, Eq)
-enum Cover { None, Find, Name, Board, Site, Menu, Tabs }
+enum Cover { None, Find, Name, Task, Board, Site, Menu, Tabs }
 
 pub struct Hand {
     hold: Hold = .None
@@ -147,6 +147,7 @@ fn State.drawer_width(s: State) -> f32 { std.num.min(320.0, s.w - 56.0) }
 fn State.cover(s: State) -> Cover {
     if s.finding() { return .Find }
     if s.naming is .Some(n) && !n.here { return .Name }
+    if s.capturing() { return .Task }
     let id = s.place()
     if id == TASKS && s.planner is .Some(pl) && board.covered(pl.board) { return .Board }
     if is_site(id) && site.in_panel(s.site) { return .Site }
@@ -160,12 +161,21 @@ fn State.sheet_height(s: State, c: Cover) -> f32 {
     let foot = look.GRABBER + s.sheet_foot()
     match c {
         .None => 0.0
-        .Find | .Site => s.h - s.mobile.top - look.SHEET_GAP
+        .Find | .Site => s.h - s.sheet_top()
         .Name => foot + 72.0
+        .Task => foot + 130.0
         .Menu => foot + MENU_ROW * menu().len().to_f32()
         .Tabs => foot + TAB_ROW + s.tab_room()
-        .Board => std.num.min(s.h, 460.0 + s.mobile.keyboard)
+        .Board => if s.planner is .Some(pl) { std.num.min(foot + board.sheet_height(pl.board), s.h - s.sheet_top()) } else { 0.0 }
     }
+}
+
+/// Where the highest sheet ends.
+fn State.sheet_top(s: State) -> f32 { std.num.max(s.mobile.top, s.sheet_inset()) + look.SHEET_GAP }
+
+/// Sheets of a page are drawn by it, so they start below the header.
+fn State.sheet_inset(s: State) -> f32 {
+    if s.cover() is .Board | .Site { s.bar() + (if s.notice.is_empty() { 0.0 } else { 40.0 }) } else { 0.0 }
 }
 
 fn State.tab_room(s: State) -> f32 { std.num.min(TAB_ROW * s.tabs.len().to_f32(), s.h * 0.55) }
@@ -177,7 +187,7 @@ fn State.sheet(s: State) -> look.Sheet {
     let height = std.num.max(s.sheet_height(c), 1.0)
     // One that just opened hasn't been placed yet.
     let y = if s.reduced { 0.0 } else if c != s.hand.cover { height } else { s.hand.sheet.x }
-    look.Sheet { on: true, y, shade: 1.0 - std.num.clamp(y / height, 0.0, 1.0), top: s.mobile.top, bottom: s.sheet_foot(), tall: c is .Find | .Site }
+    look.Sheet { on: true, y, shade: 1.0 - std.num.clamp(y / height, 0.0, 1.0), top: s.mobile.top, bottom: s.sheet_foot(), inset: s.sheet_inset(), tall: c is .Find | .Site }
 }
 
 /// Bring a sheet that just opened up from the bottom. Called after every message.
@@ -205,7 +215,7 @@ fn State.leave_sheet(mut s: State) {
 fn State.closing(s: State) -> Msg {
     match s.hand.cover {
         .Find => .Find(.Dismiss)
-        .Board => .Board(.Dismiss)
+        .Board | .Task => .Board(.Dismiss)
         .Site => .Site(.Edit(.Close))
         .Name => .Dismiss
         _ => .Panel(.None)
@@ -218,7 +228,7 @@ fn State.dismisses(s: State, msg: Msg) -> bool {
     match s.hand.cover {
         .None => false
         .Find => msg is .Find(.Dismiss)
-        .Board => msg is .Board(.Dismiss)
+        .Board | .Task => msg is .Board(.Dismiss)
         .Site => msg is .Site(.Edit(.Close))
         .Name => msg is .Dismiss
         _ => msg is .Panel(.None)
@@ -337,9 +347,11 @@ fn State.decide(mut s: State) {
             if s.row_under(s.hand.y0) is .Some(i) { s.hand.hold = .Row(i); s.hand.row_at = i; s.hand.row = motion.rest(0.0); s.hand.grip = s.hand.x }
             return
         }
-        // What scrolls inside a tall sheet keeps scrolling. Its top strip and field always move the sheet.
-        let tall = s.hand.cover is .Find | .Site
-        if !tall || s.hand.y0 < s.mobile.top + look.SHEET_GAP + look.GRABBER + 56.0 { s.grab_sheet() }
+        // What scrolls inside a tall sheet keeps scrolling. Its top strip and field always move the
+        // sheet, and so does pulling down what is at its top already.
+        let tall = s.sheet_height(s.hand.cover) >= s.h - s.sheet_top()
+        let top = s.hand.cover is .Find && dy > 0.0 && find.at_top(s.find)
+        if !tall || top || s.hand.y0 < s.sheet_top() + look.GRABBER + 56.0 { s.grab_sheet() }
         return
     }
     if level {

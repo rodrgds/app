@@ -108,7 +108,7 @@ priv fn highlights(mut v: ui.View<Msg>, q: Quick, width: f32, p: look.Palette) {
 
 priv fn quick_footer(mut v: ui.View<Msg>, s: State, q: Quick, width: f32, p: look.Palette) {
     let clip = v.style(ui.Style { clip_children: true })
-    v.row("actions", ui.Box { h: .Fixed(32.0), align: .Center, gap: 6.0 }) { mut v =>
+    v.row("actions", ui.Box { h: .Fixed(if p.sheet.on { look.TOUCH } else { 32.0 }), align: .Center, gap: 6.0 }) { mut v =>
         v.row("options", ui.Box { h: .Fill, gap: 5.0, align: .Center, style: clip }) { mut v =>
             if !q.choices.is_empty() {
                 for i in 0..q.choices.len() {
@@ -131,17 +131,17 @@ priv fn quick_footer(mut v: ui.View<Msg>, s: State, q: Quick, width: f32, p: loo
                 }
             }
         }
-        look.text_button(mut v, "cancel", p, "Cancel", .Plain, .Dismiss)
+        if !p.sheet.on { look.text_button(mut v, "cancel", p, "Cancel", .Plain, .Dismiss) }
         look.text_button(mut v, "submit", p, "Add task", .Primary, .Submit)
     }
 }
 
 priv fn composer(mut v: ui.View<Msg>, s: State, q: Quick, width: f32, p: look.Palette) {
     let box = v.style(ui.Style { bg: .Some(p.raised), radius: look.RADIUS })
-    v.col("composer", ui.Box { h: .Fixed(106.0), gap: 10.0, style: box, pad: ui.Insets.xy(12.0, 12.0) }) { mut v =>
+    v.col("composer", ui.Box { h: .Fixed(if p.sheet.on { 126.0 } else { 106.0 }), gap: 10.0, style: box, pad: ui.Insets.xy(12.0, 12.0) }) { mut v =>
         let base = look.input_style(p, q.field.value.is_empty())
         let backdrop = v.style(ui.Style { pad: ui.Insets {}, ..base })
-        v.stack("entry", ui.Box { h: .Fixed(40.0), style: backdrop }) { mut v =>
+        v.stack("entry", ui.Box { h: .Fixed(if p.sheet.on { 48.0 } else { 40.0 }), style: backdrop }) { mut v =>
             highlights(mut v, q, width, p)
             let st = v.style(ui.Style { bg: .Some(ui.Color.clear()), border_w: 0.0, ..base })
             v.text_field("task", "Task name", q.field, ui.FieldSpec { h: .Fill, style: st }) { move change =>

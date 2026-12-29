@@ -185,7 +185,7 @@ priv fn choice_button(mut v: ui.View<Msg>, key: str, name: str, selected: bool, 
         radius: look.RADIUS, pad: ui.Insets.xy(8.0, 0.0), hover_bg: .Some(p.active)
         bg: .Some(if selected { p.raised.mix_srgb(ink, 0.16) } else { ui.Color.clear() }), ..base
     })
-    v.button_box(key, name, .Hug, .Fixed(28.0), st, move msg)
+    v.button_box(key, name, .Hug, .Fixed(if p.sheet.on { 40.0 } else { 28.0 }), st, move msg)
     v.describe_radio(selected)
 }
 
@@ -203,10 +203,11 @@ priv fn sublist(mut v: ui.View<Msg>, d: Detail, width: f32, p: look.Palette) {
     }
     for i in start..std.num.min(start + 3, d.children.len()) {
         let child = d.children[i]
-        v.row_ix(i, ui.Box { h: .Fixed(26.0), gap: 8.0, align: .Center }) { mut v =>
+        v.row_ix(i, ui.Box { h: .Fixed(if p.sheet.on { 36.0 } else { 26.0 }), gap: 8.0, align: .Center }) { mut v =>
             look.task_checkbox(mut v, "check", p, child.title, child.completed, child.priority, .Toggle(child.id.clone()))
             label(mut v, "name", child.title, font(if child.completed { p.muted } else { p.text }, look.UI_PT), width - 94.0)
         }
+        if p.sheet.on { v.on_click(.Toggle(child.id.clone())) }
     }
     v.row("new", ui.Box { h: .Fixed(34.0), align: .Center, gap: 8.0 }) { mut v =>
         edit_field(mut v, "child", "New subtask", d.child, .Child, p)
@@ -214,11 +215,14 @@ priv fn sublist(mut v: ui.View<Msg>, d: Detail, width: f32, p: look.Palette) {
     }
 }
 
+priv fn line_height(p: look.Palette) -> f32 { if p.sheet.on { look.TOUCH } else { 34.0 } }
+
 /// One line of the form: what it is, then its value.
 priv fn entry(mut v: ui.View<Msg>, key: str, name: str, p: look.Palette, body: |mut ui.View<Msg>| -> ()) {
-    v.row(key, ui.Box { h: .Fixed(34.0), align: .Center, gap: 4.0 }) { mut v =>
+    let h = ui.Sizing.Fixed(line_height(p) * (if p.sheet.on && key == "repeat" { 2.0 } else { 1.0 }))
+    v.row(key, ui.Box { h, align: .Center, gap: 4.0 }) { mut v =>
         let st = v.style(font(p.side_muted, 13.0, ui.FACE_MEDIUM))
-        v.text_box("label", name, .Fixed(76.0), .Fixed(34.0), st)
+        v.text_box("label", name, .Fixed(76.0), h, st)
         body(mut v)
     }
 }
@@ -232,9 +236,22 @@ priv fn date_entry(mut v: ui.View<Msg>, d: Detail, deadline: bool, today: str, p
     }
 }
 
+priv const REPEATS: [str; 6] = ["Never", "Daily", "Weekdays", "Weekly", "Monthly", "Yearly"]
+
 priv fn repeat_options(mut v: ui.View<Msg>, d: Detail, p: look.Palette) {
     let selected = if d.repeat is .Some(r) { r.frequency.clone() } else { "never" }
-    for name in ["Never", "Daily", "Weekdays", "Weekly", "Monthly", "Yearly"] {
+    if p.sheet.on {
+        // They don't fit side by side on a phone.
+        v.col("lines", ui.Box { h: .Fill }) { mut v =>
+            for line in 0..2 {
+                v.row_ix(line, ui.Box { h: .Fixed(look.TOUCH), gap: 4.0, align: .Center }) { mut v =>
+                    for name in REPEATS[line * 3..line * 3 + 3] { choice_button(mut v, name, name, name.lower() == selected, p.cyan, p, .Edit(.Frequency(name.lower()))) }
+                }
+            }
+        }
+        return
+    }
+    for name in REPEATS {
         let key = name.lower()
         choice_button(mut v, key, name, key == selected, p.cyan, p, .Edit(.Frequency(key.clone())))
     }
@@ -242,8 +259,8 @@ priv fn repeat_options(mut v: ui.View<Msg>, d: Detail, p: look.Palette) {
 
 // The standard look.modal card clips to the window. Keep all controls
 // reachable on a short screen without introducing scroll on a tall one.
-priv fn modal_body(mut v: ui.View<Msg>, key: str, box: ui.Box, inset: f32, needed: f32, body: |mut ui.View<Msg>| -> ()) {
-    let room = std.num.max(60.0, v.height() - inset - std.num.min(128.0, v.height() * 0.15) - 18.0)
+priv fn modal_body(mut v: ui.View<Msg>, key: str, box: ui.Box, inset: f32, needed: f32, p: look.Palette, body: |mut ui.View<Msg>| -> ()) {
+    let room = if p.sheet.on { p.sheet.room(v.height()) } else { std.num.max(60.0, v.height() - inset - std.num.min(128.0, v.height() * 0.15) - 18.0) }
     if room < needed {
         let clip = v.style(ui.Style { clip_children: true })
         v.scroll(key, ui.Box { h: .Fixed(room), style: clip, ..box }) { mut v => body(mut v) }
@@ -252,12 +269,23 @@ priv fn modal_body(mut v: ui.View<Msg>, key: str, box: ui.Box, inset: f32, neede
     }
 }
 
+priv fn detail_height(d: Detail, touch: bool) -> f32 {
+    let children = if d.original.parent_id == "" { 78.0 + (if touch { 44.0 } else { 34.0 }) * std.num.min(3, d.children.len()).to_f32() } else { 0.0 }
+    children + (if touch { 540.0 } else { 422.0 })
+}
+
+/// How high the sheet a phone shows over the page wants to be, without its grabber.
+pub fn sheet_height(s: State) -> f32 {
+    if s.picker is .Some { return 424.0 }
+    if s.detail is .Some(d) { return if d.browse { 56.0 + 47.0 * 7.0 } else { detail_height(d, true) } }
+    if s.more != "" { 200.0 } else { 130.0 }
+}
+
 priv fn detail_modal(mut v: ui.View<Msg>, s: State, d: Detail, today: str, width: f32, p: look.Palette) {
     if d.browse { projects_picker(mut v, s, d, p); return }
     look.modal(mut v, "detail", p, 628.0, .Dismiss) { mut v =>
         let st = v.style(font(p.side_muted, 13.0, ui.FACE_MEDIUM))
-        let children = if d.original.parent_id == "" { 78.0 + 34.0 * std.num.min(3, d.children.len()).to_f32() } else { 0.0 }
-        modal_body(mut v, "form", ui.Box { gap: 8.0, pad: ui.Insets.xy(20.0, 16.0) }, s.inset_y, 422.0 + children) { mut v =>
+        modal_body(mut v, "form", ui.Box { gap: 8.0, pad: ui.Insets.xy(20.0, 16.0) }, s.inset_y, detail_height(d, p.sheet.on), p) { mut v =>
             v.row("head", ui.Box { h: .Fixed(28.0), align: .Center }) { mut v =>
                 v.text("heading", "Task", st)
                 v.spacer("gap", .Fill, .Fill)
@@ -316,7 +344,7 @@ priv fn projects_picker(mut v: ui.View<Msg>, s: State, d: Detail, p: look.Palett
                 let text = if name == "" { "Inbox" } else { name.clone() }
                 let selected = name == d.project.value
                 let style = v.style(look.focus(p, ui.Style { hover_bg: .Some(p.hover), pressed_bg: .Some(p.hover), radius: look.RADIUS }))
-                v.row_ix(i, ui.Box { h: .Fixed(34.0), gap: 9.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0), style }) { mut v =>
+                v.row_ix(i, ui.Box { h: .Fixed(line_height(p)), gap: 9.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0), style }) { mut v =>
                     project_mark(mut v, s, name, p)
                     label(mut v, "name", text, font(p.text, look.UI_PT), 234.0)
                     v.spacer("gap", .Fill, .Fixed(1.0))

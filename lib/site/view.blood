@@ -150,7 +150,9 @@ priv fn toolbar(mut v: ui.View<Msg>, s: State, focus: ui.Id, p: look.Palette) {
             if s.creating { look.text_button(mut v, "cancel", p, "Cancel", .Plain, .Cancel) }
             else {
                 if s.page == .CV && width(s) > 400.0 { look.text_button(mut v, "skills", p, "New skills", .Plain, .New(focus, "Skills")) }
-                look.text_button(mut v, "new", p, "New ${s.singular}", .Primary, .New(focus, ""))
+                // On a phone the round button is the loud one.
+                if p.sheet.on { look.page_button(mut v, "new", p, "plus", "New ${s.singular}", .New(focus, "")) }
+                else { look.text_button(mut v, "new", p, "New ${s.singular}", .Primary, .New(focus, "")) }
             }
         }
         v.row("search", ui.Box { h: .Fixed(36.0), align: .Center, gap: 8.0 }) { mut v =>
