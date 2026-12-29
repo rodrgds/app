@@ -1,0 +1,120 @@
+#!/usr/bin/env python3
+"""Write a small invented vault, with dates around today, to try the app without your own notes.
+
+    tools/demo FOLDER      the folder must not exist yet
+"""
+import json, pathlib, shutil, sys
+from datetime import date, timedelta
+
+if len(sys.argv) != 2: sys.exit(__doc__)
+root = pathlib.Path(sys.argv[1]).expanduser()
+if root.exists(): sys.exit(f"{root} is already there")
+today = date.today()
+day = lambda n: (today + timedelta(days=n)).isoformat()
+quarter = lambda d: f"{d.year}-Q{(d.month - 1) // 3 + 1}"
+
+def note(path, text):
+    file = root / path
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text(text.lstrip("\n"), encoding="utf-8")
+
+note("notes/Low tide.md", """
+---
+pinned: true
+cover: "[[dunes.jpg]]"
+---
+An essay about the hour when the sea gives the beach back.
+
+## What I want to say
+
+- The best walks have no destination
+- Tide tables are a kind of calendar
+
+> Start with the sound, not the view.
+""")
+note("notes/How a photo gets online.md", """
+---
+pinned: true
+color: blue
+---
+Every picture takes the same way. Only the last step is mine to decide.
+
+```mermaid
+flowchart LR
+  A[Shoot] --> B{Good one?}
+  B -->|Yes| C[Develop]
+  B -->|No| D[(Archive)]
+  C --> E[Write a caption]
+  E --> F([Publish])
+```
+
+And this is what happens when I press the button:
+
+```mermaid
+sequenceDiagram
+  participant P as Phone
+  participant S as Server
+  participant W as Website
+  P->>S: Save the note
+  S-->>P: Saved
+  S->>W: Publish
+```
+""")
+note("notes/Packing list.md", "- [x] Rain jacket\n- [x] Film, four rolls\n- [ ] Head torch\n- [ ] Tide table\n- [ ] Something sweet\n")
+note("notes/Fjord trip.md", """
+---
+cover: "[[fjord.jpg]]"
+---
+Two days by ferry, one night on the water. [[Packing list]] is almost done.
+
+| Leg | Hours |
+| --- | --- |
+| Harbour to island | 3 |
+| Island to village | 5 |
+""")
+note("notes/Books to read.md", "---\ncolor: green\n---\n1. A field guide to lichens\n2. The slow library\n3. Letters from a lighthouse\n")
+note("notes/Ideas.md", "---\ncolor: orange\n---\nA calendar that only shows **light and tides**.\n\nPostcards you can plant.\n")
+note("notes/Darkroom.md", "---\ncover: \"[[dusk.jpg]]\"\n---\nDeveloper at 20 degrees, *nine and a half minutes*. Stop, fix, wash. Hang them in the bathroom and leave the door open.\n")
+note("notes/Forest loop.md", '---\ncover: "[[forest.jpg]]"\n---\nTwelve kilometres, mostly shade. Best in October.\n')
+for name, about in [("Ana Lima", "Runs the darkroom."), ("Jonas Berg", "Knows every ferry."), ("Mira Okafor", "Reads the first draft.")]:
+    note(f"notes/{name}.md", f"---\ntags:\n  - person\n---\n{about}\n")
+note("notes/Essay plan.canvas", json.dumps({
+    "nodes": [
+        {"id": "a", "type": "text", "x": 0, "y": 0, "width": 260, "height": 100, "color": "2", "text": "# Low tide\nWhat is it about?"},
+        {"id": "b", "type": "text", "x": 380, "y": -140, "width": 260, "height": 90, "text": "The **sound** before the view"},
+        {"id": "c", "type": "text", "x": 380, "y": 20, "width": 260, "height": 90, "text": "Tide tables as calendars"},
+        {"id": "d", "type": "file", "x": 740, "y": -140, "width": 330, "height": 230, "file": "attachments/dunes.jpg"},
+        {"id": "e", "type": "text", "x": 0, "y": 200, "width": 260, "height": 90, "color": "4", "text": "- [x] Walk it twice\n- [ ] Ask Ana"}],
+    "edges": [
+        {"id": "1", "fromNode": "a", "fromSide": "right", "toNode": "b", "toSide": "left"},
+        {"id": "2", "fromNode": "a", "fromSide": "right", "toNode": "c", "toSide": "left"},
+        {"id": "3", "fromNode": "b", "fromSide": "right", "toNode": "d", "toSide": "left"},
+        {"id": "4", "fromNode": "a", "fromSide": "bottom", "toNode": "e", "toSide": "top"}]}, indent=1))
+
+note(f"daily/{day(-1)}.md", "- [ ] Send the print proofs ^proofs\n- [x] Pick up the negatives ^film\n\nRain until noon, then that low yellow light.\n")
+note(f"daily/{day(0)}.md", "- [ ] Select photos for [[Low tide]] #editing ^photos\n- [ ] Water the plants ^water\n- [x] Reserve the studio ^book\n\nFound the old map behind the bookcase.\n")
+note(f"daily/{day(1)}.md", "- [ ] Finish the first draft of Low tide #writing ^draft\n- [ ] Pack the film camera ^pack\n")
+note(f"daily/{day(3)}.md", "- [ ] Walk the dunes at low tide ^walk\n")
+for n in (4, 6, 9, 11, 16, 20, 25, 31, 38, 45): note(f"daily/{day(-n)}.md", "A few lines about the day.\n" * (1 + n % 12))
+note("inbox/Tasks.md", "- [ ] Return the library books ^books\n- [ ] Find a frame for the map ^frame\n- [ ] Print a contact sheet ^print\n")
+first = date(today.year, (today.month - 1) // 3 * 3 + 1, 1)
+note(f"quarters/{quarter(first)}.md", "- [x] Walk the western trail\n- [x] Set up a home darkroom\n- [ ] Publish a photo essay\n- [ ] Finish the watercolour course\n")
+note(f"quarters/{quarter(first - timedelta(days=1))}.md", "- [x] Learn to develop film\n- [x] Swim twice a week\n")
+note(f"quarters/{quarter(first + timedelta(days=95))}.md", "- [ ] Two weeks by ferry\n- [ ] Print a small book\n")
+note("_setup/tasks.json", json.dumps({"version": 1, "slots": {}, "byId": {
+    "photos": {"priority": "P1", "project": "Studio", "description": "Five frames. Start with the lighthouse.", "deadline": day(5)},
+    "pack": {"priority": "P3", "project": "Field trips"}, "walk": {"project": "Field trips"},
+    "water": {"repeat": {"frequency": "weekly", "interval": 1, "mode": "scheduledDate", "ends": "never"}},
+    "draft": {"project": "Studio", "priority": "P2"}, "proofs": {"project": "Studio", "priority": "P2"},
+    "print": {"parentId": "photos"}, "film": {"project": "Studio"}, "book": {"project": "Studio"}}}, indent=1))
+note("_setup/Calendar/events.json", json.dumps({"version": 1, "day": day(0), "events": [
+    {"title": "Editorial review", "calendarName": "Studio", "start": f"{day(0)}T10:00:00Z", "end": f"{day(0)}T10:30:00Z", "allDay": False},
+    {"title": "Ferry to the island", "calendarName": "Trips", "start": f"{day(3)}T08:15:00Z", "end": f"{day(3)}T11:15:00Z", "allDay": False}]}, indent=1))
+note(".obsidian/plugins/belki-today/data.json", json.dumps({"settings": {
+    "projectRegistry": ["Studio", "Field trips"], "projectIcons": {"Studio": "camera", "Field trips": "map"}}}))
+note("site/posts/low-tide.md", f"---\nslug: low-tide\ntitle: Low tide\ndescription: The hour when the sea gives the beach back.\npublishedAt: {day(-2)}\ntags: [walking, photos]\n---\nStart with the sound, not the view.\n")
+note("site/posts/nine-and-a-half-minutes.md", f"---\nslug: nine-and-a-half-minutes\ntitle: Nine and a half minutes\ndescription: Developing film in a bathroom.\npublishedAt: {day(-40)}\ntags: [film]\n---\nThe door has to stay shut.\n")
+
+(root / "attachments").mkdir()
+for picture in (pathlib.Path(__file__).parent.parent / "assets/demo").glob("*.jpg"): shutil.copy(picture, root / "attachments")
+print(f"Made {root}")
