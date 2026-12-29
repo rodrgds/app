@@ -52,3 +52,17 @@ test "all day events span dates up to the exclusive end and only safe call links
         assert meeting_link("https://zoom.us/redirect") == ""
     }
 }
+
+test "BOM and YAML document end delimit tasks and goals on physical lines" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("tinta-yaml")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let root = temp.path()
+        let raw = "\u{feff}--- \r\n  ...\r\n- [ ] Hidden\r\n... \r\n- [ ] Visible\r\n"
+        let _ = vault.create(root, INBOX, raw)?
+        let _ = vault.create(root, "quarters/2027-Q1.md", raw)?
+        let s = load(root, "2027-01-03")?
+        assert s.tasks.len() == 1 && s.tasks[0].line == 4
+        assert s.goals.len() == 1 && s.goals[0].line == 4
+    }
+}

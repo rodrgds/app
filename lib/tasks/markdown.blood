@@ -8,15 +8,16 @@ priv struct Scan {
 
 /// Shared by parsing and section insertion, so examples cannot receive new tasks.
 priv fn visible(mut state: Scan, line: str, i: u64, goal: bool) -> bool {
-    let trimmed = line.trim()
-    if i == 0 && (line == "---" || goal && trimmed == "---") {
+    let delimiter = line.trim_end_view()
+    if i == 0 && (delimiter == "---" || delimiter == "\u{feff}---") {
         state.yaml = true
         return false
     }
     if state.yaml {
-        if trimmed == "---" || (!goal && trimmed == "...") { state.yaml = false }
+        if delimiter == "---" || delimiter == "..." { state.yaml = false }
         return false
     }
+    let trimmed = line.trim()
     if state.fence != "" {
         if trimmed.starts_with(state.fence) && trimmed.replace(state.fence[0..1], "") == "" {
             state.fence = ""
