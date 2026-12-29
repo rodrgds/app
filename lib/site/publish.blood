@@ -1,0 +1,126 @@
+namespace site
+
+/// JS Date.toISOString always emits exactly three fractional digits.
+priv fn iso(now: std.time.Timestamp) -> str {
+    let utc = std.time.utc(now)
+    let ms = "${1000 + utc.time.nano / 1000000}"
+    "${std.time.format_date(utc.date)}T${std.time.format_time(utc.time)}.${ms[1..]}Z"
+}
+
+pub fn snapshot(text: str, now: std.time.Timestamp) -> str {
+    let data = Snapshot { version: 1, stamp: iso(now), text: text.clone() }
+    "${std.json.encode_pretty(data)}\n"
+}
+
+/// Pass the same instant in UTC and local time. Apply requests in order,
+/// using the versions read by the host. Stop on the first failure.
+pub fn publication(request: Request, text: str, now: std.time.Timestamp, local: std.time.DateTime,
+    mut out: Vec<Action>) fails { Error } {
+    let path = request.path
+    let dest = snapshot_path(path) ?? fail .Invalid
+    if std.hash.blake3(text) != request.expected { fail .Changed }
+    let clean = vault.remove_property(text, "publish") ?? fail .BadHeader
+    if request.operation == .Unpublish {
+        let draft = vault.remove_property(clean, "published") ?? fail .BadHeader
+        if !request.exists { fail .Changed }
+        out.push(.DeleteSnapshot(move dest))
+        out.push(.Write { path: path.clone(), text: move draft })
+        return
+    }
+    if !check(path, text).is_empty() { fail .Invalid }
+    let time = std.time.format_time(local.time)
+    let stamp = "${std.time.format_date(local.date)}T${time[..5]}"
+    let exact = vault.set_property(clean, "published", .Text(move stamp)) ?? fail .BadHeader
+    if !check(path, exact).is_empty() { fail .Invalid }
+    let side = snapshot(exact, now)
+    out.push(.Write { path: path.clone(), text: move exact })
+    if request.exists { out.push(.Write { path: move dest, text: move side }) }
+    else { out.push(.Create { path: move dest, text: move side }) }
+}
+
+pub struct Asset {
+    /// Source path supplied by the app. For pasted bytes use a temporary file.
+    pub from: str
+    pub original: str
+    pub mime: str
+    pub name: Option<str> = .None
+    pub w: u64 = 0
+    pub h: u64 = 0
+    pub alt: str = ""
+    /// Empty to insert an embed into the body, otherwise a picture property.
+    pub key: str = ""
+}
+
+pub fn suggested_name(original: str) -> str {
+    let file = leaf(original)
+    let dot = file.rfind(".") ?? file.len()
+    let stem = slugify(if dot > 0 { file[..dot].clone() } else { file.clone() })
+    if stem == "image" || stem.starts_with("pasted-image") { "" } else { stem }
+}
+
+priv fn extension(original: str) -> str {
+    let file = leaf(original)
+    let dot = file.rfind(".") ?? return ".png"
+    if dot == 0 || dot + 1 == file.len() || file.len() - dot > 6 { return ".png" }
+    for i in dot + 1..file.len() { if !std.text.is_ascii_alnum(file.byte(i)) { return ".png" } }
+    file[dot..].lower()
+}
+
+priv fn asset_name(s: State, media: Media, asset: Asset, now: std.time.Timestamp) -> str {
+    let stem = if asset.name is .Some(name) { slugify(name) } else { suggested_name(asset.original) }
+    if stem.is_empty() {
+        let stamp = iso(now)
+        let clean = stamp[..19].clone().replace("-", "").replace(":", "").replace("T", "-")
+        stem = "pasted-$clean"
+    }
+    let ext = extension(asset.original)
+    let name = "$stem$ext"
+    let n: u64 = 2
+    while s.files.contains("site/assets/$name") || media.names.contains(name) {
+        name = "$stem-$n$ext"
+        n += 1
+    }
+    name
+}
+
+priv fn append_media(raw: str, id: u64, name: str, asset: Asset) -> str fails { Error } {
+    let root = std.json.Cursor.new(raw)
+    let end: u64 = 0
+    let comma = ""
+    while (root.next_field() ?? fail .BadMedia) is .Some(field) {
+        if !field.key_eq("files") { continue }
+        if end != 0 { fail .BadMedia }
+        let files = field.value
+        while (files.next_elem() ?? fail .BadMedia).is_some() { comma = "," }
+        end = root.offset() - 1
+    }
+    if end == 0 || !root.at_end() { fail .BadMedia }
+    let dimensions = if asset.w > 0 && asset.h > 0 { ",\"width\":${asset.w},\"height\":${asset.h}" } else { "" }
+    let entry = "{\"id\":$id,\"file\":${std.json.encode(name)},\"mimeType\":${std.json.encode(asset.mime)},\"alt\":${std.json.encode(asset.alt)},\"contrast\":null,\"darkVariant\":null,\"folder\":null$dimensions}"
+    let json = std.json.Value.parse("${raw[..end]}$comma$entry${raw[end..]}") ?? fail .BadMedia
+    "${std.json.encode_pretty(json)}\n"
+}
+
+/// media_text is the latest media.json, or empty only for a missing file.
+/// The host must create the copy exclusively before saving the index.
+pub fn insert_picture(s: State, asset: Asset, media_text: str, now: std.time.Timestamp,
+    mut out: Vec<Action>) fails { Error } {
+    if !asset.mime.starts_with("image/") || asset.from == "" { fail .NotPicture }
+    let exists = s.files.contains(MEDIA) || media_text != ""
+    if exists && media_text == "" { fail .BadMedia }
+    let raw = if exists { media_text.clone() } else { r#"{"version":1,"files":[]}"# }
+    let problems: Vec<str> = []
+    let media = read_media(raw, mut problems)
+    if !problems.is_empty() || media.next > 9007199254740991 { fail .BadMedia }
+    let name = asset_name(s, media, asset, now)
+    let json = append_media(raw, media.next, name, asset)?
+    let follow = if asset.key == "" { Action.Insert("![[$name]]") } else {
+        let .Some(ed) = s.editor else { fail .Changed }
+        if !(ed.fields.fields.any { f => f.key == asset.key && f.ty == .Picture }) { fail .Invalid }
+        Action.Property(Patch { path: ed.path.clone(), key: asset.key.clone(), value: .Text("[[$name]]"), expected: ed.digest })
+    }
+    out.push(.Copy { from: asset.from.clone(), to: "site/assets/$name" })
+    if exists { out.push(.Write { path: MEDIA.clone(), text: move json }) }
+    else { out.push(.Create { path: MEDIA.clone(), text: move json }) }
+    out.push(move follow)
+}

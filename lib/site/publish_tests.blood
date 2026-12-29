@@ -1,0 +1,57 @@
+namespace site
+
+// Expected strings from serializeSnapshot in the Obsidian plugin.
+test "Snapshots match the plugin byte for byte" {
+    let now = std.time.parse_rfc3339("2026-03-16T23:59:58.007Z")?
+    assert snapshot("---\r\ntitle: \"Olá 🦉\"\r\n---\r\nA\\B\t\n", now) == "{\n  \"version\": 1,\n  \"publishedAt\": \"2026-03-16T23:59:58.007Z\",\n  \"text\": \"---\\r\\ntitle: \\\"Olá 🦉\\\"\\r\\n---\\r\\nA\\\\B\\t\\n\"\n}\n"
+    assert snapshot("---\nslug: abc\ntitle: Hello\npublishedAt: 2026-03-16\n---\n\nOne\n > Two\n\n", now) == "{\n  \"version\": 1,\n  \"publishedAt\": \"2026-03-16T23:59:58.007Z\",\n  \"text\": \"---\\nslug: abc\\ntitle: Hello\\npublishedAt: 2026-03-16\\n---\\n\\nOne\\n > Two\\n\\n\"\n}\n"
+    assert snapshot("", now) == "{\n  \"version\": 1,\n  \"publishedAt\": \"2026-03-16T23:59:58.007Z\",\n  \"text\": \"\"\n}\n"
+}
+
+test "Publish the guarded buffer and unpublish without changing later body edits" {
+    let now = std.time.parse_rfc3339("2026-03-16T23:59:58Z")?
+    let path = "site/posts/abc.md"
+    let source = "---\npublish: true\nslug: abc\ntitle: Hi\npublishedAt: 2026-03-16\n---\nBody"
+    let s = new()
+    let _ = edit(mut s, path, source)
+    let out: Vec<Action> = []
+    on(mut s, .Edit(.Ask(.Publish)), mut out)
+    on(mut s, .Edit(.Confirm), mut out)
+    let .Publish(request) = out[0] else { assert false; return }
+    let writes: Vec<Action> = []
+    assert (try publication(request, "$source!", now, std.time.utc(now), mut writes)) is .Err(.Changed)
+    assert writes.is_empty()
+    publication(request, source, now, std.time.utc(now), mut writes)?
+    let .Write { text, .. } = writes[0] else { assert false; return }
+    assert text == "---\nslug: abc\ntitle: Hi\npublishedAt: 2026-03-16\npublished: \"2026-03-16T23:59\"\n---\nBody"
+    let .Create { path: dest, text: raw } = writes[1] else { assert false; return }
+    assert dest == "site/posts/abc.published.json" && raw == snapshot(text, now)
+    s.entries[0].exists = true
+    put(mut s, dest, raw)
+    let _ = edit(mut s, path, "$text!")
+    assert s.entries[0].status == .Changed
+    on(mut s, .Edit(.Ask(.Unpublish)), mut out)
+    on(mut s, .Edit(.Confirm), mut out)
+    let .Publish(remove) = out[1] else { assert false; return }
+    publication(remove, "$text!", now, std.time.utc(now), mut writes)?
+    assert writes[2] is .DeleteSnapshot("site/posts/abc.published.json")
+    let .Write { text: draft, .. } = writes[3] else { assert false; return }
+    assert draft == "${source.replace("publish: true\n", "")}!"
+}
+
+test "A picture avoids existing names, gets the next media ID and forms a vault embed" {
+    let now = std.time.parse_rfc3339("2026-03-16T23:59:58Z")?
+    let asset = Asset { from: "/tmp/example", original: "Fotografia.JPG", mime: "image/jpeg", h: 300, w: 400 }
+    let s = new()
+    let _ = s.files.insert("site/assets/fotografia-2.jpg")
+    let raw = r#"{"version":1,"files":[{"id":7,"file":"fotografia.jpg","mimeType":"image/jpeg","custom":true}]}"#
+    let out: Vec<Action> = []
+    insert_picture(s, asset, raw, now, mut out)?
+    assert out[0] is .Copy { to: "site/assets/fotografia-3.jpg", .. }
+    let .Write { text, .. } = out[1] else { assert false; return }
+    assert text.contains("\"id\": 8") && text.contains("\"custom\": true") && text.contains("\"width\": 400")
+    assert out[2] is .Insert("![[fotografia-3.jpg]]")
+    asset.original = "image.png"
+    insert_picture(s, asset, "", now, mut out)?
+    assert out[5] is .Insert("![[pasted-20260316-235958.png]]")
+}

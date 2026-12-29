@@ -17,6 +17,10 @@ pub enum Action {
     /// Return the current note to the in-place editor.
     Read(str)
     Create { path: str, text: str }
+    Write { path: str, text: str }
+    DeleteSnapshot(str)
+    Copy { from: str, to: str }
+    Insert(str)
     Focus(ui.Id)
 }
 
