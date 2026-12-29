@@ -57,8 +57,9 @@ fn State.restart_blink(mut s: State) {
 pub fn shell(s: State, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
     let size = ui.Size { w: s.w, h: s.h }
     sh.window_with(ui.app.MAIN, "rgo-app", ui.app.WindowSpec {
+        // `tabbed` moves the system's Close to Cmd+Shift+W, so Cmd+W reaches the app and closes a tab.
         // The pretend phone floats, so a tiling window manager leaves its size alone.
-        kind: if s.mobile.touch { .FloatingPanel { size, close: .Close } } else { .Standard { initial_size: size, min: .Some(ui.Size { w: 560.0, h: MIN_HEIGHT }), toolbar: .Unified {} } }
+        kind: if s.mobile.touch { .FloatingPanel { size, close: .Close } } else { .Standard { initial_size: size, min: .Some(ui.Size { w: 560.0, h: MIN_HEIGHT }), toolbar: .Unified {}, tabbed: true } }
         theme: if s.dark { .Dark } else { .Light }
     })
     // Closing the window asks too, so an unsaved note is never lost behind a closed window.
