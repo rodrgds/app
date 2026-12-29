@@ -13,8 +13,9 @@ priv fn anchor(s: State) -> Option<ui.Rect> {
 
 priv fn dated(s: State) -> bool { s.mode == .Value && (s.fields.any { f => f.key == s.active && f.ty is .Day | .Month }) }
 
-/// Draw it in a stack over the page. The form's top left corner is at `x`, `y` there.
-pub fn popup<M: std.Clone + std.Storable>(s: State, x: f32, y: f32, area: ui.Rect, p: look.Palette, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+/// Draw it in a stack over the page. The form's top left corner is at `x`, `y` there. `small` has the
+/// pictures from `offered` that are ready.
+pub fn popup<M: std.Clone + std.Storable>(s: State, x: f32, y: f32, area: ui.Rect, small: Map<str, Thumbnail>, p: look.Palette, mut v: ui.View<M>, wrap: |move Msg| -> M) {
     if s.active == "" || s.shut { return }
     let .Some(at) = anchor(s) else { return }
     let spot = ui.Rect { x: at.x + x, y: at.y + y, w: at.w, h: at.h }
@@ -25,19 +26,28 @@ pub fn popup<M: std.Clone + std.Storable>(s: State, x: f32, y: f32, area: ui.Rec
     let count = if dated(s) { if monthly(s) { 5 } else { 8 } } else { s.rows.len() }
     v.scope("property-popup", |move msg: Msg| -> M { wrap(move msg) }) { mut v =>
         look.suggestions(mut v, "popup", p, spot, room, count) { page, w, mut v =>
-            v.col("body", ui.Box { pad: ui.Insets.all(7.0) }) { mut v => if dated(s) { calendar(mut v, s, w - 14.0, p) } else { choices(mut v, s, page, p) } }
+            v.col("body", ui.Box { pad: ui.Insets.all(7.0) }) { mut v => if dated(s) { calendar(mut v, s, w - 14.0, p) } else { choices(mut v, s, page, small, p) } }
         }
     }
 }
 
-priv fn choices(mut v: ui.View<Msg>, s: State, page: u64, p: look.Palette) {
+priv fn choices(mut v: ui.View<Msg>, s: State, page: u64, small: Map<str, Thumbnail>, p: look.Palette) {
+    let file = s.fields.any { f => f.key == s.active && f.ty == .Picture }
     let from = if s.pick >= page { s.pick + 1 - page } else { 0 }
-    let now = value(s, s.active)
+    let now = if file { let (name, _) = link(value(s, s.active)); name } else { value(s, s.active) }
     for i in from..std.num.min(from + page, s.rows.len()) {
         let on = i == s.pick && picking(s)
         let fresh = s.fresh && i + 1 == s.rows.len()
         v.row_ix(i, look.suggestion_box(mut v, p, on)) { mut v =>
             if fresh { look.icon(mut v, "plus", "plus", 13.0, p.muted) }
+            if file {
+                v.row("picture", ui.Box { w: .Fixed(28.0), h: .Fixed(22.0), align: .Center, justify: .Center }) { mut v =>
+                    if small.get_view(s.rows[i]) is .Some(pic) && pic.id.raw != 0 && pic.w > 0.0 && pic.h > 0.0 {
+                        let k = std.num.min(28.0 / pic.w, 22.0 / pic.h)
+                        v.image("small", ui.Size { w: pic.w * k, h: pic.h * k }, pic.id)
+                    } else { look.icon(mut v, "icon", "image", 14.0, p.faint) }
+                }
+            }
             v.text_box("text", if fresh { "Create “${s.rows[i]}”" } else { s.rows[i].clone() }, .Fill, .Fixed(look.suggestion_height(p)), v.style(font(p.text, look.UI_PT)))
             if s.mode == .Value && s.rows[i] == now { look.icon(mut v, "check", "check", 14.0, p.accent) }
         }

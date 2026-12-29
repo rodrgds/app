@@ -147,7 +147,7 @@ pub enum Action {
 }
 
 @derive(Copy, Eq)
-pub enum Want { Values, Notes, Names }
+pub enum Want { Values, Notes, Names, Pictures }
 
 /// A change to one item of a list, so the others keep how they are written.
 pub enum Item { Add(str), Drop(u64) }
@@ -232,13 +232,15 @@ priv fn suggest(mut s: State) {
     let used: Set<str> = Set.new()
     let options: Vec<str> = []
     let closed = false
+    let file = false
     if s.mode == .Add {
         // A website form already holds every field its kind expects. The empty ones can still be picked.
         for f in s.fields { if !s.named || value(s, f.key) != "" { let _ = used.insert(f.key.lower()) } }
     } else {
         let i = s.fields.find_index { f => f.key == s.active } ?? return
         let f: view Field = s.fields[i]
-        if !(is_list(f.ty) || f.ty is .Choice | .Link) || f.ty == .Episodes { return }
+        if !(is_list(f.ty) || f.ty is .Choice | .Link | .Picture) || f.ty == .Episodes { return }
+        file = f.ty == .Picture
         if is_list(f.ty) { for item in items(s, f.key) { let (name, _) = link(item); let _ = used.insert(name.lower()) } }
         options = f.options.clone()
         closed = f.closed
@@ -266,13 +268,20 @@ priv fn suggest(mut s: State) {
             s.rows = move rows
         }
         s.pick = (s.rows.find_index { row => row == name }) ?? 0
-    } else if q != "" && !exact && !closed && !used.contains(q) {
+    } else if q != "" && !exact && !closed && !file && !used.contains(q) {
         s.rows.push(text)
         s.fresh = true
     }
 }
 
 priv fn listed(s: State) -> bool { !s.shut && !s.rows.is_empty() }
+
+/// The pictures on offer around the picked one. They are shown small beside their names.
+pub fn offered(s: State) -> Vec<str> {
+    if !listed(s) || s.mode != .Value || !(s.fields.any { f => f.key == s.active && f.ty == .Picture }) { return [] }
+    let from = s.pick.saturating_sub(7)
+    s.rows[from..std.num.min(s.rows.len(), s.pick + 8)].to_vec()
+}
 
 /// Whether Enter takes a row: something was typed, or a row was chosen.
 priv fn picking(s: State) -> bool { listed(s) && (s.moved || s.input.value.trim() != "") }
@@ -369,7 +378,7 @@ priv fn save(mut s: State, mut out: Vec<Action>) {
         s.active = name.clone()
         out.push(.Change(move patch))
         out.push(.FocusField { i: s.fields.len(), list })
-        if list { out.push(.Want { key: name, what: .Values }) }
+        if list { out.push(.Want { key: name, what: .Values }) } else if picture_name(name) { out.push(.Want { key: name, what: .Pictures }) }
     } else { out.push(.Change(move patch)) }
     s.mode = .Value
 }
@@ -436,6 +445,7 @@ priv fn begin(mut s: State, key: str, id: ui.Id, mode: Mode, mut out: Vec<Action
         s.input.set(text)
         if is_list(f.ty) || f.ty is .Link {
             if f.ty != .Episodes { out.push(.Want { key: key.clone(), what: if f.ty is .Link | .Links { .Notes } else { .Values } }) }
+        } else if f.ty == .Picture { out.push(.Want { key: key.clone(), what: .Pictures })
         } else if f.ty == .Choice && !f.closed { out.push(.Want { key: key.clone(), what: .Values }) }
         if f.ty is .Day | .Month {
             let day = std.time.parse_date(if text.len() == 7 { "$text-01" } else { text }) ?? (std.time.parse_date(s.today) ?? s.month)

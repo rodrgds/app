@@ -114,8 +114,8 @@ fn head(s: State, n: Note, p: look.Palette, mut v: ui.View<Msg>) {
 fn head_popup(s: State, n: Note, p: look.Palette, mut v: ui.View<Msg>) {
     let .Some(y) = n.e.head_y() else { return }
     let area = ui.Rect { x: 0.0, y: 0.0, w: s.page_width(), h: s.page_height() }
-    if n.form is .Some(f) { form.popup(f, n.e.left, y, area, p, mut v) { move m => Msg.Form(move m) } }
-    else if site.kind(n.path) is .Some { site.popup(s.site, n.e.left, y, area, p, mut v) { move m => Msg.Site(move m) } }
+    if n.form is .Some(f) { form.popup(f, n.e.left, y, area, s.small, p, mut v) { move m => Msg.Form(move m) } }
+    else if site.kind(n.path) is .Some { site.popup(s.site, n.e.left, y, area, s.small, p, mut v) { move m => Msg.Site(move m) } }
 }
 
 /// The fields of the form at the top of the note, where they are drawn.
@@ -160,6 +160,13 @@ fn State.want(mut s: State, key: str, what: form.Want) {
         for e in s.index.entries { if e.ext == "md" && !e.path.starts_with("daily/") { notes.push((if seen.insert(e.name.lower()) { e.name.clone() } else { e.path[..e.path.len() - 3].clone() }, e.mtime_ms)) } }
         notes.sort_by { a, b => if a.1 > b.1 { .Less } else if a.1 < b.1 { .Greater } else { .Equal } }
         s.offer_values(notes.map { n => n.0.clone() }, [])
+    } else if what == .Pictures {
+        let files: Vec<(str, i64)> = []
+        let times: Map<str, u64> = Map.new()
+        for e in s.index.entries { if form.pictured(e.path) { files.push((e.path.clone(), e.mtime_ms)); let name = file_name(e.path); times.insert(name.clone(), (times.get(name) ?? 0) + 1) } }
+        files.sort_by { a, b => if a.1 > b.1 { .Less } else if a.1 < b.1 { .Greater } else { std.text.cmp(a.0, b.0) } }
+        // One name for two files needs its folder to say which.
+        s.offer_values(files.map { f => if (times.get(file_name(f.0)) ?? 0) > 1 { f.0.clone() } else { file_name(f.0) } }, [])
     } else if key == "tags" {
         let counts: Map<str, u64> = Map.new()
         for e in s.index.entries { for tag in e.tags { counts.insert(tag.clone(), (counts.get(tag) ?? 0) + 1) } }
@@ -381,9 +388,36 @@ fn State.next_on_site(mut s: State) -> bool needs { std.sys.Fs, ui.WindowHost, T
     true
 }
 
+fn file_name(path: str) -> str { std.path.file_name(path) ?? path.clone() }
+
+/// Load the next small picture for the ones on offer, and let go of them all once none are.
+fn State.next_small(mut s: State, i: u64) -> bool needs { std.sys.Fs, ui.WindowHost, Thumbnails } {
+    let on_site = site.kind(s.notes[i].path) is .Some
+    let files: Vec<(str, str)> = if on_site { site.offered(s.site) } else if s.notes[i].form is .Some(f) {
+        form.offered(f).map { name => (name.clone(), vault.resolve(s.index, s.notes[i].path, name) ?? "") }
+    } else { [] }
+    if files.is_empty() { s.drop_small(); return false }
+    for file in files {
+        if s.small.contains(file.0) { continue }
+        let room = ui.Size { w: 28.0, h: 22.0 }
+        let (id, size) = s.upload(file.1, room) ?? (ui.ImageId { raw: 0 }, room)
+        s.small.insert(file.0.clone(), form.Thumbnail { id, w: size.w, h: size.h })
+        return true
+    }
+    false
+}
+
+fn State.drop_small(mut s: State) needs { ui.WindowHost } {
+    let ids: Vec<ui.ImageId> = []
+    for name in s.small.keys_view() { if s.small.get_view(name) is .Some(pic) { ids.push(pic.id) } }
+    if ids.is_empty() { return }
+    release(s.host, ids)
+    s.small = Map.new()
+}
+
 /// Load the next picture among a note's properties. True when there was one.
 fn State.next_in_head(mut s: State, i: u64) -> bool needs { std.sys.Fs, ui.WindowHost, Thumbnails } {
-    if s.next_hints() { return true }
+    if s.next_hints() || s.next_small(i) { return true }
     if site.kind(s.notes[i].path) is .Some { return s.next_on_site() }
     let .Some(f) = std.mem.replace(mut s.notes[i].form, .None) else { return false }
     let list = form.wanted(f)
@@ -398,6 +432,7 @@ fn State.next_in_head(mut s: State, i: u64) -> bool needs { std.sys.Fs, ui.Windo
 
 /// Let go of the list's pictures. The ones at the top of the note on screen stay.
 fn State.leave_site(mut s: State) needs { ui.WindowHost } {
+    s.drop_small()
     let here = if s.tabs[s.at].page is .Note(path) && site.kind(path) is .Some { path.clone() } else { "" }
     if here == "" || site.editing(s.site) != .Some(here) { site.close(mut s.site); s.site_open = "" }
     let keep = site.shown(s.site)

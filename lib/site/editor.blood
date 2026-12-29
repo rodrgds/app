@@ -237,6 +237,11 @@ priv fn missing(ed: Editor, s: State) -> Vec<str> {
 /// What the site's own files answer: its groups, and the notes it can link to.
 priv fn known(s: State, i: u64, key: str, what: form.Want) -> Option<Vec<str>> {
     if what == .Names { return .None }
+    if what == .Pictures {
+        let names = s.files.items().filter { path => path.starts_with(ASSETS) && form.pictured(path) }.map { path => leaf(path) }
+        names.sort()
+        return .Some(names)
+    }
     let entry: view Entry = s.entries[i]
     let counts: Map<str, u64> = Map.new()
     if what == .Values && key != "kind" && key != "section" && key != "subsection" { return .None }
@@ -342,6 +347,14 @@ pub fn settle(mut s: State, w: f32) needs { look.Metrics } {
 
 /// A page without properties has no form, only its name.
 pub fn titled(s: State) -> bool { s.editor is .Some(ed) && !ed.fields.fields.is_empty() }
+
+/// The files of the pictures on offer for the field being edited, by the name they go by.
+pub fn offered(s: State) -> Vec<(str, str)> {
+    let .Some(ed) = s.editor else { return [] }
+    form.offered(ed.fields).map { name => (name.clone(), "$ASSETS${leaf(name)}") }
+}
+
+priv const ASSETS: str = "site/assets/"
 
 /// Whether a field has the keyboard.
 pub fn filling(s: State) -> bool { s.editor is .Some(ed) && ed.fields.active != "" }

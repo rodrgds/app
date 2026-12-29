@@ -3,9 +3,17 @@ namespace form
 @derive(Copy)
 pub enum Error { Changed, BadHeader }
 
-priv fn guess(v: vault.Value) -> Type {
+/// Whether a file is a picture, by its name.
+pub fn pictured(path: str) -> bool {
+    match std.text.lower(std.path.extension(path) ?? "") { "png" | "jpg" | "jpeg" | "webp" | "svg" | "gif" | "avif" => true, _ => false }
+}
+
+/// Properties that hold a picture, so an empty one offers them.
+priv fn picture_name(key: str) -> bool { match key.lower() { "cover" | "image" | "banner" | "photo" => true, _ => false } }
+
+priv fn guess(name: str, v: vault.Value) -> Type {
     match v {
-        .Null => .Text
+        .Null => if picture_name(name) { .Picture } else { .Text }
         .Bool(_) => .Switch
         .Num(_) => .Number
         .List(xs) => {
@@ -15,8 +23,7 @@ priv fn guess(v: vault.Value) -> Type {
         .Text(t) => {
             if t.starts_with("[[") && t.ends_with("]]") {
                 let (target, _) = link(t)
-                let ext = std.text.lower(std.path.extension(target) ?? "")
-                if ext == "png" || ext == "jpg" || ext == "jpeg" || ext == "webp" || ext == "svg" || ext == "gif" || ext == "avif" { return .Picture }
+                if pictured(target) { return .Picture }
                 return .Link
             }
             if t.starts_with("https://") || t.starts_with("http://") { return .Url }
@@ -45,7 +52,7 @@ priv fn display(v: vault.Value) -> str {
 
 /// A property nothing is known about, by what it holds. Also its value as text.
 pub fn other(prop: vault.Prop) -> (Field, str) {
-    (Field { key: prop.name.clone(), label: prop.name.clone(), ty: guess(prop.value), required: false, more: false }, display(prop.value))
+    (Field { key: prop.name.clone(), label: prop.name.clone(), ty: guess(prop.name, prop.value), required: false, more: false }, display(prop.value))
 }
 
 /// The texts in a value, one by one.
@@ -63,7 +70,7 @@ pub fn infer(text: str, props: [vault.Prop]) -> State {
     let fields: Vec<Field> = []
     let values = Map.new<str, str>()
     for prop in props {
-        let ty = if always_list(prop.name) && (prop.value is .Null | .Text(_)) { Type.List } else { guess(prop.value) }
+        let ty = if always_list(prop.name) && (prop.value is .Null | .Text(_)) { Type.List } else { guess(prop.name, prop.value) }
         fields.push(Field { key: prop.name.clone(), label: prop.name.clone(), ty, required: false, more: false })
         values.insert(prop.name.clone(), display(prop.value))
     }

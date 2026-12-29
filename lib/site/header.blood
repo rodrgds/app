@@ -107,8 +107,8 @@ pub fn header<M: std.Clone + std.Storable>(s: State, width: f32, p: look.Palette
 }
 
 /// What opens under the field being edited. Draw it over the page, with the header's corner at `x`, `y`.
-pub fn popup<M: std.Clone + std.Storable>(s: State, x: f32, y: f32, area: ui.Rect, p: look.Palette, mut v: ui.View<M>, wrap: |move Msg| -> M) {
-    if s.editor is .Some(ed) { form.popup(ed.fields, x, y, area, p, mut v) { move m => wrap(Msg.Edit(.Form(move m))) } }
+pub fn popup<M: std.Clone + std.Storable>(s: State, x: f32, y: f32, area: ui.Rect, small: Map<str, form.Thumbnail>, p: look.Palette, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    if s.editor is .Some(ed) { form.popup(ed.fields, x, y, area, small, p, mut v) { move m => wrap(Msg.Edit(.Form(move m))) } }
 }
 
 /// Register an uploaded image in the overview and in the active picture well.

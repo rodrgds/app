@@ -102,6 +102,8 @@ pub struct State {
     pub site_open: str = ""
     /// Suggestions being gathered for the property that is edited.
     pub hints: Option<Hints> = .None
+    /// The small pictures beside the ones on offer for a property, while they are.
+    pub small: Map<str, form.Thumbnail> = Map.new()
     /// The rendered page beside the note, following what is typed.
     pub preview: Option<Preview> = .None
     /// The note being given a new name.

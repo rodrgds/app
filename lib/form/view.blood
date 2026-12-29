@@ -218,15 +218,17 @@ priv fn control(mut v: ui.View<Msg>, s: State, spot: Spot, f: Field, w: f32, p: 
         let begin = Msg.Begin(f.key.clone(), v.scope_id().child("input"), .Value)
         if f.ty == .Switch { toggle(mut v, f, raw == "true", h, p); return }
         if f.ty == .Rating { stars(mut v, f, raw, h, narrow, p); return }
-        if f.ty == .Picture && raw != "" && f.key != s.hero {
+        // Where there is little room the name being typed gets it: the list below shows the picture, and an empty name clears it.
+        if f.ty == .Picture && raw != "" && f.key != s.hero && !(editing && narrow) {
             v.row("picture", ui.Box { w: .Fixed(30.0), h: .Fixed(h), align: .Center, justify: .End }) { mut v => let _ = thumb(mut v, s, f.key, ui.Size { w: 24.0, h: 24.0 }, false) }
         }
         if editing {
             input(mut v, s, match f.ty { .Day => "YYYY-MM-DD", .Month => "YYYY-MM", .Picture => "No picture", .Url => "https://", _ => f.label.clone() }, f.ty, h - 2.0, body_font(), p)
             if f.ty == .Picture {
-                small(mut v, h - 4.0, "choose", "Choose", p, .Image(f.key.clone(), .Pick))
+                if narrow { look.icon_button(mut v, "choose", p, "image", "Choose a picture", .Image(f.key.clone(), .Pick)) }
+                else { small(mut v, h - 4.0, "choose", "Choose", p, .Image(f.key.clone(), .Pick)) }
                 small(mut v, h - 4.0, "paste", "Paste", p, .Image(f.key.clone(), .Paste))
-                if raw != "" { small(mut v, h - 4.0, "clear", "Clear", p, .Set(f.key.clone(), "")) }
+                if raw != "" && !narrow { small(mut v, h - 4.0, "clear", "Clear", p, .Set(f.key.clone(), "")) }
             }
             return
         }

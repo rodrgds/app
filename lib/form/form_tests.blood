@@ -166,3 +166,22 @@ test "The button that removes a property stands right beside its value, also aft
         w.close()
     }
 }
+
+test "A picture is picked from the vault's, by letters or arrows, and an empty cover offers them too" {
+    for value in [vault.Value.Text("[[fjord.jpg]]"), .Null] {
+        let source = if value is .Null { "---\ncover:\n---\n" } else { "---\ncover: \"[[fjord.jpg]]\"\n---\n" }
+        let s = infer(source, [vault.Prop { name: "cover", value: value.clone() }])
+        let out: Vec<Action> = []
+        on(mut s, .Begin("cover", ui.key("x"), .Value), mut out)
+        assert out.any { a => a is .Want { what: .Pictures, .. } }
+        offer(mut s, ["dunes.jpg", "dusk.jpg", "fjord.jpg"])
+        assert offered(s).len() == 3
+        s.input.set("du")
+        suggest(mut s)
+        assert offered(s) == ["dunes.jpg", "dusk.jpg"]
+        on(mut s, .Move(1), mut out)
+        on(mut s, .Save, mut out)
+        let .Change(patch) = out[out.len() - 1] else { assert false; return }
+        assert apply(patch, source)? == "---\ncover: \"[[dusk.jpg]]\"\n---\n" && offered(s).is_empty()
+    }
+}
