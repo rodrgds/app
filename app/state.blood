@@ -82,6 +82,8 @@ pub struct State {
     /// The system reports changed files, so nobody has to look for them.
     pub watching: bool = false
     pub next_day: u64 = 0
+    /// The initial tab is chosen before the window has a size.
+    pub opening: bool = false
     pub last_image: u32 = 0
     /// Read when the Tasks page first opens, then kept in step with the files.
     pub planner: Option<Planner> = .None
@@ -359,6 +361,7 @@ fn State.arrive(mut s: State) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost }
     if s.current() is .Some(i) && (!s.phone() || s.hand.write) { s.notes[i].e.focused = true }
     s.restart_blink()
     s.prune()
+    if s.opening { return }
     s.load_place()
     s.fit()
 }
