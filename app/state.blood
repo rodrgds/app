@@ -176,6 +176,7 @@ pub fn State.fit(mut s: State) needs { std.sys.Fs, ui.WindowHost } {
     s.notes[i].e.left = std.f32.floor((room - col) / 2.0)
     s.fit_head(i, col)
     provide { look.Metrics.Host(s.host) } { s.notes[i].e.settle(col, s.page_height()) }
+    s.place_suggestions(i)
 }
 
 /// Write a note if it has edits. False when it could not be saved.

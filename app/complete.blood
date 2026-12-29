@@ -1,0 +1,32 @@
+namespace app
+
+/// The index deliberately omits headings. Load only the named note, once,
+/// preferring its open buffer so unsaved headings work too.
+fn State.complete(mut s: State, i: u64, q: edit.Query) needs { std.sys.Fs } {
+    s.completing = q.from
+    if q.kind != '#' && (try q.text.find("#")) is .Ok(hash) {
+        let path = if hash == 0 { s.notes[i].path.clone() } else {
+            vault.resolve(s.index, s.notes[i].path, q.text[..hash]) ?? ""
+        }
+        if !ends_in(path, "md") { find.dismiss(mut s.find); return }
+        if find.heading_file(s.find) != path {
+            let source = if s.find_note(path) is .Some(n) { s.notes[n].text() } else { vault.read_text(s.root, path) ?? "" }
+            let info = vault.parse(source)
+            find.set_headings(mut s.find, path, move info.headings)
+        }
+        s.completing.col += hash + 1
+        find.suggest(mut s.find, s.index, 'H', q.text[hash + 1..], 0.0, 0.0)
+    } else {
+        find.suggest(mut s.find, s.index, q.kind, q.text, 0.0, 0.0)
+    }
+    s.place_suggestions(i)
+}
+
+fn State.place_suggestions(mut s: State, i: u64) {
+    if s.find.mode != .Suggest { return }
+    let .Some(at) = s.notes[i].e.caret_box() else { find.dismiss(mut s.find); return }
+    let x = s.w - s.room()
+    let y = s.bar() + (if s.notice.is_empty() { 0.0 } else { 40.0 }) + (if s.notes[i].conflict { 40.0 } else { 0.0 })
+    let area = ui.Rect { x, y, w: s.page_width(), h: s.h - s.foot() - y }
+    find.position(mut s.find, ui.Rect { x: x + at.x, y: y + at.y, ..at }, area)
+}

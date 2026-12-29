@@ -29,3 +29,27 @@ test "qualified note suggestions stay unambiguous and tags are deduplicated" {
     suggest(mut m.s, m.index, '#', "nothing", 10.0, 200.0)
     assert m.s.mode == .Closed
 }
+
+test "the most used tags lead even when the query is empty or abbreviated" {
+    let index = sample()
+    index.entries[0].tags = ["Art", "Travel"]
+    index.entries[1].tags = ["travel"]
+    let s = new()
+    for q in ["", "a"] {
+        suggest(mut s, index, '#', q, 10.0, 20.0)
+        assert s.rows.len() == 2 && s.rows[0].title == "Travel"
+    }
+}
+
+test "embed suggestions include the extension and ordinary links omit images" {
+    let index = sample()
+    index.entries.push(vault.Entry { path: "pics/Blue.jpg", name: "Blue", folder: "pics", ext: "jpg", size: 0,
+        mtime_ms: 999, ctime_ms: 0, tags: [], aliases: [] })
+    let s = new()
+    suggest(mut s, index, '[', "Blue", 10.0, 20.0)
+    assert s.mode == .Closed
+    suggest(mut s, index, '!', "Blue", 10.0, 20.0)
+    let out: Vec<Action> = []
+    on(mut s, index, .Choose(false), mut out)
+    assert out.contains(.Accept("Blue.jpg]]"))
+}

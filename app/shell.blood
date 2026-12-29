@@ -254,6 +254,7 @@ fn handle(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
             if !name.is_empty() && name != name_of(n.path) { rename(mut s, n.path, name) }
         }
         .Find(m) => {
+            if s.find.mode is .Suggest && m is .Dismiss && s.current() is .Some(i) { s.notes[i].e.dismiss_query() }
             let out: Vec<find.Action> = []
             find.on(mut s.find, s.index, move m, mut out)
             for a in out {
@@ -264,6 +265,7 @@ fn handle(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
                     .Accept(text) => {
                         let .Some(i) = s.current() else { continue }
                         s.notes[i].e.accept(s.completing, text)
+                        cmds.focus(s.page_id().child("note").child("editor"))
                         provide { look.Metrics.Host(s.host) } { s.notes[i].e.reveal() }
                         changed(mut s, mut cmds)
                     }
@@ -336,11 +338,7 @@ fn editor(mut s: State, i: u64, a: edit.Action, mut cmds: ui.Cmds<Msg>)
         .Title => run(mut s, .Rename)
         .OpenPicture(target) => { s.view_picture(i, target); cmds.focus(ui.key("window").child("viewer")) }
         .OpenTag(tag) => { run(mut s, .Search); find.query(mut s.find, s.index, "#$tag") }
-        .Suggest(.Some(q)) => {
-            let .Some(at) = s.notes[i].e.caret_box() else { find.dismiss(mut s.find); return }
-            s.completing = q.from
-            find.suggest(mut s.find, s.index, q.kind, q.text, at.x + s.w - s.page_width(), at.y + at.h + s.bar())
-        }
+        .Suggest(.Some(q)) => s.complete(i, q)
         .Suggest(.None) => if s.find.mode is .Suggest { find.dismiss(mut s.find) }
     }
 }

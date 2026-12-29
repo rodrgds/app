@@ -66,9 +66,9 @@ pub fn icon_of(path: str) -> str {
 priv fn row_view(s: State, i: u64, width: f32, p: look.Palette, mut v: ui.View<Msg>) {
     let row = s.rows[i]
     let selected = s.selected == i
-    let st = v.style(ui.Style { bg: .Some(if selected { p.edge } else { ui.Color.clear() }), radius: look.RADIUS })
-    v.row_ix(i, ui.Box { h: .Fixed(if s.mode == .Suggest { look.ROW_HEIGHT } else { row_height(s, i, p) }), gap: 9.0, pad: ui.Insets.xy(10.0, 0.0), align: .Center, style: st }) { mut v =>
-        let icon = if s.mode == .Suggest && s.tag { "hash" } else if !row.icon.is_empty() { row.icon.clone() } else { icon_of(row.path) }
+    let box = look.suggestion_box(mut v, p, selected)
+    v.row_ix(i, ui.Box { h: .Fixed(row_height(s, i, p)), ..box }) { mut v =>
+        let icon = if s.mode == .Suggest && s.kind == '#' { "hash" } else if !row.icon.is_empty() { row.icon.clone() } else { icon_of(row.path) }
         look.icon(mut v, "icon", icon, look.ICON_PT, if selected { p.accent } else { p.side_muted })
         let font = ui.Font.sized(12.0, ui.FACE_REGULAR)
         let room = if row.detail.is_empty() { 0.0 } else { std.num.min(width * 0.34, v.measure_text(row.detail, font) + 4.0) }
@@ -77,7 +77,7 @@ priv fn row_view(s: State, i: u64, width: f32, p: look.Palette, mut v: ui.View<M
             marked(mut v, "detail", row.detail, row.detail_marks, p.side_muted, 12.0, p, room, .Fixed(room))
         }
     }
-    hit_target(mut v, i, 0, row.title, selected)
+    look.suggestion_hit(mut v, row.title, selected, .Click(i, 0), .Hover(i, 0))
 }
 
 priv fn keys(mut v: ui.View<Msg>, page: u64) {
@@ -105,8 +105,9 @@ priv fn header(s: State, page: u64, p: look.Palette, mut v: ui.View<Msg>) {
 priv fn results(s: State, page: u64, width: f32, p: look.Palette, mut v: ui.View<Msg>) {
     if p.sheet.on && s.mode != .Suggest && !s.rows.is_empty() { slide(s, width, p, mut v) { i, mut v => row_view(s, i, width, p, mut v) }; return }
     let start = std.num.min(s.top, s.rows.len().saturating_sub(page))
+    if s.mode == .Suggest && s.pinned { start = std.num.clamp(start, (s.selected + 1).saturating_sub(page), s.selected) }
     let shown = std.num.min(page, s.rows.len())
-    v.stack("list", ui.Box { h: .Fixed(14.0 + look.ROW_HEIGHT * std.num.max(shown, 1).to_f32()) }) { mut v =>
+    v.stack("list", ui.Box { h: .Fixed(14.0 + look.suggestion_height(p) * std.num.max(shown, 1).to_f32()) }) { mut v =>
         v.col("results", ui.Box { pad: ui.Insets.all(7.0) }) { mut v =>
             if s.rows.is_empty() {
                 look.section_label(mut v, "empty", p, if s.mode == .Palette { "No matching commands" } else { "No matching notes" })
@@ -121,7 +122,7 @@ priv fn results(s: State, page: u64, width: f32, p: look.Palette, mut v: ui.View
 /// Shows that there are more results than fit, and how far down these are.
 priv fn more_below(s: State, start: u64, shown: u64, page: u64, p: look.Palette, mut v: ui.View<Msg>) {
     if shown >= s.rows.len() { return }
-    let h = if s.mode == .Search { LINE } else { look.ROW_HEIGHT } * page.to_f32() + 14.0
+    let h = if s.mode == .Search { LINE } else { look.suggestion_height(p) } * page.to_f32() + 14.0
     // Rows differ in height while searching, so a row counts for the same share of the list.
     let row = h / shown.to_f32()
     let last = s.rows.len() - shown

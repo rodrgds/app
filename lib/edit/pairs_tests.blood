@@ -1,0 +1,70 @@
+namespace edit
+
+test "typing a link pairs it, accepting before existing brackets leaves the caret outside" {
+    provide { look.Metrics.Fixed } {
+        let s = at("see ", 0, 4)
+        typed(mut s, "[")
+        typed(mut s, "[")
+        assert s.doc.text() == "see [[]]" && s.caret.col == 6
+        typed(mut s, "A")
+        s.accept(edit.Pos { col: 6 }, "Ação]]")
+        typed(mut s, "!")
+        assert s.doc.text() == "see [[Ação]]!"
+        let _ = keyed(mut s, .Char { ch: 'z' }, ui.Mods { cmd: true })
+        let _ = keyed(mut s, .Char { ch: 'z' }, ui.Mods { cmd: true })
+        assert s.doc.text() == "see [[A]]" && s.caret.col == 7
+    }
+}
+
+test "empty pairs erase together and closers step over without editing" {
+    provide { look.Metrics.Fixed } {
+        for pair in ["()", "[]", "{}", "\"\"", "''", "``"] {
+            let s = at("", 0, 0)
+            typed(mut s, pair[..1])
+            assert s.doc.text() == pair && s.caret.col == 1
+            press_all(mut s, [.Backspace])
+            assert s.doc.text() == ""
+            typed(mut s, pair[..1])
+            typed(mut s, "x")
+            let rev = s.doc.rev
+            typed(mut s, pair[1..])
+            assert s.doc.rev == rev && s.caret.col == 3
+        }
+        let s = at("don", 0, 3)
+        typed(mut s, "'")
+        assert s.doc.text() == "don'"
+        typed(mut s, "*")
+        typed(mut s, "*")
+        assert s.doc.text() == "don'****" && s.caret.col == 6
+        press_all(mut s, [.Backspace])
+        assert s.doc.text() == "don'"
+    }
+}
+
+test "pairing preserves selected text, wrapping twice and undoing across lines" {
+    provide { look.Metrics.Fixed } {
+        let s = at("é\r\nb", 1, 1)
+        s.anchor = edit.Pos {}
+        typed(mut s, "[")
+        typed(mut s, "[")
+        assert s.doc.text() == "[[é\r\nb]]"
+        assert s.anchor.col == 2 && s.caret == edit.Pos { line: 1, col: 1 }
+        let _ = keyed(mut s, .Char { ch: 'z' }, ui.Mods { cmd: true })
+        assert s.doc.text() == "[é\r\nb]"
+    }
+}
+
+test "bare tags, embedded targets and no tag suggestions in code, links or headings" {
+    provide { look.Metrics.Fixed } {
+        let s = at("text #", 0, 6)
+        assert s.query() == .Some(edit.Query { kind: '#', text: "", from: edit.Pos { col: 6 } })
+        for line in ["# ", "a#bad", "`code #test`", "[a #test](url)", "[a](one #test)", "##"] {
+            s = at(line, 0, (line.find("test") ?? line.len()) + (if line.contains("test") { 4 } else { 0 }))
+            assert s.query() is .None
+        }
+        s = at("```\n#abc\n```", 1, 4)
+        assert s.query() is .None
+        s = at("![[sea]]", 0, 6)
+        assert s.query() == .Some(edit.Query { kind: '!', text: "sea", from: edit.Pos { col: 3 } })
+    }
+}

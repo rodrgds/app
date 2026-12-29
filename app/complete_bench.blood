@@ -1,0 +1,35 @@
+/// Release timings for the editor and its picker on a synthetic index.
+namespace app.complete_bench
+
+pub fn main() {
+    provide { std.sys.Host, look.Metrics.Fixed } {
+        let index = vault.Index { root: "", entries: [], folders: [] }
+        for i in 0..5000 {
+            let name = "Travel notes $i"
+            index.entries.push(vault.Entry { path: "notes/$name.md", name, folder: "notes", ext: "md",
+                mtime_ms: i.to_i64(), ctime_ms: 0, size: 12, tags: ["travel", "year/${i % 40}"],
+                aliases: if i % 10 == 0 { ["Journey $i"] } else { [] } })
+        }
+        let picker = find.new()
+        for text in ["[[", "[[t", "[[tn", "[[travel", "[[none", "#", "#ye"] {
+            let total: u64 = 0
+            let times: Vec<u64> = []
+            for _ in 0..40 {
+                let s = edit.State.open("", "")
+                s.focused = true
+                s.settle(748.0, 800.0)
+                let out: Vec<edit.Action> = []
+                let start = std.sys.Clock.now()
+                edit.on(mut s, .Text(text.clone()), mut out)
+                for a in out {
+                    if a is .Suggest(.Some(q)) { find.suggest(mut picker, index, q.kind, q.text, 10.0, 20.0) }
+                }
+                let us = (std.sys.Clock.now() - start) / 1000
+                total += us
+                times.push(us)
+            }
+            times.sort()
+            std.sys.Stdio.eprintln("$text mean ${total / 40} us, p95 ${times[37]} us")
+        }
+    }
+}

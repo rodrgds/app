@@ -16,7 +16,11 @@ pub struct State {
     priv cursor: u64 = 0
     priv pinned: bool = false
     priv pick: u64 = 0
-    priv tag: bool = false
+    priv kind: u8 = 0
+    priv heading_file: str = ""
+    priv headings: Vec<vault.Heading> = []
+    priv area: Option<ui.Rect> = .None
+    priv caret_h: f32 = 22.0
     priv x: f32 = 0.0
     priv y: f32 = 0.0
     priv last: str = ""
@@ -175,6 +179,7 @@ pub fn on(mut s: State, index: vault.Index, move msg: Msg, mut out: Vec<Action>)
         }
         .Navigate(key, page) => navigate(mut s, key, page)
         .Scroll(dy, page) => {
+            if s.mode == .Suggest { s.pinned = false }
             s.wheel += dy
             let n = (std.f32.abs(s.wheel) / look.ROW_HEIGHT).to_u64()
             if n == 0 { return }
@@ -186,7 +191,7 @@ pub fn on(mut s: State, index: vault.Index, move msg: Msg, mut out: Vec<Action>)
                 s.wheel -= n.to_f32() * look.ROW_HEIGHT
             }
         }
-        .Jump(row) => s.top = row
+        .Jump(row) => { s.top = row; if s.mode == .Suggest { s.pinned = false } }
         .Slide(to) => s.slid = to
         .Hover(i, pick) => if i < s.rows.len() && (i != s.selected || pick != s.pick) {
             s.pinned = true

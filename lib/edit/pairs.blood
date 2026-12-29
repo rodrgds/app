@@ -1,0 +1,55 @@
+namespace edit
+
+fn closer(t: str) -> str {
+    match t {
+        "(" => ")", "[" => "]", "[[" => "]]", "{" => "}"
+        "\"" | "'" | "`" | "*" | "**" => t.clone()
+        _ => ""
+    }
+}
+
+/// Committed typing only. Paste, undo, commands and reloads insert literal text.
+fn State.type_text(mut s: edit.State, t: str) {
+    let (a, b) = s.selection()
+    let close = closer(t)
+    let before: view str = s.doc.lines[a.line].text[..a.col]
+    let after: view str = s.doc.lines[b.line].text[b.col..]
+    if a == b {
+        if (t == ")" || t == "]" || t == "}" || t == "]]" || t == "\"" || t == "'" || t == "`" || t == "*" || t == "**") && after.starts_with(t) {
+            s.move_to(edit.Pos { line: a.line, col: a.col + t.len() }, false)
+            return
+        }
+        // A single star may start a bullet. Wait for the second before pairing.
+        if t == "*" {
+            if !before.ends_with("*") { s.insert(t); return }
+            close = "**"
+        }
+        if (t == "'" || t == "\"") && !before.is_empty() && word_byte(before.byte(before.len() - 1)) { close = "" }
+        if before.ends_with("\\") || close.is_empty() { s.insert(t); return }
+    } else if close.is_empty() { s.insert(t); return }
+    let inner = s.doc.slice(a, b)
+    s.doc.seal()
+    let end = s.doc.replace(a, b, "$t$inner$close", s.caret)
+    let left = edit.Pos { line: a.line, col: a.col + t.len() }
+    let right = edit.Pos { line: end.line, col: end.col - close.len() }
+    let reverse = s.caret < s.anchor
+    s.caret = if reverse { left } else { right }
+    s.anchor = if reverse { right } else { left }
+    s.doc.seal()
+    s.blink = true
+    s.goal = .None
+}
+
+fn State.erase_pair(mut s: edit.State) -> bool {
+    let p = s.caret
+    let l: view str = s.doc.lines[p.line].text
+    if p.col == 0 || p.col == l.len() || l.byte(p.col - 1) >= 128 { return false }
+    let close = closer(l[p.col - 1..p.col].clone())
+    if close.is_empty() || !l[p.col..].starts_with(close) { return false }
+    let n: u64 = if (l[..p.col].ends_with("**") && l[p.col..].starts_with("**")) || (l[..p.col].ends_with("[[") && l[p.col..].starts_with("]]")) { 2 } else { 1 }
+    s.doc.seal()
+    s.caret = s.doc.replace(edit.Pos { line: p.line, col: p.col - n }, edit.Pos { line: p.line, col: p.col + n }, "", p)
+    s.anchor = s.caret
+    s.doc.seal()
+    true
+}

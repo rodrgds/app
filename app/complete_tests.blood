@@ -1,0 +1,33 @@
+namespace app
+
+test "heading completion reads the target, skips fenced examples, and leaves typing outside the link" {
+    provide { std.sys.Host, ui.WindowHost, Chooser.Nothing } {
+        let t = std.r#test.TempDir.with_prefix("rgo-app")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let s = fixture(t.path())?
+        std.sys.write_text("${s.root}/notes/B.md", "```\n# Example\n```\n# Water\n## Beach\n")?
+        let r = rig(move s)
+        key(mut r, 'n')
+        send(mut r, .Commit { text: "[[" })
+        send(mut r, .Commit { text: "B#" })
+        assert r.s.find.mode is .Suggest
+        send(mut r, .Key { key: .Down })
+        send(mut r, .Key { key: .Tab })
+        send(mut r, .Commit { text: "!" })
+        assert r.s.notes[0].e.doc.text() == "[[B#Beach]]!"
+    }
+}
+
+test "Escape only dismisses completion, and the next key stays in the note" {
+    provide { std.sys.Host, ui.WindowHost, Chooser.Nothing } {
+        let t = std.r#test.TempDir.with_prefix("rgo-app")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let r = rig(fixture(t.path())?)
+        key(mut r, 'n')
+        send(mut r, .Commit { text: "[[" })
+        send(mut r, .Key { key: .Escape })
+        assert r.s.find.mode is .Closed
+        send(mut r, .Commit { text: "B" })
+        assert r.s.find.mode is .Closed && r.s.notes[0].e.doc.text() == "[[B]]"
+    }
+}

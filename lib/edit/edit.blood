@@ -42,6 +42,7 @@ pub struct State {
     /// Image targets that layout met without a texture.
     pub wanted: Vec<str> = []
     pub composing: str = ""
+    suggesting: bool = false
     pub blink: bool = true
     top: u64 = 0
     off: f32 = 0.0
@@ -360,11 +361,23 @@ pub fn State.insert(mut s: edit.State, text: str) {
     s.blink = true
 }
 
+/// Escape keeps editing the same text without immediately reopening the picker.
+pub fn State.dismiss_query(mut s: edit.State) { s.suggesting = false }
+
 /// Replace `from` up to the caret, for accepting a suggestion.
 pub fn State.accept(mut s: edit.State, from: edit.Pos, text: str) {
     s.doc.seal()
-    s.anchor = s.doc.clamp(from)
-    s.insert(text)
+    s.suggesting = false
+    let a = s.doc.clamp(from)
+    let end = s.caret
+    if text.ends_with("]]") {
+        let tail: view str = s.doc.lines[end.line].text[end.col..]
+        if tail.starts_with("]]") { end.col += 2 } else if tail.starts_with("]") { end.col += 1 }
+    }
+    s.caret = s.doc.replace(a, end, text, s.caret)
+    s.anchor = s.caret
+    s.goal = .None
+    s.blink = true
     s.doc.seal()
 }
 
@@ -473,6 +486,7 @@ fn State.enter(mut s: edit.State) needs { look.Metrics } {
 
 fn State.backspace(mut s: edit.State, word: bool, line: bool) needs { look.Metrics } {
     if s.anchor == s.caret {
+        if !line && !word && s.erase_pair() { return }
         let home = s.home(s.caret.line)
         if s.caret.col <= home && home > 0 {
             // At the start of an item, remove its marker first.
@@ -512,26 +526,35 @@ fn State.indent(mut s: edit.State, out: bool) {
 
 fn tag_byte(c: u8) -> bool { word_byte(c) || c == '/' || c == '-' }
 
-/// The unfinished `[[` or `#` before the caret.
-fn State.query(s: edit.State) -> Option<edit.Query> {
+/// Only called on a trigger and while editing its query. A hash within
+/// a wiki target belongs to that link and asks for headings, never tags.
+fn State.query(mut s: edit.State) -> Option<edit.Query> {
     if s.anchor != s.caret { return .None }
     let line = s.caret.line
-    let i = s.caret.col
-    while i > 0 {
-        let c = s.doc.lines[line].text.byte(i - 1)
-        if c == ']' { return .None }
-        if c == '[' {
-            if i < 2 || s.doc.lines[line].text.byte(i - 2) != '[' { return .None }
-            return .Some(edit.Query { kind: '[', text: s.doc.lines[line].text[i..s.caret.col].clone(), from: edit.Pos { line, col: i } })
-        }
-        i -= 1
+    let t: view str = s.doc.lines[line].text
+    let n = s.caret.col
+    let state = s.doc.lines[line].state
+    if state is .Fence { .. } | .Frontmatter { return .None }
+    let i = n
+    while i > 0 && t.byte(i - 1) != ']' && t.byte(i - 1) != '[' { i -= 1 }
+    let link = i >= 2 && t.byte(i - 1) == '[' && t.byte(i - 2) == '['
+    if !link {
+        i = n
+        while i > 0 && tag_byte(t.byte(i - 1)) { i -= 1 }
+        if i == 0 || t.byte(i - 1) != '#' { return .None }
+        if i > 1 && !std.text.is_ascii_space(t.byte(i - 2)) && t.byte(i - 2) != '(' { return .None }
+    } else if t[i..n].contains("|") { return .None }
+    let at = if link { i - 2 } else { i - 1 }
+    if at > 0 && t.byte(at - 1) == '\\' { return .None }
+    let _ = mark.line(t, state, mut s.doc.scratch)
+    if s.doc.scratch.block is .Code | .Fence | .Frontmatter { return .None }
+    for sp in s.doc.scratch.spans {
+        if at < sp.start.to_u64() || at >= sp.end.to_u64() { continue }
+        if (sp.flags & (mark.CODE | mark.HIDDEN | mark.URL)) != 0 { return .None }
+        if !link && sp.target != mark.NO_TARGET && (sp.flags & mark.TAG) == 0 { return .None }
     }
-    i = s.caret.col
-    while i > 0 && tag_byte(s.doc.lines[line].text.byte(i - 1)) { i -= 1 }
-    if i > 0 && i < s.caret.col && s.doc.lines[line].text.byte(i - 1) == '#' && (i == 1 || s.doc.lines[line].text.byte(i - 2) == ' ') {
-        return .Some(edit.Query { kind: '#', text: s.doc.lines[line].text[i..s.caret.col].clone(), from: edit.Pos { line, col: i } })
-    }
-    .None
+    let kind: u8 = if !link { '#' } else if at > 0 && t.byte(at - 1) == '!' { '!' } else { '[' }
+    .Some(edit.Query { kind, text: t[i..n].clone(), from: edit.Pos { line, col: i } })
 }
 
 /// The link under a position, if the point is really on its text.
@@ -553,11 +576,13 @@ fn follow(flags: u16, move target: str, new_tab: bool, mut out: Vec<edit.Action>
 pub fn on(mut s: edit.State, move msg: edit.Msg, mut out: Vec<edit.Action>) needs { look.Metrics } {
     let rev = s.doc.rev
     let moved = true
+    let check = s.suggesting
+    s.suggesting = false
     match move msg {
-        .Wheel { dy, dx, y } => { if dx != 0.0 { s.slide(y, -dx) }; s.off -= dy; s.settle(s.width, s.height); return }
+        .Wheel { dy, dx, y } => { if check { out.push(.Suggest(.None)) }; if dx != 0.0 { s.slide(y, -dx) }; s.off -= dy; s.settle(s.width, s.height); return }
         .Focus => { s.focused = true; s.blink = true; moved = false }
         .Blur => { s.focused = false; s.composing = ""; moved = false }
-        .Up => { s.drag = .None; return }
+        .Up => { s.suggesting = check; s.drag = .None; return }
         .Down { x, y, clicks, shift, cmd } => {
             s.focused = true
             if s.top == 0 && y < -s.off - (s.head ?? 0.0) - 14.0 && !s.title.is_empty() { out.push(.Title); return }
@@ -621,13 +646,20 @@ pub fn on(mut s: edit.State, move msg: edit.Msg, mut out: Vec<edit.Action>) need
             }
             s.blink = true
         }
-        .Text(t) => { s.composing = ""; s.insert(t); if t == " " { s.doc.seal() } }
+        .Text(t) => {
+            s.composing = ""
+            check = check || t.contains("[") || t.contains("#")
+            s.type_text(t)
+            if t == " " { s.doc.seal() }
+        }
         .Compose(t) => { s.composing = move t; moved = false }
         .Key { key, mods } => if !s.press(key, mods, mut out) { return }
     }
     if moved { s.reveal() } else { s.settle(s.width, s.height) }
     if s.doc.rev != rev { out.push(.Changed) }
-    out.push(.Suggest(s.query()))
+    let q: Option<edit.Query> = if check && moved { s.query() } else { .None }
+    s.suggesting = q is .Some
+    out.push(.Suggest(move q))
 }
 
 /// Handle a key. Returns false when it changed nothing.
