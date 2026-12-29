@@ -21,6 +21,8 @@ pub struct State {
     priv y: f32 = 0.0
     priv last: str = ""
     priv docs: Map<str, str> = Map.new()
+    priv cache: Vec<str> = []
+    priv bytes: u64 = 0
     priv terms: Vec<Term> = []
     priv preview: Vec<Excerpt> = []
     priv recent: Map<str, u64> = Map.new()

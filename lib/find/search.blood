@@ -41,20 +41,29 @@ priv fn parse_query(query: str) -> Vec<Term> {
 priv struct Document { text: str, folded: Fold }
 
 /// Only unsaved buffers need an override. Read everything else on demand.
-pub fn put(mut s: State, path: str, text: str) { s.docs.insert(path.clone(), text.clone()) }
-pub fn forget(mut s: State, path: str) { let _ = s.docs.remove(path) }
+pub fn put(mut s: State, path: str, text: str) { drop_cache(mut s); s.docs.insert(path.clone(), text.clone()) }
+pub fn forget(mut s: State, path: str) { drop_cache(mut s); let _ = s.docs.remove(path) }
 
-priv fn document(s: State, index: vault.Index, path: str) -> Option<Document> needs { std.sys.Fs } {
-    let text = s.docs.get(path) ?? {
-        if index.root.is_empty() { return .None }
-        vault.read_text(index.root, path) ?? return .None
-    }
+// Keep a small prefix of the current search in index order for the next keystroke.
+// It contains only original text. A new index or closing the picker releases it.
+priv const SEARCH_BYTES: u64 = 2 * 1024 * 1024
+
+priv fn drop_cache(mut s: State) { s.cache = []; s.bytes = 0 }
+
+priv fn source(s: State, index: vault.Index, path: str) -> Option<str> needs { std.sys.Fs } {
+    if s.docs.get_view(path) is .Some(text) { return .Some(text.to_owned()) }
+    if index.root.is_empty() { return .None }
+    .Some(vault.read_text(index.root, path) ?? return .None)
+}
+
+priv fn document(move text: str) -> Document {
     let folded = fold(text)
-    .Some(Document { text: move text, folded: move folded })
+    Document { text: move text, folded: move folded }
 }
 
 /// A changed index can shift entry numbers underneath an unfinished search.
 pub fn changed(mut s: State, index: vault.Index) {
+    drop_cache(mut s)
     if s.mode == .Search { refresh(mut s, index) }
 }
 
@@ -185,7 +194,7 @@ priv fn preview(mut s: State, index: vault.Index) needs { std.sys.Fs } {
     s.preview.clear()
     if s.mode != .Search || s.selected >= s.rows.len() { return }
     let row = s.rows[s.selected]
-    let doc = document(s, index, row.path) ?? return
+    let doc = document(source(s, index, row.path) ?? return)
     let body: view str = doc.folded.text
     let start: u64 = 0
     let line: u64 = 0
@@ -221,7 +230,14 @@ pub fn more(mut s: State, index: vault.Index) -> bool needs { std.sys.Fs } {
     for i in s.cursor..end {
         let e = index.entries[i]
         if e.ext != "md" { continue }
-        let doc = document(s, index, e.path) ?? continue
+        let text = if i < s.cache.len() && !s.cache[i].is_empty() { s.cache[i].clone() }
+            else { source(s, index, e.path) ?? continue }
+        if i >= s.cache.len() && i < 16384 && s.bytes + text.len() <= SEARCH_BYTES {
+            while s.cache.len() < i { s.cache.push("") }
+            s.cache.push(text.clone())
+            s.bytes += text.len()
+        }
+        let doc = document(move text)
         if move result(e, doc, s.terms) is .Some(row) { s.rows.push(move row) }
     }
     s.cursor = end

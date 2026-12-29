@@ -22,6 +22,7 @@ pub fn dismiss(mut s: State) {
     s.rows = []
     s.preview = []
     s.docs = Map.new()
+    drop_cache(mut s)
 }
 
 priv fn suggestions(mut s: State, index: vault.Index, q: str) {

@@ -123,12 +123,13 @@ test "disk search reads on demand and keeps neither a second vault nor stale exc
         assert s.pending
         while more(mut s, index) {}
         assert s.rows.len() == 1 && s.rows[0].excerpts[0].line == 1
-        assert s.preview.len() == 2 && s.docs.is_empty()
+        assert s.preview.len() == 2 && s.cache.len() == 1
         std.sys.write_text("${t.path()}/One.md", "Updated")?
+        changed(mut s, index)
         query(mut s, index, "updated")
         while more(mut s, index) {}
         assert s.rows.len() == 1 && s.rows[0].excerpts[0].text == "Updated"
         dismiss(mut s)
-        assert s.rows.is_empty() && s.preview.is_empty()
+        assert s.rows.is_empty() && s.preview.is_empty() && s.cache.is_empty()
     }
 }
