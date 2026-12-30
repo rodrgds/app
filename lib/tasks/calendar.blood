@@ -76,9 +76,11 @@ priv fn calendar(raw: str) -> Vec<Event> needs { std.sys.Clock } fails { Error }
     }
     calendars.sort()
     let colors = ["#6992e7", "#dd9251", "#46ac96", "#b487dd", "#d06a92"]
+    // The sync can name each calendar's own color. The rest take turns.
+    let own = std.json.decode<Map<str, str>>((data.get("colors") ?? .Null).encode()) ?? Map.new()
     for e in mut events {
         let i = calendars.find_index { name => name == e.calendar_name } ?? 0
-        e.calendar_color = colors[i % 5].clone()
+        e.calendar_color = own.get(e.calendar_name) ?? colors[i % 5].clone()
     }
     events.sort_by { a, b => a.date.cmp(b.date).then(a.start_time.cmp(b.start_time)).then(a.title.cmp(b.title)) }
     events

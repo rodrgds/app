@@ -27,6 +27,20 @@ pub fn matte(p: Palette, tone: str) -> Option<ui.Color> {
 /// The palette for controls on a raised surface, where the usual hover is the surface's own color.
 pub fn on_raised(p: Palette) -> Palette { Palette { hover: p.active, active: p.edge, line: p.active, ..p } }
 
+/// The color written as #rrggbb.
+pub fn hex_color(text: str) -> Option<ui.Color> {
+    if text.len() != 7 || text.byte(0) != '#' { return .None }
+    let rgb: u32 = 0
+    for i in 1..7 { rgb = rgb * 16 + std.enc.hex_nibble(text.byte(i))?.to_u32() }
+    .Some(ui.Color.from_rgb(rgb, 1.0))
+}
+
+/// The stripe beside an event. Calendars choose colors for dark ink on them, too pale for a light page.
+pub fn event_color(p: Palette, text: str) -> ui.Color {
+    let own = hex_color(text) ?? p.blue
+    if p.dark { own } else { own.mix_srgb(p.text, 0.35) }
+}
+
 /// Text in one of the theme's colors on a light wash of the same color. Pure, some of them are too
 /// close to it to read. This keeps at least 4.5:1 in both themes, also on a raised surface.
 pub fn tint_ink(p: Palette, color: ui.Color) -> ui.Color { color.mix_srgb(p.text, 0.3) }

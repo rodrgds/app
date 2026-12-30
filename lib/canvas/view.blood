@@ -10,15 +10,7 @@ fn color(name: str, p: look.Palette, fallback: ui.Color) -> ui.Color {
         "4" => p.green
         "5" => p.cyan
         "6" => p.purple
-        _ => {
-            if name.len() != 7 || name.byte(0) != '#' { return fallback }
-            let rgb: u32 = 0
-            for i in 1..7 {
-                let .Some(n) = std.enc.hex_nibble(name.byte(i)) else { return fallback }
-                rgb = rgb * 16 + n.to_u32()
-            }
-            ui.Color.from_rgb(rgb, 1.0)
-        }
+        _ => look.hex_color(name) ?? fallback
     }
 }
 

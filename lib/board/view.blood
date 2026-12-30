@@ -200,7 +200,7 @@ priv fn render_row(root: ui.Id, mut v: ui.View<Msg>, s: State, store: tasks.Stor
             }
             .Event => {
                 let e = store.events[row.ix]
-                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: BLEED + 7.5, y: 6.0, w: 3.0, h: EVENT - 12.0 }, fill: p.blue, radius: 1.5 })
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: BLEED + 7.5, y: 6.0, w: 3.0, h: EVENT - 12.0 }, fill: look.event_color(p, e.calendar_color), radius: 1.5 })
                 v.row("event", ui.Box { h: .Fixed(EVENT), align: .Center, pad: ui.Insets { left: BLEED + TEXT_X, right: BLEED } }) { mut v =>
                     let time = v.style(font(p.side_muted, 12.0))
                     v.text_box("time", row.detail, .Fixed(92.0), .Fixed(22.0), time)

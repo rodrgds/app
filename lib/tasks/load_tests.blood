@@ -96,3 +96,17 @@ test "one malformed event cannot hide valid calendar neighbors" {
         assert s.events.len() == 2 && s.events[0].title == "First" && s.events[1].title == "Later"
     }
 }
+
+test "events take the color the sync gives their calendar" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("rgo-app-event-colors")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let root = temp.path()
+        let _ = vault.create(root, EVENTS, r##"{"version":1,"day":"2027-01-01","colors":{"Home":"#cd74e6"},"events":[
+            {"calendarName":"Home","title":"One","start":"2027-01-01","allDay":true},
+            {"calendarName":"Work","title":"Two","start":"2027-01-02","allDay":true}]}"##)?
+        let s = load(root, "2027-01-01")?
+        assert s.events[0].calendar_color == "#cd74e6"
+        assert s.events[1].calendar_color != "" && s.events[1].calendar_color != "#cd74e6"
+    }
+}

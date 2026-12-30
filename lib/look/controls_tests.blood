@@ -72,9 +72,17 @@ test "a narrow modal preserves its gutters and Escape closes it" {
 }
 
 test "shortcuts name the keys a keyboard has" {
-    let mac = look.dark()
-    let other = look.Palette { ctrl: true, ..look.dark() }
+    let mac = dark()
+    let other = look.Palette { ctrl: true, ..dark() }
     assert look.keys(mac, "⇧⌘P") == "⇧⌘P"
     assert look.keys(other, "⇧⌘P") == "Ctrl+Shift+P" && look.keys(other, "⌥⌘←") == "Ctrl+Alt+←"
     assert look.keys(other, "⌘↵  New tab") == "Ctrl+↵  New tab" && look.keys(other, "↵  Open") == "↵  Open"
+}
+
+test "an event keeps its calendar's color on dark and is darker on light" {
+    let pale = hex_color("#9fe1e7") ?? dark().text
+    assert pale != dark().text && event_color(dark(), "#9fe1e7") == pale
+    assert event_color(light(), "#9fe1e7") != pale
+    assert event_color(dark(), "red") == dark().blue
+    assert hex_color("#12345g") is .None
 }
